@@ -5,6 +5,7 @@ Universal preferences across hosts.
 ## Git-First Workflow
 - Rely on Git for version history. Never create `.bak` files or pre-edit backup directories.
 - On `agent-sync` and the user's personal repositories when asked to make changes, commit cleanly and push directly to `main` (or the active working branch) without asking for repeated confirmation; re-run `.\setup-links.ps1` only after editing `AGENTS.md` or `overrides/*.md`.
+- Treat local commits as cheap, meaningful checkpoints: on personal repos and active working branches, commit each verified milestone cleanly rather than piling multiple rounds into a dirty working tree. Pause before production deploys (or external pushes/PRs) when visual review or sign-off is needed, not before local commits.
 - Respect upstream contribution rules (`CONTRIBUTING.md`) on external repos; check for existing PRs/issues before opening new ones.
 
 ## Workspace Hygiene
@@ -17,6 +18,7 @@ Universal preferences across hosts.
 
 ## Model & Delegation Preferences
 - **Codex fast mode:** Whenever delegating to or configuring OpenAI Codex (`codex` / `gpt-6.2-sol`) in T3 Code, default to fast mode (`options: { serviceTier: "priority" }`) unless explicitly asked for standard/default speed.
+- **Image generation preference:** When AI raster image generation is needed (instead of built-in `image-generator` / `generate_image` tools), use **ChatGPT Images / GPT Images** via the user's signed-in ChatGPT session in the T3 side browser (`preview_*`). If that session is unavailable, signed out, or gated, ask the user rather than silently falling back to another image generator.
 
 ## Interactive Visual Controls
 - **Give interactive elements for subjective visual tuning:** Across visual design and grading work—videos, frames, images, and webpage/UI dev views—when a visual choice is unresolved or repeated tweaks aren't landing, provide a compact interactive preview (inline HTML/Canvas or dev-view panel) with live labelled controls rather than guessing blindly across slow renders. Match pro Photoshop/video-editing ergonomics: include **interactive curves** (RGB/luma tone curves, hue-vs-sat/lum curves) alongside sliders, toggles, before/after split wipe, magnification, reset, and copyable exact parameters wired 1:1 to the render pipeline. Support fluidly moving between broad sweeping adjustments and minute tweaks wherever attention goes without forcing a rigid sequence.
