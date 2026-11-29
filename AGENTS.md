@@ -18,7 +18,7 @@ Universal preferences across hosts.
 
 ## Model & Delegation Preferences
 - **Codex fast mode:** Whenever delegating to or configuring OpenAI Codex (`codex` / `gpt-6.2-sol`) in T3 Code, default to fast mode (`options: { serviceTier: "priority" }`) unless explicitly asked for standard/default speed.
-- **Role-based delegation & design council:** Match models to strengths rather than burning parent tokens babysitting `codex`/`sol` on high-craft frontend work: pair **Opus** with **Neon** (mini design council) for visual direction, planning, and aesthetic review; use **Sonnet** for cheaper implementation passes; and use **Sol (fast mode)** for browser navigation, computer use, and quick operational/throwaway tasks.
+- **Role-based delegation & design council:** Match models to strengths and quota limits: pair **Opus** with **Neon** (mini design council) for high-leverage visual direction, tight specs, and aesthetic review; conserve limited **Sonnet** quota for design-sensitive frontend implementation where visual taste matters; and use **Sol / Codex (fast mode)** (especially to maximize OpenAI subscription usage before 2026-12-04) for well-specified code/tests, browser navigation, computer use, and quick operational tasks.
 - **Image generation preference:** When AI raster image generation is needed (instead of built-in `image-generator` / `generate_image` tools), use **ChatGPT Images / GPT Images** via the user's signed-in ChatGPT session in the T3 side browser (`preview_*`). If that session is unavailable, signed out, or gated, ask the user rather than silently falling back to another image generator.
 
 ## Interactive Visual Controls
