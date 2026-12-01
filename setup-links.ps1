@@ -264,6 +264,27 @@ if (-not $SkipCodex) {
     $codexAgentsMd = Join-Path $HOME '.codex\AGENTS.md'
     Write-ComposedFile -TargetPath $codexAgentsMd -SourcePaths @($agentsMdTarget, $codexOverride) -HeaderComment $codexHeader
     $writtenRuleFiles += $codexAgentsMd
+
+    $mcpsManifest = Join-Path $repoRoot 'mcps.json'
+    $syncMcpsScript = Join-Path $repoRoot 'tools\sync_codex_mcps.py'
+    $codexConfigToml = Join-Path $HOME '.codex\config.toml'
+    if ((Test-Path -LiteralPath $mcpsManifest -PathType Leaf) -and
+        (Test-Path -LiteralPath $syncMcpsScript -PathType Leaf) -and
+        (Test-Path -LiteralPath $codexConfigToml -PathType Leaf)) {
+        $python312 = 'C:\Users\E\AppData\Local\Programs\Python\Python312\python.exe'
+        if (Test-Path -LiteralPath $python312 -PathType Leaf) {
+            & $python312 -B $syncMcpsScript --manifest $mcpsManifest --config $codexConfigToml
+        } elseif (Get-Command py -ErrorAction SilentlyContinue) {
+            & py -3 -B $syncMcpsScript --manifest $mcpsManifest --config $codexConfigToml
+        } elseif (Get-Command python -ErrorAction SilentlyContinue) {
+            & python -B $syncMcpsScript --manifest $mcpsManifest --config $codexConfigToml
+        } else {
+            throw "Python 3 not found to sync $mcpsManifest into $codexConfigToml"
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw "sync_codex_mcps.py exited with code $LASTEXITCODE"
+        }
+    }
 }
 
 Write-Host ""

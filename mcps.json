@@ -1,0 +1,15 @@
+{
+  "shared": {
+    "exa": {
+      "url": "https://mcp.exa.ai/mcp?tools=web_search_exa,web_fetch_exa,get_code_context_exa"
+    },
+    "parallel": {
+      "url": "https://mcp.parallel.ai/mcp?tools=web_search,web_fetch",
+      "bearer_token_env_var": "PARALLEL_API_KEY"
+    }
+  },
+  "remove_from_codex": [
+    "tavily",
+    "crawl4ai"
+  ]
+}

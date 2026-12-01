@@ -4,7 +4,7 @@ Universal preferences across hosts.
 
 ## Git-First Workflow
 - Rely on Git for version history. Never create `.bak` files or pre-edit backup directories.
-- On `agent-sync` and the user's personal repositories when asked to make changes, commit cleanly and push directly to `main` (or the active working branch) without asking for repeated confirmation; re-run `.\setup-links.ps1` only after editing `AGENTS.md` or `overrides/*.md`.
+- On `agent-sync` and the user's personal repositories when asked to make changes, commit cleanly and push directly to `main` (or the active working branch) without asking for repeated confirmation; re-run `.\setup-links.ps1` only after editing `AGENTS.md`, `overrides/*.md`, or `mcps.json`.
 - Treat local commits as cheap, meaningful checkpoints: on personal repos and active working branches, commit each verified milestone cleanly rather than piling multiple rounds into a dirty working tree. Pause before production deploys (or external pushes/PRs) when visual review or sign-off is needed, not before local commits.
 - Respect upstream contribution rules (`CONTRIBUTING.md`) on external repos; check for existing PRs/issues before opening new ones.
 
@@ -15,6 +15,7 @@ Universal preferences across hosts.
 ## Skills & Overrides (`C:\Users\E\Documents\Projects\agent-sync`)
 - Install reusable skills in `skills/<name>/SKILL.md` (lean, with only the supporting scripts or references they actively need) rather than local harness directories (`~/.codex/skills`, `~/.gemini/config/skills`) or per-project folders unless project-specific. Keep shared skills in `skills/` (including skills tuned for their primary routed model when they still help or do not hurt other models); add `skills-codex/<name>/` or `skills-antigravity/<name>/` only for genuinely harness-exclusive skills or skills that actively hurt another harness (and re-run `.\setup-links.ps1` after adding/removing them).
 - Put universal rules in `AGENTS.md` and harness-specific guidance in `overrides/<harness>.md` (`antigravity.md`, `codex.md`), then re-run `.\setup-links.ps1`. Because `overrides/antigravity.md` loads for every Antigravity-hosted model, gate any Gemini-only rule explicitly.
+- Shared MCP server definitions live in `mcps.json` (`.\setup-links.ps1` syncs them safely into `~/.codex/config.toml`; mirror changes to T3 Code's environment via `t3_mcp_server_update`).
 
 ## Model & Delegation Preferences
 - **Codex fast mode:** Whenever delegating to or configuring OpenAI Codex (`codex` / `gpt-6.2-sol`) in T3 Code, default to fast mode (`options: { serviceTier: "priority" }`) unless explicitly asked for standard/default speed.
