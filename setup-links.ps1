@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
-    [switch]$IncludeCodex
+    [switch]$SkipCodex
 )
 
 $ErrorActionPreference = 'Stop'
@@ -147,8 +147,13 @@ function Write-ComposedFile {
     Write-Host "Composed: $TargetPath"
 }
 
-Ensure-DirectoryJunction -LinkPath (Join-Path $HOME '.agents\skills') -TargetPath $skillsTarget
-Ensure-DirectoryJunction -LinkPath (Join-Path $HOME '.gemini\config\skills') -TargetPath $skillsTarget
+$geminiSkills = Join-Path $HOME '.gemini\config\skills'
+$verifiedJunctions = @(
+    (Join-Path $HOME '.agents\skills'),
+    $geminiSkills
+)
+Ensure-DirectoryJunction -LinkPath $verifiedJunctions[0] -TargetPath $skillsTarget
+Ensure-DirectoryJunction -LinkPath $geminiSkills -TargetPath $skillsTarget
 
 $neonHeader = '<!-- Composed by agent-sync/setup-links.ps1 from AGENTS.md + overrides/neon.md; edit source files in agent-sync. -->'
 $neonSources = @($agentsMdTarget, $neonOverride)
@@ -163,6 +168,10 @@ if (Test-Path -LiteralPath $t3AgyRoot -PathType Container) {
     Get-ChildItem -LiteralPath $t3AgyRoot -Directory | ForEach-Object {
         $cfgDir = Join-Path $_.FullName 'config'
         if (Test-Path -LiteralPath $cfgDir -PathType Container) {
+            $t3SkillsLink = Join-Path $cfgDir 'skills'
+            Ensure-DirectoryJunction -LinkPath $t3SkillsLink -TargetPath $geminiSkills
+            $verifiedJunctions += $t3SkillsLink
+
             $t3AgentsMd = Join-Path $cfgDir 'AGENTS.md'
             Write-ComposedFile -TargetPath $t3AgentsMd -SourcePaths $neonSources -HeaderComment $neonHeader
             $writtenRuleFiles += $t3AgentsMd
@@ -170,7 +179,7 @@ if (Test-Path -LiteralPath $t3AgyRoot -PathType Container) {
     }
 }
 
-if ($IncludeCodex) {
+if (-not $SkipCodex) {
     $codexHeader = '<!-- Composed by agent-sync/setup-links.ps1 from AGENTS.md + overrides/codex.md; edit source files in agent-sync. -->'
     $codexAgentsMd = Join-Path $HOME '.codex\AGENTS.md'
     Write-ComposedFile -TargetPath $codexAgentsMd -SourcePaths @($agentsMdTarget, $codexOverride) -HeaderComment $codexHeader
@@ -179,7 +188,7 @@ if ($IncludeCodex) {
 
 Write-Host ""
 Write-Host "Verified links:"
-Get-Item -LiteralPath (Join-Path $HOME '.agents\skills'), (Join-Path $HOME '.gemini\config\skills') |
+Get-Item -LiteralPath $verifiedJunctions |
     Select-Object FullName, LinkType, Target |
     Format-Table -AutoSize
 

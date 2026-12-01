@@ -9,9 +9,9 @@ Lean personal skill and agent instruction repository, wired directly into local 
 - `overrides/<model>.md` — Model-specific operational guardrails (`neon.md`, `codex.md`).
 - `setup-links.ps1` — Idempotent Windows script that wires:
   - `~/.agents/skills` -> `skills/` (NTFS junction)
-  - `~/.gemini/config/skills` -> `skills/` (NTFS junction)
+  - `~/.gemini/config/skills` -> `skills/` (NTFS junction) and `~/.t3/userdata/providers/antigravity/*/config/skills` -> `~/.gemini/config/skills`
   - `~/.gemini/config/AGENTS.md` and `~/.t3/userdata/providers/antigravity/*/config/AGENTS.md` <- composed from `AGENTS.md` + `overrides/neon.md`
-  - (Optional `-IncludeCodex`: composes `AGENTS.md` + `overrides/codex.md` into `~/.codex/AGENTS.md`)
+  - `~/.codex/AGENTS.md` <- composed from `AGENTS.md` + `overrides/codex.md` by default (pass `-SkipCodex` to skip)
 
 ## Usage
 
