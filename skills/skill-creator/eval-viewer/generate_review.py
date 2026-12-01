@@ -262,7 +262,7 @@ def generate_html(
     benchmark: dict | None = None,
 ) -> str:
     """Generate the complete standalone HTML page with embedded data."""
-    template_path = Path(__file__).resolve().parents[1] / "assets" / "iteration_review.html"
+    template_path = Path(__file__).parent / "viewer.html"
     template = template_path.read_text(encoding="utf-8")
 
     # Build previous_feedback and previous_outputs maps for the template
