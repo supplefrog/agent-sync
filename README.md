@@ -8,6 +8,7 @@ Lean personal skill and agent instruction repository, wired directly into local 
 - `skills/<name>/SKILL.md` — Reusable workflow skills shared across hosts.
 - `skills-codex/<name>/SKILL.md`, `skills-antigravity/<name>/SKILL.md` — Optional harness-exclusive skills (created only when needed).
 - `overrides/<harness>.md` — Harness-specific operational guardrails (`antigravity.md`, `codex.md`).
+- `tools/codex_workspace_mcp.py` — Codex-only gap adapter for Codex Cloud environment creation/publication, ChatGPT project creation, durable cloud threads, and private cloud-file export; runs on system Python 3.12 + `~/.local/share/codex-workspace-mcp/deps` with auto-resolved `codex.exe` (no repo `.venv`).
 - `setup-links.ps1` — Idempotent Windows script that wires:
   - `~/.agents/skills` -> `skills/` (NTFS junction)
   - `~/.gemini/config/skills` -> `skills/` (NTFS junction; or per-skill junctions overlaying `skills-antigravity/` when non-empty) and `~/.t3/userdata/providers/antigravity/*/config/skills` -> `~/.gemini/config/skills`
