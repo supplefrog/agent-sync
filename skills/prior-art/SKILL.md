@@ -1,5 +1,5 @@
 ---
-name: project-prior-art
+name: prior-art
 description: Use when starting a project or reconsidering its architecture. Compare existing implementations and relevant research before choosing, changing, or reviewing the approach.
 version: 0.1.1
 license: MIT
