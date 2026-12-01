@@ -1,6 +1,6 @@
 # Multi-Model Council Hillclimbing
 
-Use this protocol when optimizing a shared multi-model skill (e.g., Neon, Sol, Claude) or running multiple automated refinement iterations without human grading on every round. Skip it for quick one-off skills or pure-taste adjustments where direct review in `eval-viewer/generate_review.py` is faster.
+Use this protocol when optimizing a skill for its **primary routed model(s)** (chosen by **post-skill ceiling**, not raw no-skill defaults) or running multiple automated refinement iterations without human grading on every round. Keep the cross-family council as the blind jury rather than forcing non-target models into the writer optimization objective. Skip it for quick one-off skills or pure-taste adjustments where direct review in `eval-viewer/generate_review.py` is faster.
 
 ## 1. Frozen Train / Holdout Eval Split
 
@@ -15,7 +15,7 @@ Before editing the skill, partition test prompts and freeze assertions:
 
 Separate generation, judging, editing, and diff review so no single model grades its own prose or patches examples verbatim:
 
-1. **Execution arms (isolated fresh delegates):** Run Champion and Challenger in fresh, isolated sessions across each target model (e.g., Neon and Sol) with equivalent tools and inputs. Save outputs to `iteration-N/<eval>/<arm>/run-1/outputs/` and verify skill exposure (`without_skill` = 0 skill reads; `champion` / `challenger` read only from the draft path outside live `skills/`).
+1. **Execution arms (isolated fresh delegates):** Run Champion and Challenger in fresh, isolated sessions on the skill's **primary routed model(s)** (e.g., Neon for writing) with equivalent tools and inputs. Do not add non-target models to the optimization average just because they exist; only run multi-model writer arms when the skill genuinely has multiple primary writers. Save outputs to `iteration-N/<eval>/<arm>/run-1/outputs/` and verify skill exposure (`without_skill` = 0 skill reads; `champion` / `challenger` read only from the draft path outside live `skills/`).
 2. **Blind cross-family jury (`council`):** Shuffle all candidate outputs per prompt under opaque IDs (e.g., `E1-A`, `E1-B`). Invoke a cross-family council (e.g., Claude Opus, GPT Sol, Gemini Neon) with `agents/comparator.md` framing and zero filesystem access to the workspace key. Cross-family voting cancels single-model self-preference; record per-judge ranks, rubric scores, and concise failure reasons before unblinding.
 3. **Single proposer + pre-run anti-overfit diff gate:** Feed only **train** failures and transcript observations to one editor to propose the smallest general revision following `SKILL.md`'s *How to think about improvements* rules. Before spending generation tokens on a rerun, pass the proposed `SKILL.md` diff to a fast critic and reject it if it:
    - Hardcodes train prompts, entities, or phrasing instead of generalizable rules.
@@ -27,10 +27,11 @@ Separate generation, judging, editing, and diff review so no single model grades
 
 - **Promote Challenger -> Champion only if:**
   1. Zero regressions on frozen hard assertions.
-  2. Blind council consensus improves on **holdout** (or improves **train** with zero holdout regression).
+  2. Blind council consensus improves on **holdout** (or improves **train** with zero holdout regression) on the primary target model(s)—never promote a challenger via a combined multi-model mean if the primary model regresses on holdout or loses frozen hard assertions.
   3. On a tie within judge noise, the **shorter skill wins**.
 - **Periodic ablation rounds:** Every 2–3 iterations (or whenever the skill grows), test a **deletion candidate** that removes the weakest rule or paragraph; accept the cut whenever holdout performance holds.
 - **Stop when:**
+  - Frozen hard assertions are saturated (near 100%) and holdout score deltas fall within judge run-to-run variance (~±0.2 points)—stop rather than chasing a literal 10.0 on subjective tasks.
   - Holdout fails to improve for 2 consecutive iterations.
   - Remaining differences are subjective taste—deliver the final Champion vs. Baseline report via `eval-viewer/generate_review.py --previous-workspace`.
   - `with_skill` stops meaningfully beating `without_skill` (retire or move the rule out of a skill).
