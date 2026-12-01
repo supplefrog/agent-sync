@@ -6,10 +6,26 @@
     "parallel": {
       "url": "https://mcp.parallel.ai/mcp?tools=web_search,web_fetch",
       "bearer_token_env_var": "PARALLEL_API_KEY"
+    },
+    "learnharness": {
+      "command": "C:/Users/E/AppData/Roaming/fnm/node-versions/v24.12.0/installation/node.exe",
+      "args": [
+        "C:/Users/E/Documents/Projects/learnharness-mcp/src/mcp/server.mjs",
+        "--config",
+        "C:/Users/E/.local/share/learnharness-mcp/config/enrollment.json",
+        "--sdk-root",
+        "C:/Users/E/.local/share/frontend-component-mcp",
+        "--host",
+        "codex",
+        "--access",
+        "connection"
+      ]
     }
   },
   "remove_from_codex": [
     "tavily",
-    "crawl4ai"
+    "crawl4ai",
+    "learnharness_native",
+    "learnharness_shared"
   ]
 }
