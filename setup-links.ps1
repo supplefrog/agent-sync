@@ -8,8 +8,10 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = $PSScriptRoot
 $skillsTarget = Join-Path $repoRoot 'skills'
+$antigravitySkillsTarget = Join-Path $repoRoot 'skills-antigravity'
+$codexSkillsTarget = Join-Path $repoRoot 'skills-codex'
 $agentsMdTarget = Join-Path $repoRoot 'AGENTS.md'
-$neonOverride = Join-Path $repoRoot 'overrides\neon.md'
+$antigravityOverride = Join-Path $repoRoot 'overrides\antigravity.md'
 $codexOverride = Join-Path $repoRoot 'overrides\codex.md'
 
 if (-not (Test-Path -LiteralPath $skillsTarget -PathType Container)) {
@@ -147,20 +149,95 @@ function Write-ComposedFile {
     Write-Host "Composed: $TargetPath"
 }
 
-$geminiSkills = Join-Path $HOME '.gemini\config\skills'
-$verifiedJunctions = @(
-    (Join-Path $HOME '.agents\skills'),
-    $geminiSkills
-)
-Ensure-DirectoryJunction -LinkPath $verifiedJunctions[0] -TargetPath $skillsTarget
-Ensure-DirectoryJunction -LinkPath $geminiSkills -TargetPath $skillsTarget
+function Sync-PerSkillJunctions {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDir,
+        [Parameter(Mandatory = $true)][string[]]$SourceDirs,
+        [Parameter(Mandatory = $true)][string]$OwnedPrefix,
+        [switch]$PreserveUnmanaged
+    )
 
-$neonHeader = '<!-- Composed by agent-sync/setup-links.ps1 from AGENTS.md + overrides/neon.md; edit source files in agent-sync. -->'
-$neonSources = @($agentsMdTarget, $neonOverride)
+    $normalizedPrefix = [System.IO.Path]::GetFullPath($OwnedPrefix).TrimEnd('\') + '\'
+    $desired = [System.Collections.Hashtable]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($srcDir in $SourceDirs) {
+        if ($srcDir -and (Test-Path -LiteralPath $srcDir -PathType Container)) {
+            Get-ChildItem -LiteralPath $srcDir -Directory | ForEach-Object {
+                $desired[$_.Name] = [System.IO.Path]::GetFullPath($_.FullName).TrimEnd('\')
+            }
+        }
+    }
+
+    if (Test-Path -LiteralPath $RootDir) {
+        $rootItem = Get-Item -LiteralPath $RootDir -Force
+        $rootIsReparse = ($rootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0
+        if ($rootIsReparse) {
+            if ($PreserveUnmanaged) {
+                throw "Refusing to modify $RootDir because it is an unmanaged reparse point."
+            }
+            [System.IO.Directory]::Delete($RootDir, $false)
+            New-Item -ItemType Directory -Path $RootDir -Force | Out-Null
+        }
+    } else {
+        if ($desired.Count -eq 0 -and $PreserveUnmanaged) {
+            return
+        }
+        New-Item -ItemType Directory -Path $RootDir -Force | Out-Null
+    }
+
+    # Prune only stale or changed junctions whose target lives under $OwnedPrefix.
+    Get-ChildItem -LiteralPath $RootDir -Force | ForEach-Object {
+        $isReparse = ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0
+        if (-not $isReparse) {
+            return
+        }
+        $firstTarget = if ($_.Target) { @($_.Target)[0] } else { $null }
+        if (-not $firstTarget) {
+            return
+        }
+        $resolvedTarget = [System.IO.Path]::GetFullPath($firstTarget).TrimEnd('\')
+        if ($resolvedTarget.StartsWith($normalizedPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $wanted = $desired[$_.Name]
+            if (-not $wanted -or -not $resolvedTarget.Equals($wanted, [System.StringComparison]::OrdinalIgnoreCase)) {
+                [System.IO.Directory]::Delete($_.FullName, $false)
+                Write-Host "Pruned stale skill junction: $($_.FullName)"
+            }
+        }
+    }
+
+    foreach ($entry in ($desired.GetEnumerator() | Sort-Object Key)) {
+        $linkPath = Join-Path $RootDir $entry.Key
+        if (Test-Path -LiteralPath $linkPath) {
+            $existing = Get-Item -LiteralPath $linkPath -Force
+            $existingIsReparse = ($existing.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0
+            if (-not $existingIsReparse) {
+                throw "Skill collision at $linkPath (unmanaged directory exists). Remove or move it manually before linking."
+            }
+        }
+        Ensure-DirectoryJunction -LinkPath $linkPath -TargetPath $entry.Value
+    }
+}
+
+$agentsSkills = Join-Path $HOME '.agents\skills'
+$geminiSkills = Join-Path $HOME '.gemini\config\skills'
+$verifiedJunctions = @($agentsSkills)
+Ensure-DirectoryJunction -LinkPath $agentsSkills -TargetPath $skillsTarget
+
+$hasAntigravitySkills = (Test-Path -LiteralPath $antigravitySkillsTarget -PathType Container) -and
+    (@(Get-ChildItem -LiteralPath $antigravitySkillsTarget -Directory).Count -gt 0)
+
+if ($hasAntigravitySkills) {
+    Sync-PerSkillJunctions -RootDir $geminiSkills -SourceDirs @($skillsTarget, $antigravitySkillsTarget) -OwnedPrefix $repoRoot
+} else {
+    Ensure-DirectoryJunction -LinkPath $geminiSkills -TargetPath $skillsTarget
+    $verifiedJunctions += $geminiSkills
+}
+
+$antigravityHeader = '<!-- Composed by agent-sync/setup-links.ps1 from AGENTS.md + overrides/antigravity.md; edit source files in agent-sync. -->'
+$antigravitySources = @($agentsMdTarget, $antigravityOverride)
 $writtenRuleFiles = @()
 
 $geminiAgentsMd = Join-Path $HOME '.gemini\config\AGENTS.md'
-Write-ComposedFile -TargetPath $geminiAgentsMd -SourcePaths $neonSources -HeaderComment $neonHeader
+Write-ComposedFile -TargetPath $geminiAgentsMd -SourcePaths $antigravitySources -HeaderComment $antigravityHeader
 $writtenRuleFiles += $geminiAgentsMd
 
 $t3AgyRoot = Join-Path $HOME '.t3\userdata\providers\antigravity'
@@ -173,13 +250,16 @@ if (Test-Path -LiteralPath $t3AgyRoot -PathType Container) {
             $verifiedJunctions += $t3SkillsLink
 
             $t3AgentsMd = Join-Path $cfgDir 'AGENTS.md'
-            Write-ComposedFile -TargetPath $t3AgentsMd -SourcePaths $neonSources -HeaderComment $neonHeader
+            Write-ComposedFile -TargetPath $t3AgentsMd -SourcePaths $antigravitySources -HeaderComment $antigravityHeader
             $writtenRuleFiles += $t3AgentsMd
         }
     }
 }
 
 if (-not $SkipCodex) {
+    $codexSkillsDir = Join-Path $HOME '.codex\skills'
+    Sync-PerSkillJunctions -RootDir $codexSkillsDir -SourceDirs @($codexSkillsTarget) -OwnedPrefix $codexSkillsTarget -PreserveUnmanaged
+
     $codexHeader = '<!-- Composed by agent-sync/setup-links.ps1 from AGENTS.md + overrides/codex.md; edit source files in agent-sync. -->'
     $codexAgentsMd = Join-Path $HOME '.codex\AGENTS.md'
     Write-ComposedFile -TargetPath $codexAgentsMd -SourcePaths @($agentsMdTarget, $codexOverride) -HeaderComment $codexHeader

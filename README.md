@@ -6,11 +6,13 @@ Lean personal skill and agent instruction repository, wired directly into local 
 
 - `AGENTS.md` — Shared behavioral rules (verification, Git-first workflow, workspace hygiene).
 - `skills/<name>/SKILL.md` — Reusable workflow skills shared across hosts.
-- `overrides/<model>.md` — Model-specific operational guardrails (`neon.md`, `codex.md`).
+- `skills-codex/<name>/SKILL.md`, `skills-antigravity/<name>/SKILL.md` — Optional harness-exclusive skills (created only when needed).
+- `overrides/<harness>.md` — Harness-specific operational guardrails (`antigravity.md`, `codex.md`).
 - `setup-links.ps1` — Idempotent Windows script that wires:
   - `~/.agents/skills` -> `skills/` (NTFS junction)
-  - `~/.gemini/config/skills` -> `skills/` (NTFS junction) and `~/.t3/userdata/providers/antigravity/*/config/skills` -> `~/.gemini/config/skills`
-  - `~/.gemini/config/AGENTS.md` and `~/.t3/userdata/providers/antigravity/*/config/AGENTS.md` <- composed from `AGENTS.md` + `overrides/neon.md`
+  - `~/.gemini/config/skills` -> `skills/` (NTFS junction; or per-skill junctions overlaying `skills-antigravity/` when non-empty) and `~/.t3/userdata/providers/antigravity/*/config/skills` -> `~/.gemini/config/skills`
+  - `~/.codex/skills/<name>` -> `skills-codex/<name>` (per-skill NTFS junctions when `skills-codex/` is non-empty, leaving unmanaged Codex skills untouched)
+  - `~/.gemini/config/AGENTS.md` and `~/.t3/userdata/providers/antigravity/*/config/AGENTS.md` <- composed from `AGENTS.md` + `overrides/antigravity.md`
   - `~/.codex/AGENTS.md` <- composed from `AGENTS.md` + `overrides/codex.md` by default (pass `-SkipCodex` to skip)
 
 ## Usage
