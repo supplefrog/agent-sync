@@ -32,19 +32,19 @@ Separate generation, judging, editing, and diff review so no single model grades
 - **Periodic ablation rounds:** Every 2–3 iterations (or whenever the skill grows), test a **deletion candidate** that removes the weakest rule or paragraph; accept the cut whenever holdout performance holds.
 - **Stop when:**
   - Holdout fails to improve for 2 consecutive iterations.
-  - Remaining differences are subjective taste—present Champion vs. Baseline via `eval-viewer/generate_review.py --previous-workspace` for human sign-off.
+  - Remaining differences are subjective taste—deliver the final Champion vs. Baseline report via `eval-viewer/generate_review.py --previous-workspace`.
   - `with_skill` stops meaningfully beating `without_skill` (retire or move the rule out of a skill).
 
 ## 4. Portable Trigger Hillclimbing (Windows / Multi-Model)
 
 `scripts/run_loop.py` shells out to POSIX `claude -p` (`select`). On Windows or multi-model hosts (T3 Code, Codex, Antigravity), apply the same loop portably:
 
-1. Build ~20 concrete queries (`should_trigger: true` and tricky near-miss `should_trigger: false`) and review them with `assets/eval_review.html`.
+1. Build ~20 concrete queries (`should_trigger: true` and tricky near-miss `should_trigger: false`), optionally reviewing them with `assets/eval_review.html` if the user wants to curate queries.
 2. Split 60% train / 40% holdout, stratified by `should_trigger`.
 3. Run fresh isolated target-model delegates with the candidate `description` (and no body hints) against the queries; record binary trigger rate from observed skill reads (`SKILL.md` loaded or not).
 4. Revise `description` using only **train** misses (false positives / false negatives), keeping it concise and free of catchalls.
 5. Select the winning `description` strictly by **holdout** score (tie-breaking on shorter length).
 
-## 5. Human Anchor
+## 5. Autonomous by Default (Optional Review)
 
-Automated judges can drift toward bland, generic style. Ask the user for 2–3 hard edge-case prompts upfront to anchor taste, and review the final Champion vs. Baseline outputs and `SKILL.md` diff with `eval-viewer/generate_review.py` before installing the updated skill into `agent-sync/skills/`.
+Run the hillclimbing loop end-to-end without blocking on the user. Use any edge cases already supplied or derive realistic train/holdout prompts directly from the task, promote the verified Champion into `agent-sync/skills/`, and provide the final Champion vs. Baseline diff plus a static `eval-viewer/generate_review.py` report for optional inspection.
