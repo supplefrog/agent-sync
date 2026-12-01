@@ -4,7 +4,7 @@ Use at the start of a new frontend identity, a substantial redesign, or an unres
 
 ## Route and scope
 
-Load the current `surfaces/core.md` through Agent Sync's installed fleet `source_snapshot`. Follow its design model preference for both planning phases and its guidance for optional supplementary advice. On a cloud host, supply that source with the skill package and verify its read.
+Follow the active standing model and delegation preferences in `AGENTS.md` for both planning phases and any supplementary design review. On a cloud host, include the relevant preferences with the task context.
 
 Verify the chosen model, effort and ability to inspect the relevant inputs. Use the host's existing authorized routes and report any limitation that affects the plan.
 

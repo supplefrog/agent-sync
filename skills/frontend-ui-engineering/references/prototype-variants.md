@@ -18,7 +18,7 @@ An optional development-only switcher can show the current option and cycle with
 
 ## Preserve the answer and retire the experiment
 
-Record the selected or combined qualities, the question settled and useful preview/source links in the existing project context. Preserve useful primary-source variants recoverably before removing losing options and the switcher; a throwaway branch is appropriate when it fits the project's workflow. Use `breadcrumb-records` for substantial closeout when no equivalent record exists. Do not require a new issue or branch for every small comparison.
+Record the selected or combined qualities, the question settled and useful preview/source links in the existing project context. Preserve useful primary-source variants recoverably before removing losing options and the switcher; a throwaway branch is appropriate when it fits the project's workflow. Do not require a new issue or branch for every small comparison.
 
 Integrate the selected treatment with production checks, accessibility, state handling and error paths. Prototype code's reduced scope does not establish production readiness. Remove prototype routes and controls from the shipped surface.
 
