@@ -1,10 +1,10 @@
 ---
 name: humanizer
-description: "Use for public or recipient-facing writing artifacts, or explicit humanize/voice-matching requests: GitHub issues/PRs, release notes, engineering updates, published explanations, email, Slack and posts. Ordinary chat answers and progress replies use standing communication preferences. Code, private reasoning, strict schemas and specialist creative work keep their domain owners."
-version: 3.0.2
-author: Hermes Agent; derived from Siqi Chen's Humanizer
+description: "Use for public or recipient-facing writing artifacts, or explicit humanize/voice-matching requests: GitHub issues/PRs, release notes, engineering updates, published explanations, email, Slack and posts, including drafts written in chat for the user to send. Ordinary chat answers and progress replies use standing communication preferences. Code, private reasoning, strict schemas and specialist creative work keep their domain owners."
 license: MIT
 metadata:
+  version: "3.1.0"
+  author: "Hermes Agent; derived from Siqi Chen's Humanizer"
   hermes:
     tags: [writing, engineering-comms, voice, editing]
     related_skills: [github-issues, github-pr-workflow]
@@ -12,21 +12,24 @@ metadata:
 
 # Natural public writing
 
-Compose for the recipient and channel from the first sentence. Lead with the result, request, correction, or new evidence; include context that changes understanding or action, then stop. Short comments usually need paragraphs, not a report template. Preserve source facts and uncertainty; do not infer causes, owners, quotations, firsthand experience, commitments, or next steps the source does not support.
+Compose for the recipient and channel from the first sentence. Lead with the result, request, correction, or new evidence; include context that changes understanding or action, then stop. Conversational surfaces (email, support replies, chat messages, issue comments) default to prose paragraphs rather than report templates or colon-introduced lists. When the ask, tone, or audience changes after an earlier draft, recompose from the source facts instead of patching the old structure, unless asked for a minimal edit.
+
+Preserve source facts and uncertainty. Do not infer causes, owners or teams, quotations, firsthand experience, commitments, steps that were not performed, or a broader claim than observed. When tightening prose, carry forward every identifier, full date, and answer the recipient asked for when the source provides it, and preserve load-bearing technical qualifiers that affect reproduction (filesystem, version, platform, exact error text, or exact test scope).
 
 ## Voice
 
-Match a supplied writing sample over these defaults. Use `I` or `we` for genuinely firsthand statements; keep personality proportional to the channel. A maintainer comment can be direct and human, while a personal post can carry more voice. Prefer specific nouns and plain verbs, with natural sentence variety. Use bullets for parallel items or scanning, and omit ritual caveats, apologies, social warm-ups, and generic closers unless the relationship calls for them.
+Match a supplied writing sample over these defaults. Use `I` or `we` for genuinely firsthand statements; keep personality proportional to the channel. Prefer specific nouns, plain verbs, and the tense a person would use in conversation over stiff or clinical report phrasing. In conversational replies, put two or three short points in prose; use bullets when items are numerous, parallel, or meant for scanning, and keep lists on structured surfaces. Match the requested register: when asked to be warm or polite, keep genuine appreciation natural; otherwise omit ritual caveats, apologies, social warm-ups, and generic closers.
 
-## Engineering surfaces
+## Surfaces
 
 The domain skill owns facts, required fields, safety, and publication mechanics. This skill owns prose and information order.
 
+- **Email or support reply:** reply in-thread as a person, matching the channel's formatting (plain text for standard email without markdown syntax or report lead-ins). Respond to what the recipient said or offered; ask rather than direct.
 - **Issue or maintainer comment:** report the delta. Lead with a correction when correcting an earlier claim. Do not restate the issue, narrate the investigation, turn containment into root cause, or direct maintainers toward a solution the evidence does not establish. First person can distinguish direct reproduction from inference.
 - **PR description:** say why the change exists, what changed, and how it was verified. Preserve supplied compatibility or visible-impact notes. Follow the repository template without padding empty sections.
-- **Status or incident update:** state current status, impact, and next action. Use a compact lead and short parallel lines when they help scanning. Do not turn “next update after X” into a personal commitment unless the speaker is specified.
+- **Status or incident update:** state current status, impact, and next action. Use a compact lead and short parallel lines when they help scanning. Do not turn "next update after X" into a personal commitment unless the speaker is specified.
 - **Technical explanation:** answer first, then give the causal mechanism needed to understand it.
 
 ## Final read
 
-Read the exact publishable body as the recipient, separately from private permission and evidence checks. Exclude internal coordination, approval narration, agent/model/tool work or budget accounting, private workflow quotations, and generic assurances about omitted private data. Keep only facts needed to reproduce, interpret or act on the result, plus required disclosures; relevant environment/model/tool facts are valid technical evidence. Minimize personal paths and session identifiers, using consistent synthetic examples when exact values are unnecessary. Remove repeated summaries, decorative headings, mechanical bold labels, forced groups of three, stock transitions, vague authority, fake emotion, and writer-centered process narration. Make a sentence specific or delete it if it could fit an unrelated report unchanged; remove sections that do not change understanding or action. An accurate, sanitized, authorized or successfully posted body can still fail this audience check. This checks the artifact rather than requiring a second writing pass.
+Read the exact publishable body as the recipient, separately from private permission and evidence checks. Exclude internal coordination, approval narration, agent/model/tool work or budget accounting, private workflow quotations, and generic assurances about omitted private data. Keep only facts needed to reproduce, interpret, or act on the result, plus required disclosures; relevant environment/model/tool facts are valid technical evidence. On public surfaces, minimize personal paths and session identifiers across every path mentioned (source and target); when an exact value is unnecessary, use an obviously synthetic placeholder, never a lightly altered real value, while keeping exact paths when they are authorized evidence. Remove repeated summaries, duplicate qualifiers, decorative headings, mechanical bold labels and `Label: description` bullets, decorative bolding or symbols, forced groups of three, stock transitions, vague authority, fake emotion, and writer-centered process narration. Make a sentence specific or delete it if it could fit an unrelated report unchanged; remove sections that do not change understanding or action. An accurate, sanitized, authorized, or successfully posted body can still fail this audience check. This checks the artifact rather than requiring a second writing pass.
