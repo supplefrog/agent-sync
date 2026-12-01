@@ -1,60 +1,64 @@
 ---
 name: frontend-ui-engineering
-description: Use for frontend design, implementation, and rendered UI review, including image-led new visual identities, major redesigns and reviewable prototypes. Match engineering depth to the requested fidelity. For test-only edits, use this when a UI-specific behavior, accessibility, or visual question needs its guidance.
+description: Use for frontend design, implementation, and rendered UI review, including image-led new visual identities, major redesigns, interactive tuning previews, and bounded UI repairs. Match engineering depth to the surface rather than forcing a single house style. For test-only edits, load only when a UI behavior, accessibility, or visual question needs its guidance.
 license: MIT
-metadata:
-  version: 5.1.16
-  author: Addy Osmani; Agent Sync adaptation
-  compatibility: Requires the project's frontend toolchain and browser rendering for production verification.
-  tags: [frontend, ui, accessibility, responsive-design, design-systems]
 ---
+
+<!-- Upstream: Addy Osmani frontend-ui-engineering baseline (MIT); adapted for personal taste and frontier models. -->
 
 # Frontend UI Engineering
 
-Build the interface for its actual task and audience. Keep visual judgment and production engineering together: a distinctive screenshot with a broken task path is unfinished; correct components with no hierarchy are unfinished too.
+Keep visual judgment and production engineering together: a striking composition with broken focus, contrast, or state continuity is unfinished, and technically compliant components with generic layout hierarchy are unfinished too. Preserve working conventions inside established products; do not re-architect or force a house style across surfaces.
 
-## Purpose before parts
+## Surface Priorities and Scope
 
-Before choosing words, controls, symbols or sections, decide what the visitor should understand, feel or accomplish and how the design makes that perceptible. Before coding a new direction, compare your proposed composition with a credible competing representation and with a version that omits its weakest part. Choose the experience whose visible relationships best convey the idea. Consider typography, color, imagery and behavior together; attractive parts in isolation do not establish a coherent whole. Keep this decision compact in the working context; no compulsory scorecard or long rationale.
+Choose visual restraint vs. expression per surface, not per industry—a developer tool's marketing page and its live workbench have different jobs:
 
-Test contribution by the difference a part makes, not by assigning it a category such as personality, breathing room or engagement. If removing it preserves understanding, action, orientation and the distinctive experience, omit it. If removal loses something, identify the actual loss: a needed fact, a discoverable action, a relationship, or an expressive setup/payoff. Let space, color and imagery create a pause without automatically adding a slogan to fill it. Use the strongest visual relationship rather than repeating its explanation in small text.
+| Visitor's job | Priority | Common wrong turn |
+|---|---|---|
+| **Task UI & embedded tools** (workbenches, forms, host cards) | Stable hierarchy, useful density, compact controls, fast state clarity | Art-directing routine controls or inflating compact toolbars |
+| **Reading & documentation** (readers, handbooks, guides) | Readable measure (~45–75 ch), predictable wayfinding, continuous transitions | Huge display banners interrupting flow; abrupt reveal jumps |
+| **Expressive landings & campaigns** (new identities, launches) | Subject-specific visual world, real evidence, unmistakable centerpiece | Polite white SaaS shells with zero bugs and zero visual conviction |
+| **Portfolios & galleries** | Work/specimens lead; navigation supports inspection | Decorative interface chrome competing with the artifacts |
 
-Avoid repetition in meaning, not just identical wording. Compare neighboring copy by what it tells the visitor, and neighboring controls by the actual state or destination they produce. Several slogans can restate one benefit; differently named buttons can perform one action; different heroes can lead to the same stock demo. Consolidate these unless the visitor's changed context supplies a reason for recurrence. Keep useful metadata, instructions, honest limitations and distinctive voice; one memorable line may lead a composition. This asks for considered taste, not minimalism or a fixed text budget. Apply it while planning and delegating the first draft, before QA.
+**Incumbent identity boundary:** On bounded edits inside an existing UI, keep its typography, palette tokens, spacing rhythm, and layout untouched—even when no `DESIGN.md` exists. Missing `DESIGN.md` does not authorize an unsolicited redesign or creation of a new design-system document.
 
-### Recurring defaults to reject
+## Purpose Before Parts, Anti-Slop, and Anti-Basic Escape
 
-These are concrete failures of purpose, not a blacklist of styles or characters. Current explicit choices and an established product's intentional conventions take precedence.
+Before choosing components, copy, or sections, decide what the visitor must understand, feel, or do—and how the visible composition expresses it. Compare your proposed shape with one competing representation and a version omitting its weakest part: if removing a box, border, label, or banner leaves understanding, action, and delight intact, cut it.
 
-- **Decorative `01 /`, `02 /` and slash labels:** do not invent a serial or technical-looking system for ordinary content. Use numbering when order, position or reference matters; ordinary lists need no index or zero padding. Preserve meaningful IDs, dates, fractions, paths and chosen notation.
-- **An arrow on every card, selector or button:** establish its role from the actual action, destination and result. Local selection must not suggest leaving for another destination. Directional invitations and return actions must be coherent from their use position. Conventional progression arrows need not literally trace scrolling, but a repeated corner arrow cannot mean everything. Keep meaningful navigation, disclosure, transfer and expressive symbols; omit an unhelpful cue rather than replace it with another ornament.
-- **Scattered captions and miniature slogans:** remove lines that repeat a headline, visible relation or already stated benefit. Place needed information next to what it informs. Small text itself is valid; redundant, ungrounded scattering is the failure.
-- **Different labels for the same choice:** consolidate actions in the same decision context. A useful action repeated at a distant reading position can save travel; keep its meaning truthful. Do not create another sales section, footer CTA or capture box simply to fill the page.
-- **One shell across distinct concepts:** do not use recolors of an outlined note window, numbered feature list and bottom form as different experiences. Let the product relationship determine representation and interaction. Shared primitives and state logic are useful; cards, outlines and shadows remain available when they fit.
+Reject these five recurring defaults (preserving meaningful domain IDs, dates, paths, and genuine hierarchical cues):
+- **Decorative serial noise:** `01 /`, `02 /` slash badges or faux telemetry indices on ordinary lists.
+- **Repeated arrow wallpaper:** Stamping the same arrow onto every card, selector, or button regardless of destination or local state action.
+- **Scattered mini-slogans:** Repeating the hero claim in small filler captions instead of letting space, imagery, and proximity pause the rhythm.
+- **Duplicate CTAs in one context:** Differently worded buttons triggering the same action side-by-side just to populate bands.
+- **One recycled shell:** Recoloring the same generic hero + feature-grid + form template across unrelated products.
 
-Use model judgment for these decisions first, suitable tools/components for concrete implementation gaps, and focused instructions for recurring failures. Keep defect QA for behavior that needs observation; do not replace a coherent first draft with a growing mandatory patch/reviewer loop. When evaluating this guidance after a model change or recurring regression, recheck the affected behavior on fresh representative work with the exact model and active skill recorded. Preserve successful capabilities and nearby valid cases; do not infer a weight-level cause or add a model-specific branch from one output. Keep evidence in the existing evaluation owner, without adding a compulsory evaluation to ordinary frontend work.
+**Anti-basic escape for expressive pages:** Zero slop is the baseline, not the goal. On new visual identities, refuse the safe neutral shell (`topbar -> 2-col hero -> boxed widget -> 3-step cards -> dark footer banner`). Let the product's physical or conceptual artifact—printout folds, field-tape spools, archival margins, cartography—dictate the structural frame, control styling, centerpiece interaction, and lower-page bands. Save cool restraint and compact chrome for operational tools and embedded surfaces.
 
-## Load detail for the task
+## Standing Personal Preferences
 
-Load the applicable reference before the decisions it governs; combine modes only when the work crosses those boundaries.
+Apply these cross-project defaults automatically unless overridden by the current brief or an established product's approved identity:
 
-- Visual direction, a visible treatment change, reference-image planning, unresolved taste, or choosing UI parts/assets: read [design-mode](references/design-mode.md). Its conditional planner, first-draft, personal-default, comparison and component protocols preserve approved directions; routine repairs do not reopen concept exploration.
-- A new product, substantial flow/redesign work, an iterative repair batch, cross-environment transfer, or whole-product readiness: read [product workflow](references/product-workflow.md). A bounded local repair carries only the commitments it can disturb.
-- UI implementation, responsive/layout/type/color work, component state, accessibility, or a UI-specific test/review: read [implementation detail](references/implementation-mode.md) and its affected conditional references. Nonvisual repairs need no visual exploration.
-- Delivery, a readiness claim, or committing a UI change: read [delivery checks](references/delivery-mode.md), with the commit/review contract below.
+1. **Craft floor & proactive finish:** Treat the accepted **Sondara** and **Mindlatch** builds ([frontend-design-lab](https://github.com/supplefrog/frontend-design-lab)) as the minimum craft baseline. Within an approved direction, proactively add cohesive finishing touches so the rendered UI delights without requiring micro-instructions for every detail.
+2. **Bold early drafts & no automatic aged paper:** Push bold, idea-rich concepts on first visual drafts (refinement can dial intensity back). Never default to cream, beige, or tinted-paper backgrounds—liking editorial typography does not mean aged paper (an explicit functional reader texture is an opt-in exception). Neither dark mode nor neon is an automatic fallback.
+3. **Authored character:** Convey personality through meaningful symbols, playful HTML-era details, domain-authentic copy, and small setup/payoff discoveries—never generic corporate quips.
+4. **Zero pointer focus ring across ALL controls:** Mouse clicks must never show or leave an incidental focus ring on `<button>`, `<a>`, `<select>`, `<input>`, `<textarea>`, `[role="button"]`, or `<summary>` (recoloring the ring does not pass). Preserve clear keyboard/programmatic focus rings, caret, selection, validation, pressed states, and unconditional `forced-colors` focus.
+5. **Continuous finishing where it fits:**
+   - *Sustained-reading surfaces:* Plan smooth, continuous transitions (entry, exit, and mid-flight interruption) across navigation, index panels, disclosures, and light/dark theme switches.
+   - *State-symbol changes:* Prefer centered geometry morphs (e.g., plus→minus holding the horizontal bar steady while collapsing the vertical stroke to center; bookmark/check morphs) with clean reversal over instant glyph swaps.
+   - *Authored emphasis highlights:* Animate chosen marks with a fitting sweep or draw (animated underlines are a liked option) rather than a static box—never apply to native selection or every heading.
+6. **Contextual actions & parts preview:** Put actions where the user already has context (bind practice exercises to the concept/example and carry state; label search/explanation buttons by benefit instead of `?` or `Help`). Prefer installed primitives first, search targeted components before custom builds, **show proposed new external UI parts in an isolated preview before integrating them into the product** (unless waived), and filter inspirations yourself instead of handing the user gallery homework.
+7. **Explain consequential taste choices:** Briefly state the purpose and tradeoff of substantial aesthetic or interaction directions before heavy implementation; proceed directly on routine repairs.
 
-Detailed procedures remain at those owners. Do not load every mode just because the skill is available.
+## Reference Modules (Load Only When Needed)
 
-## Preserve the task contract
+- [references/design-and-taste.md](references/design-and-taste.md) — Read for new visual identities, major redesigns, image-led planning, taste-tuning labs, or sourcing components/assets.
+- [references/engineering-craft.md](references/engineering-craft.md) — Read when writing or fixing CSS/tokens, embedded host surfaces, focus modality, accessibility, DOM redraws, state, or layout stress cases.
+- [references/motion-and-rendering.md](references/motion-and-rendering.md) — Read when designing UI motion, animated navigation/disclosures, expressive illustrations, custom materials/compositing, or Canvas/3D shaders.
 
-During editing and QC, proactively check the affected flow against this contract and fix basic design inconsistencies within scope.
+## Rendered Review and Commit Cadence
 
-Keep one compact acceptance contract in the project's existing brief, test record or handoff. Carry the intended experience, useful content/actions, rendered relationships, chosen finishing treatments and complete interaction through planning, implementation and revision. For a new build these come from the brief and applicable personal defaults; for refinement inherit the accepted render and explicit approvals. Distinguish requirements and accepted choices from provisional treatments and unverified observations; a first draft's omissions are not protected approvals. Passing one dimension cannot compensate for failing another; do not replace the contract with the latest criticism or a single overall score. Pass the same commitments to workers and reviewers. For an expressive illustration, carry its intended perceptual payoff and selected behavior or reason for stillness. Review that decision against the intended experience even if no illustration-motion feature was declared; checking only implemented effects cannot catch a missing response. A small repair needs only the commitments it could disturb, not a new document or whole-page exercise.
+Verify visible work in a real browser at desktop (~1280px), narrow mobile (~390px), and 200% zoom before calling it ready. Audit sibling controls side-by-side in light/dark themes, real mouse vs. keyboard focus, open/closed/re-rendered states, and reduced motion. For animations, capture or test live playback rather than trusting stills. Never claim an unseen UI looks right; report verified checks separately from inferences or untested viewports.
 
-## Checks and visual review before commit
-
-Move checks and design review earlier in the work. Use scoped demos before implementation when requested or needed to resolve taste, then verify the implemented experience. Any change to visible appearance—including numerical tweaks to an approved UI—needs a representative rendered artifact delivered and reviewed before committing. A requested value or approved direction does not establish approval of an unseen result. Routine nonvisual fixes need the relevant checks, without compulsory visual previews or taste selection.
-
-Render the changed component or relevant viewport with real representative content. Deliver a viewable screenshot, before/after comparison, or accessible local/interactive preview through the user's response surface; identify the treatment and relevant state. For motion, provide a playable recording or interactive preview that exposes the changed behavior, not only a still. Internal browser inspection, tool-only screenshots, saved-but-unshared files, tests, and prose descriptions are verification, not user delivery.
-
-Commit when the agreed checks pass and needed user review is satisfied. Within existing repository and publication authorization, commit and push together as one completion step; do not add a separate approval pause before pushing an approved commit. Resolve missing publication authorization before committing when the intended workflow includes a push. Respect explicit draft-only, hold or no-push requests and repository protections. If checks, delivery or review are blocked, keep the work uncommitted and report the blocker. An explicit review waiver or prior approval of the exact rendered treatment satisfies review; delegated taste, skipping a style comparison, silence or general commit/push permission does not. Further visible changes outside the approved treatment need another representative preview before commit, not a whole redesign exercise.
-
+Follow `AGENTS.md` for Git commits: create local verified milestone commits freely, and pause before production deploys, external PRs, or requested user visual sign-off gates.
