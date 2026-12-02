@@ -19,6 +19,7 @@ Favor interactive visuals whose behavior completes the subject's idea (manipulat
 ## 3. Material, Compositing, and 3D Diagnostics
 
 Consult only when custom materials, exports, or 3D renders look off:
+- **Organic atmospheric materiality:** Build procedural Canvas 2D / WebGL surfaces and centerpieces with multi-layered depth—organic veining or flow fields, directional oblique lighting with soft optical falloff, subtle specular edge rims, and fine micro-crystalline grain—rather than flat stripes or stark gradients.
 - Verify continuous background transmission, tint, and blur together for translucency; separate hairline rims from broad dissolve fades/dither; check straight vs. premultiplied alpha across light, dark, and checker backdrops; verify decoded distinct frame cadence on loops; keep silent hovers free of unplanned audio; build accurate 3D rest geometry/depth before motion; isolate heavy drawing in `OffscreenCanvas` if input lags.
 
 ## 4. Standing Canvas / 3D Render-Quality Defaults
