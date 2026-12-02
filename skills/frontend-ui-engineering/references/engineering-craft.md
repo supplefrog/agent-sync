@@ -1,6 +1,13 @@
 # Frontend Engineering Craft and Stress Checks
 
-Load when writing or debugging CSS cascades, host theming, focus modality, accessibility, DOM redraws, or responsive layout stress cases.
+Load as the primary track for Mode B (operational workbenches, dashboards, tuning labs) and Mode C (embedded host surfaces, bounded repairs), and run as a post-render verification pass on Mode A expressive worlds.
+
+## 0. Operational Density, Surface Hierarchy, and Embedded Cards (Mode B & C)
+
+- **Incumbent identity boundary (Mode C):** In bounded repairs inside an existing product, preserve typography, palette tokens, spacing rhythm, and layout intact—missing `DESIGN.md` never authorizes redesigning or creating a design-system document.
+- **Surface hierarchy WITH character:** Separate **reading** (clean editorial ground), **doing** (one tactile workspace surface with crisp semantic micro-icons, physical pressed/active elevation, and one deliberate focal anchor such as an accent edge rule), and **reference** (hairline dividers) instead of uniform 1px gray wireframes or scrubbed colorless controls.
+- **Dense-yet-clean operational clarity (ban minimalism by amputation):** On workbenches and inspectors, keep all essential tools intact (live search input, aggregate summary KPIs, secondary technical identifiers/paths, live filter counts). Unify density with hairline dividers, shared control strips, `tabular-nums`, and unobstructed desktop chip bars.
+- **Proportional space, measure & compact cards:** Never strand narrow prose inside a wide container leaving a dead empty right strip, or park a small label column beside short content creating a blank vertical gutter. Keep inline schematics inside embedded task cards compact enough that the primary submit CTA stays reachable within an ~800px desktop viewport, organize controls in natural workflow order, keep sibling buttons uniform per role, and follow `AGENTS.md`'s **Interactive Visual Controls** workflow (curves, sliders, split wipe, scale presets `1x, 1.5x, 2x`, reset, copyable params) when tuning visual choices.
 
 ## 1. CSS Cascade Ownership, Specificity, and Embedded Hosts
 
@@ -29,10 +36,10 @@ Browsers treat `<input>`, `<textarea>`, and `<select>` as `:focus-visible` on mo
 
 ## 5. Typography Separation, Accessible State, and DOM Redraw Continuity
 
-- Separate eyebrows, tabular metadata, controls, body prose, and active prompts into distinct typographic roles (via scale, weight, and rhythm) without leaking raw internal status/ID strings (`state=pending_v2`).
+- Separate distinct typographic roles cleanly without leaking raw internal status/ID strings (`state=pending_v2`).
 - Hide duplicated animated/crossfade label spans with `aria-hidden="true"` so only the active state announces cleanly.
 - **Survive `render()` redraws cleanly:** Patch DOM in place or preserve active focus, caret `selectionStart`/`selectionEnd`, open disclosures, and scroll position rather than destroying focused inputs.
-- **True modal focus containment & root-cause overflow:** Use `dialog.showModal()` (not `aria-modal="true"` on a `<div>`), explicitly save the opener trigger reference (not just `document.activeElement` in case of programmatic activation), and restore focus synchronously on close/`Escape` without leaving focus stranded on `<body>` behind `inert` or exit timers. Verify clipboard writes honestly (`try/catch` + `execCommand` return value) rather than announcing `Copied` on failure. Use `history.replaceState` for local filter/reading state, non-flashing async feedback on fast (<150ms) actions, and `min-width: 0` + local scrollers instead of masking horizontal overflow with `body { overflow-x: hidden }`.
+- **True modal focus containment & root-cause overflow:** Use `dialog.showModal()` (not `aria-modal="true"` on a `<div>`), explicitly save the opener trigger reference (not just `document.activeElement` in case of programmatic activation), and restore focus synchronously on close/`Escape` without leaving focus stranded on `<body>` behind `inert` or exit timers. Verify clipboard writes honestly (`try/catch` + `execCommand` return value) rather than announcing `Copied` on failure. Use `history.replaceState` cleanly without overwriting host fragments/state (`#...`), non-flashing async feedback on fast (<150ms) actions, and `min-width: 0` + local scrollers instead of masking horizontal overflow with `body { overflow-x: hidden }`.
 
 ## 6. Rendered Stress Checks (Verify in Headless Browser at Desktop, 390px Mobile, and 200% Zoom)
 
