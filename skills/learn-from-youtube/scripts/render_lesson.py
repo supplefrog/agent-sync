@@ -292,6 +292,31 @@ def _transform_citations(soup, used_ids):
                         li['data-source-url'] = url
                     sources_map[num] = {'id': anchor_id, 'title': title, 'url': url}
             elif getattr(sib, 'name', None) == 'p':
+                raw_lines = [line.strip() for line in sib.get_text('\n').splitlines() if line.strip()]
+                if len(raw_lines) > 1 and all(SOURCE_NUM_PREFIX_RE.match(line) for line in raw_lines):
+                    next_sib = sib.find_next_sibling()
+                    ol = soup.new_tag('ol', attrs={'class': 'sources-list'})
+                    source_container_ids.add(id(ol))
+                    for line in raw_lines:
+                        m = SOURCE_NUM_PREFIX_RE.match(line)
+                        num = m.group(1)
+                        li = soup.new_tag('li', value=num)
+                        li.string = line
+                        _linkify_bare_urls(soup, li)
+                        title, url = _extract_source_meta(li, num)
+                        anchor_id = f'source-{num}'
+                        if num not in sources_map and anchor_id not in used_ids:
+                            li['id'] = anchor_id
+                            used_ids.add(anchor_id)
+                            li['data-source-num'] = num
+                            li['data-source-title'] = title
+                            if url:
+                                li['data-source-url'] = url
+                            sources_map[num] = {'id': anchor_id, 'title': title, 'url': url}
+                        ol.append(li)
+                    sib.replace_with(ol)
+                    sib = next_sib
+                    continue
                 text = sib.get_text(' ', strip=True)
                 m = SOURCE_NUM_PREFIX_RE.match(text)
                 if m:

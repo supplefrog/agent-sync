@@ -266,8 +266,24 @@ class MediaToolTests(unittest.TestCase):
         self.assertTrue(all(0 < packet['duration'] <= 3 for packet in packets))
         self.assertEqual(packets[1]['start'], packets[0]['end'] - .5)
         self.assertEqual(packets[-1]['start'], pause['end'])
-        self.assertEqual(cli('map_timeline.py', *args).returncode, 0)
+        # Existing manifest path must be protected against silent overwrite.
+        self.assertEqual(cli('map_timeline.py', *args).returncode, 1)
         self.assertEqual(path.read_bytes(), original)
+
+    def test_mapper_preserves_silent_visual_demonstration(self):
+        silent_demo = self.root / 'silent demo.mp4'
+        luma = 'if(lt(T,20),16,if(lt(T,21),235,if(lt(T,22),16,if(lt(T,23),235,16))))'
+        subprocess.run(
+            ['ffmpeg', '-v', 'error', '-nostdin',
+             '-f', 'lavfi', '-i', f"nullsrc=s=96x64:r=10:d=40,geq=lum='{luma}':cb=128:cr=128",
+             '-f', 'lavfi', '-i', r'sine=duration=40,volume=0:enable=between(t\,10\,30)',
+             '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', str(silent_demo)],
+            capture_output=True, check=True, timeout=40,
+        )
+        report = map_timeline(silent_demo, min_silence=15, packet_duration=20, overlap=0)
+        self.assertTrue(report['high_activity_windows'])
+        native_packets = [p for p in report['packets'] if p['mode'] == 'native_video']
+        self.assertTrue(any(p['start'] <= 20 and p['end'] >= 23 for p in native_packets), report)
 
     def test_mapper_skip_scene_and_custom_silence_duration(self):
         report = map_timeline(self.media, min_silence=16.5, skip_scene=True)
@@ -313,10 +329,23 @@ class MediaToolTests(unittest.TestCase):
         manifest = self.root / 'batch manifest.json'
         data = map_timeline(self.media, packet_duration=6, overlap=.5, skip_scene=True)
         manifest.write_text(json.dumps(data), encoding='utf-8')
+        # Mode-aware default emits .wav for audio_plus_keyframes packets.
+        auto_out = self.root / 'auto batch'
+        auto_receipt = self.root / 'auto receipt.json'
+        auto_res = cli('slice_clip.py', self.media, '--batch-manifest', manifest, '--output-dir',
+                       auto_out, '--workers', 2, '--overlap', 1, '--receipt', auto_receipt, '--source-origin', 100)
+        self.assertEqual(auto_res.returncode, 0, auto_res.stdout + auto_res.stderr)
+        auto_report = json.loads(auto_receipt.read_text(encoding='utf-8'))
+        self.assertEqual(auto_report['status'], 'sliced_batch_ready')
+        self.assertTrue((auto_out / 'packet-001.wav').exists())
+        self.assertEqual(auto_report['packets'][0]['recommended_mode'], 'audio_plus_keyframes')
+
+        # --force-video encodes all packets as .mp4.
         output = self.root / 'video batch'
         receipt = self.root / 'batch receipt.json'
         result = cli('slice_clip.py', self.media, '--batch-manifest', manifest, '--output-dir',
-                     output, '--workers', 2, '--overlap', 1, '--receipt', receipt, '--source-origin', 100)
+                     output, '--workers', 2, '--overlap', 1, '--receipt', receipt, '--source-origin', 100,
+                     '--force-video')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         report = json.loads(receipt.read_text(encoding='utf-8'))
         self.assertEqual(report['status'], 'sliced_batch_ready')
@@ -331,7 +360,7 @@ class MediaToolTests(unittest.TestCase):
             self.assertEqual(packet['source_origin_seconds'], 100 + packet['requested_start_seconds'])
             self.assertIn('decoded trimming', packet['timing_note'])
             self.assertNotIn('approximate', packet['timestamp_mapping'])
-        retry = cli('slice_clip.py', self.media, '--manifest', manifest, '--output-dir', output)
+        retry = cli('slice_clip.py', self.media, '--manifest', manifest, '--output-dir', output, '--force-video')
         self.assertEqual(retry.returncode, 1)
         self.assertIn('Existing packet is protected', retry.stderr)
 
@@ -360,6 +389,41 @@ class MediaToolTests(unittest.TestCase):
             capture_output=True, check=True, timeout=20,
         )
         self.assertAlmostEqual(first_frame.stdout[0], 30, delta=5)
+
+
+class SkillAndReaderParityTests(unittest.TestCase):
+    def test_skill_frontmatter_yaml_and_multiline_sources(self):
+        skill_text = (SCRIPTS.parent / 'SKILL.md').read_text(encoding='utf-8')
+        frontmatter = skill_text.split('---', 2)[1]
+        # Verify quoted compatibility line avoids unquoted YAML mapping-in-scalar syntax error
+        compat_line = next(l for l in frontmatter.splitlines() if l.startswith('compatibility:'))
+        self.assertTrue(compat_line.split(':', 1)[1].strip().startswith('"'))
+        try:
+            import yaml
+            parsed = yaml.safe_load(frontmatter)
+            self.assertEqual(parsed['name'], 'learn-from-youtube')
+        except ImportError:
+            pass
+        try:
+            import render_lesson
+            from bs4 import BeautifulSoup
+        except ImportError:
+            self.skipTest('Reader dependencies unavailable in this interpreter')
+        with tempfile.TemporaryDirectory() as tmp:
+            md = Path(tmp) / 'lesson.md'
+            out = Path(tmp) / 'lesson.html'
+            md.write_text(
+                '# Demo\n\n## Section\n\nClaims [1][2][3].\n\n## Sources\n\n'
+                '[1] https://example.org/a — Alpha\n'
+                '[2] https://example.org/b — Beta\n'
+                '[3] https://example.org/c — Gamma\n',
+                encoding='utf-8',
+            )
+            render_lesson.render(md, out)
+            soup = BeautifulSoup(out.read_text(encoding='utf-8'), 'html.parser')
+            for idx in ('1', '2', '3'):
+                self.assertIsNotNone(soup.find(id=f'source-{idx}'), f'Missing #source-{idx}')
+            self.assertEqual(len(soup.select('a.citation')), 3)
 
 
 if __name__ == '__main__':

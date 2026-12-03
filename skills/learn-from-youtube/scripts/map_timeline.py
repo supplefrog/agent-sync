@@ -63,8 +63,21 @@ def high_activity_windows(changes, duration):
         cluster.append(second)
 
 
+def merge_intervals(spans):
+    ordered = sorted((s['start'], s['end']) for s in spans if s['end'] > s['start'])
+    merged = []
+    for start, end in ordered:
+        if merged and start <= merged[-1][1] + 1e-6:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return [interval(start, end) for start, end in merged]
+
+
 def recommend_packets(active, windows, packet_duration, overlap):
-    for segment in active:
+    # Preserve silent visual demonstrations by unioning active speech with high-activity visual windows.
+    covered = merge_intervals([*active, *windows])
+    for segment in covered:
         start, end = segment['start'], segment['end']
         bands = []
         for window in windows:
@@ -143,6 +156,8 @@ def main():
         if args.output.resolve() == args.media.resolve() or (
                 args.output.exists() and args.media.samefile(args.output)):
             raise ValueError('Manifest must not overwrite source')
+        if args.output.exists():
+            raise FileExistsError(f'Choose a new output file; existing manifest is protected: {args.output}')
         result = map_timeline(args.media, silence_db=args.silence_db, min_silence=args.min_silence,
                               scene_threshold=args.scene_threshold, packet_duration=args.packet_duration,
                               overlap=args.overlap, skip_scene=args.skip_scene)

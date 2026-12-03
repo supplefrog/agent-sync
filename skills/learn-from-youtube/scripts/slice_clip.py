@@ -125,14 +125,15 @@ def slice_media(media, output, start, duration, height=720, crf=28,
 
 
 def slice_batch(media, manifest, output_dir, *, workers=4, overlap=0.0,
-                receipt=None, audio_only=False, **encoding):
+                receipt=None, audio_only=False, force_video=False, **encoding):
     if workers < 1 or not math.isfinite(overlap) or overlap < 0:
         raise ValueError('Workers must be positive and overlap must be finite and nonnegative')
+    if audio_only and force_video:
+        raise ValueError('Use either --audio-only or --force-video, not both')
     packets = json.loads(Path(manifest).read_text(encoding='utf-8-sig'))['packets']
     if not isinstance(packets, list):
         raise ValueError('Manifest packets must be an array')
     output_dir = Path(output_dir).resolve()
-    extension = '.wav' if audio_only else '.mp4'
     jobs = []
     previous_bounds = None
     previous_left = None
@@ -151,20 +152,23 @@ def slice_batch(media, manifest, output_dir, *, workers=4, overlap=0.0,
         duration = round(end - left, 6)
         if not 0 < duration <= 600:
             raise ValueError(f'Packet {index} duration with overlap must be within 600 seconds')
+        mode = packet.get('mode')
+        packet_audio_only = True if audio_only else (False if force_video else mode == 'audio_plus_keyframes')
+        extension = '.wav' if packet_audio_only else '.mp4'
         target = output_dir / f'packet-{index:03d}{extension}'
         if target.exists():
             raise FileExistsError(f'Existing packet is protected: {target}')
         if receipt and target.resolve() == Path(receipt).resolve():
             raise ValueError('Receipt must not overwrite a batch packet')
-        jobs.append((target, left, duration, packet.get('mode')))
+        jobs.append((target, left, duration, mode, packet_audio_only))
         previous_bounds = start, end
         previous_left = left
 
     def run(job):
-        target, start, duration, mode = job
+        target, start, duration, mode, packet_audio_only = job
         staged = Path(staging) / target.name
         try:
-            result = slice_media(media, staged, start, duration, audio_only=audio_only, **encoding)
+            result = slice_media(media, staged, start, duration, audio_only=packet_audio_only, **encoding)
             target.touch(exist_ok=False)
             try:
                 staged.replace(target)
@@ -209,6 +213,8 @@ def main():
     parser.add_argument('--fps', type=float, default=None, help='Optional output FPS (e.g., 2 for long slide/lecture packets)')
     parser.add_argument('--mono', action='store_true', help='Downmix audio to mono (smaller speech packets)')
     parser.add_argument('--audio-only', action='store_true')
+    parser.add_argument('--force-video', action='store_true',
+                        help='Encode all batch packets as MP4 video even when manifest recommends audio_plus_keyframes')
     parser.add_argument('--max-bytes', type=int, default=50_000_000)
     parser.add_argument('--source-origin', type=float, default=0.0)
     parser.add_argument('--receipt', type=Path, default=None)
@@ -228,7 +234,7 @@ def main():
             raise ValueError('Receipt must not overwrite an input or output')
         if args.batch_manifest:
             result = slice_batch(args.media, args.batch_manifest, args.output_dir, workers=args.workers,
-                                 overlap=args.overlap, receipt=args.receipt, **encoding)
+                                 overlap=args.overlap, receipt=args.receipt, force_video=args.force_video, **encoding)
         else:
             result = slice_media(args.media, args.output, args.start, args.duration, **encoding)
         if args.receipt:
