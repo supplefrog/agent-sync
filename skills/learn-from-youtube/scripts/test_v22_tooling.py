@@ -272,18 +272,18 @@ class MediaToolTests(unittest.TestCase):
 
     def test_mapper_preserves_silent_visual_demonstration(self):
         silent_demo = self.root / 'silent demo.mp4'
-        luma = 'if(lt(T,20),16,if(lt(T,21),235,if(lt(T,22),16,if(lt(T,23),235,16))))'
+        luma = 'if(lt(T,16),16,if(lt(T,18),235,if(lt(T,20),16,if(lt(T,22),235,30))))'
         subprocess.run(
             ['ffmpeg', '-v', 'error', '-nostdin',
-             '-f', 'lavfi', '-i', f"nullsrc=s=96x64:r=10:d=40,geq=lum='{luma}':cb=128:cr=128",
-             '-f', 'lavfi', '-i', r'sine=duration=40,volume=0:enable=between(t\,10\,30)',
+             '-f', 'lavfi', '-i', f"nullsrc=s=96x64:r=10:d=34,geq=lum='{luma}':cb=128:cr=128",
+             '-f', 'lavfi', '-i', r'sine=duration=34,volume=0:enable=between(t\,10\,30)',
              '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', str(silent_demo)],
             capture_output=True, check=True, timeout=40,
         )
         report = map_timeline(silent_demo, min_silence=15, packet_duration=20, overlap=0)
         self.assertTrue(report['high_activity_windows'])
         native_packets = [p for p in report['packets'] if p['mode'] == 'native_video']
-        self.assertTrue(any(p['start'] <= 20 and p['end'] >= 23 for p in native_packets), report)
+        self.assertTrue(any(p['start'] <= 16 and p['end'] >= 22 for p in native_packets), report)
 
     def test_mapper_skip_scene_and_custom_silence_duration(self):
         report = map_timeline(self.media, min_silence=16.5, skip_scene=True)
@@ -393,7 +393,7 @@ class MediaToolTests(unittest.TestCase):
 
 class SkillAndReaderParityTests(unittest.TestCase):
     def test_skill_frontmatter_yaml_and_multiline_sources(self):
-        skill_text = (SCRIPTS.parent / 'SKILL.md').read_text(encoding='utf-8')
+        skill_text = (Path(__file__).resolve().parent.parent / 'SKILL.md').read_text(encoding='utf-8')
         frontmatter = skill_text.split('---', 2)[1]
         # Verify quoted compatibility line avoids unquoted YAML mapping-in-scalar syntax error
         compat_line = next(l for l in frontmatter.splitlines() if l.startswith('compatibility:'))
