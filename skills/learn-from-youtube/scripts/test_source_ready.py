@@ -1,4 +1,5 @@
 """Offline regression checks for the source-ready CLI; FFmpeg required."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -16,6 +17,9 @@ class ReadinessTests(unittest.TestCase):
         cls.root = Path(cls.temp.name)
         cls.good = cls.root / 'good.mp4'
         subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=10', '-t', '2', '-c:v', 'libx264', '-y', str(cls.good)], check=True, timeout=30)
+        cls.audio = cls.root / 'tone.wav'
+        subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-f', 'lavfi', '-i',
+                        'sine=duration=2', str(cls.audio)], check=True, timeout=30)
 
     @classmethod
     def tearDownClass(cls):
@@ -53,6 +57,34 @@ class ReadinessTests(unittest.TestCase):
 
     def test_required_audio_missing(self):
         self.assertNotEqual(self.gate(self.good, extra=['--require-audio'])[0], 0)
+
+    def test_audio_only_gate_checks_duration_decode_digest_and_invariance(self):
+        before = self.audio.stat()
+        digest = hashlib.sha256(self.audio.read_bytes()).hexdigest()
+        code, result = self.gate(self.audio, extra=['--audio-only'])
+        self.assertEqual(code, 0, result)
+        self.assertTrue(result['audio_present'])
+        self.assertTrue(result['full_decode_passed'])
+        self.assertEqual(result['decoded_end_seconds'], {'audio': 2})
+        self.assertIsNone(result['video'])
+        self.assertEqual(result['decoded_frames'], 0)
+        self.assertEqual(result['sha256'], digest)
+        after = self.audio.stat()
+        self.assertEqual((before.st_size, before.st_mtime_ns), (after.st_size, after.st_mtime_ns))
+        self.assertNotEqual(self.gate(self.audio)[0], 0)
+        self.assertNotEqual(self.gate(self.audio, '4', extra=['--audio-only'])[0], 0)
+        self.assertNotEqual(self.gate(self.good, extra=['--audio-only'])[0], 0)
+
+    def test_audio_only_rejects_truncated_and_reference_inputs(self):
+        truncated = self.root / 'truncated.wav'
+        truncated.write_bytes(self.audio.read_bytes()[:4000])
+        disguised = self.root / 'reference.wav'
+        disguised.write_text(f"ffconcat version 1.0\nfile '{self.audio.name}'\n", encoding='utf-8')
+        for path in (truncated, disguised):
+            with self.subTest(path=path.name):
+                code, result = self.gate(path, extra=['--audio-only'])
+                self.assertNotEqual(code, 0)
+                self.assertEqual(result['status'], 'blocked')
 
     def test_insufficient_resolution(self):
         self.assertNotEqual(self.gate(self.good, extra=['--min-height', '1080'])[0], 0)

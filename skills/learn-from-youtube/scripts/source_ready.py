@@ -1,4 +1,4 @@
-"""Validate a bounded local video before dispatch; no network or worker launch.
+"""Validate bounded local video or audio before dispatch.
 
 Exit 0 means decodable media, NOT source fidelity or lesson acceptance.
 Requires ffmpeg and ffprobe on PATH. A failed attempt replaces stale readiness.
@@ -16,7 +16,7 @@ import tempfile
 # Reject playlist/reference demuxers before they can open nested resources.
 # MOV external data references remain disabled by FFmpeg's default demuxer policy.
 MEDIA_INPUT_OPTIONS = ['-protocol_whitelist', 'file', '-format_whitelist',
-                       'mov,matroska,webm,avi,mpegts,mpeg,flv,ogg']
+                       'mov,matroska,webm,avi,mpegts,mpeg,flv,ogg,wav,mp3,aac,flac']
 
 
 def write_receipt(path, value):
@@ -33,7 +33,8 @@ def write_receipt(path, value):
         if name and Path(name).exists(): Path(name).unlink()
 
 
-def check(media, duration, min_height=1, require_audio=False, max_bytes=250_000_000):
+def check(media, duration, min_height=1, require_audio=False, max_bytes=250_000_000,
+          *, audio_only=False):
     media = Path(media).resolve()
     if not math.isfinite(duration) or not 0 < duration <= 600:
         raise ValueError('Expected duration must be finite and within 600 seconds; validate larger sources in bounded packets')
@@ -44,17 +45,20 @@ def check(media, duration, min_height=1, require_audio=False, max_bytes=250_000_
     data = json.loads(probe.stdout)
     video = next((s for s in data['streams'] if s['codec_type'] == 'video'), None)
     audio = next((s for s in data['streams'] if s['codec_type'] == 'audio'), None)
-    if not video or video.get('height', 0) < min_height:
+    if not audio_only and (not video or video.get('height', 0) < min_height):
         raise ValueError('Missing video or insufficient image height')
-    if require_audio and not audio:
+    if (require_audio or audio_only) and not audio:
         raise ValueError('Required audio unavailable')
-    for stream in [video] + ([audio] if require_audio else []):
+    streams = {} if audio_only else {'video': video}
+    if require_audio or audio_only:
+        streams['audio'] = audio
+    for stream in streams.values():
         actual = float(stream.get('duration', data['format'].get('duration', 'nan')))
         if not math.isfinite(actual) or not duration - 0.15 <= actual <= duration + 1:
             raise ValueError('Media duration does not cover the expected bounded interval')
     coverage = {}
     frames = 0
-    for kind in ['video'] + (['audio'] if require_audio else []):
+    for kind in streams:
         mapping = '0:v:0' if kind == 'video' else '0:a:0'
         decode = subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-xerror', '-err_detect', 'explode',
                                  *MEDIA_INPUT_OPTIONS, '-i', str(media), '-map', mapping,
@@ -75,7 +79,11 @@ def check(media, duration, min_height=1, require_audio=False, max_bytes=250_000_
     after = media.stat()
     if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
         raise ValueError('Source changed during validation')
-    return {'status': 'media_ready_not_semantically_reviewed', 'media': str(media), 'bytes': after.st_size, 'mtime_ns': after.st_mtime_ns, 'sha256': digest.hexdigest(), 'expected_duration': duration, 'video': {'codec': video['codec_name'], 'width': video['width'], 'height': video['height'], 'duration': video.get('duration')}, 'audio_present': bool(audio), 'full_decode_passed': True, 'decoded_frames': frames, 'decoded_end_seconds': coverage, 'perceptual_review': False}
+    video_info = None if audio_only else {
+        'codec': video['codec_name'], 'width': video['width'],
+        'height': video['height'], 'duration': video.get('duration'),
+    }
+    return {'status': 'media_ready_not_semantically_reviewed', 'media': str(media), 'bytes': after.st_size, 'mtime_ns': after.st_mtime_ns, 'sha256': digest.hexdigest(), 'expected_duration': duration, 'video': video_info, 'audio_present': bool(audio), 'full_decode_passed': True, 'decoded_frames': frames, 'decoded_end_seconds': coverage, 'perceptual_review': False}
 
 
 def main():
@@ -84,6 +92,7 @@ def main():
     parser.add_argument('--duration', type=float, required=True)
     parser.add_argument('--min-height', type=int, default=1)
     parser.add_argument('--require-audio', action='store_true')
+    parser.add_argument('--audio-only', action='store_true', help='Validate the audio track alone')
     parser.add_argument('--max-bytes', type=int, default=250_000_000)
     parser.add_argument('--receipt', type=Path, required=True)
     args = parser.parse_args()
@@ -93,7 +102,8 @@ def main():
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
     write_receipt(args.receipt, {'status': 'blocked_validation_incomplete'})
     try:
-        result = check(args.media, args.duration, args.min_height, args.require_audio, args.max_bytes)
+        result = check(args.media, args.duration, args.min_height, args.require_audio, args.max_bytes,
+                       audio_only=args.audio_only)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         result = {'status': 'blocked', 'error_type': type(exc).__name__, 'reason': str(exc)[:600]}
     write_receipt(args.receipt, result)
