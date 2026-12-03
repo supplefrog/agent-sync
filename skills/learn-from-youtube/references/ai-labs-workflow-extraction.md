@@ -30,7 +30,7 @@ Also capture prerequisites, actor boundaries, concurrency/dependencies, cost/tim
 ## Reconstruction rules
 
 - Reproduce behavior, not proprietary wording.
-- Prefer one coherent Hermes-native owner over copying the channel's arbitrary skill count or Claude-only wrappers.
+- Prefer one coherent host-native owner over copying the channel's arbitrary skill count or single-harness wrappers.
 - Replace magic keywords with explicit supported mechanisms.
 - Make checks immutable before execution when the video's failure is self-authored verification.
 - Keep builders, critics, and parent verification distinct where that distinction is load-bearing.
