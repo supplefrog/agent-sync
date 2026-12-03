@@ -5,7 +5,7 @@ license: MIT
 compatibility: Dual-mode: native video+audio models watch bounded sliced clips directly; non-video models fall back to transcript/ASR + contact sheets + targeted stills. Local media tools (ffmpeg/ffprobe/Python) are optional and authorization-bound.
 metadata:
   author: supplefrog
-  version: "2.0.0"
+  version: "2.1.0"
   hermes:
     tags: [youtube, video, learning, research, transcripts]
     related_skills: [youtube-content]
@@ -61,5 +61,13 @@ As you watch (Path A) or review channels (Path B), maintain a compact **internal
 ### 2. Verify, synthesize, and run the editorial gate
 Verify flagged consequential claims and inferences against primary sources, then read [references/output-contract.md](references/output-contract.md) to write and audit the standalone lesson. Organize around the subject's mental model — not a chronological transcript dump — and finish with transfer-oriented retrieval checks and selective upstream citations.
 
-## Long-source hygiene
-For multi-hour recordings, process in bounded topic windows (scout -> slice -> ledger -> global synthesis pass against the full ledger). Never recursively summarize summaries without checking the ledger/source. Keep temporary slices, contact sheets, and scratch renders outside checked-out project repos and clean them up afterward.
+## Very large & multi-hour videos (>20 min) — Adaptive Hybrid Map-Reduce
+
+Never feed hours of raw video sequentially into a single context window (multimodal token bloat degrades attention on earlier segments), and do not treat native-only vs. non-native as a rigid dogma — combine both channels for maximum output reliability:
+
+1. **Global Map first (cheap non-native pass):** Scout the entire recording upfront with `scripts/scout_video.py`, companion PDF/slide outlines, creator captions/transcripts (when available), and silence detection. Build a chapter map, skip silent intermissions/dead air, and classify each chapter by **audiovisual coupling**:
+   - **High-coupling (Native video required):** Embedded third-party videos/audio players (often blank in slide PDFs), live UI/code/chart walkthroughs, live polls/tables/demos, heavy code-switching or noisy/missing captions, or any spot where speech and slides may diverge.
+   - **Low-coupling (Hybrid or compact native):** Static-slide monologues or talking-head Q&As when verified captions/transcripts and crisp companion slides exist — either pair transcript + slides + targeted native spot-checks, or watch compact low-fps native packets.
+2. **Slice compact chapter packets:** Cut active native-watch spans into **8–10 minute** packets (`scripts/slice_clip.py --fps 2 --crf 30 --mono --audio-bitrate 48k` for slide/talking-head lectures — ~1 MB/min, ~7× faster encode, crisp 720p text for 1 fps video ingestion; keep higher `--fps` for rapid-motion demos).
+3. **Fan out parallel chapter workers (Map):** Assign each isolated worker **1 coherent chapter (~15–30 min / 2–3 native packets)** alongside its matching slide range and any clean transcript/baseline notes. Pairing native packets *with* companion PDFs and verified text beats either channel alone: native video catches slips, tone, code-switching, and live visuals while text/slides anchor exact names, numbers, and formulas.
+4. **Global synthesis & audit (Reduce):** Merge chapter manuscripts in the parent (pure text + native figures, zero raw-video bloat), deduplicate cross-session recaps, harmonize citations, and run the editorial gate once globally. Never recursively summarize summaries without checking the ledger/source. Keep temporary slices outside checked-out project repos and clean them up afterward.

@@ -60,7 +60,7 @@ class VideoScoutingAndSlicingTests(unittest.TestCase):
 
     def test_slice_native_video_and_audio_only(self):
         clip = self.root / 'clip.mp4'
-        res = slice_media(self.media, clip, start=1.0, duration=3.0, height=180, source_origin=120.0)
+        res = slice_media(self.media, clip, start=1.0, duration=3.0, height=180, source_origin=120.0, fps=2.0, mono=True)
         self.assertEqual(res['status'], 'sliced_packet_ready')
         self.assertEqual(res['mode'], 'native_video')
         self.assertEqual(res['source_origin_seconds'], 121.0)

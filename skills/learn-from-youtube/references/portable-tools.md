@@ -25,6 +25,9 @@ Slice a compact, watchable `.mp4` packet (<=10 min) for direct native-video inge
 # Native-video watchable clip (720p, CRF 28, AAC 64k, faststart)
 python SKILL_DIR/scripts/slice_clip.py SOURCE.ts --start 3400 --duration 180 --output WORK/clip-01.mp4 --receipt WORK/clip-01.json
 
+# Large/multi-hour slide lecture packet (8–10 min, 2 fps, CRF 30, mono 48k AAC -> ~1 MB/min, ~7x faster)
+python SKILL_DIR/scripts/slice_clip.py SOURCE.ts --start 3400 --duration 480 --fps 2 --crf 30 --mono --audio-bitrate 48k --output WORK/ch01-p1.mp4 --receipt WORK/ch01-p1.json
+
 # Fallback bounded audio extraction for ASR
 python SKILL_DIR/scripts/slice_clip.py SOURCE.ts --start 3400 --duration 180 --audio-only --output WORK/clip-01.wav --receipt WORK/clip-01-audio.json
 ```

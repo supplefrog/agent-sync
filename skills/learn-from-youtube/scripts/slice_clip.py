@@ -20,7 +20,7 @@ OUTPUT_PROBE_OPTIONS = ['-protocol_whitelist', 'file', '-format_whitelist',
 
 def slice_media(media, output, start, duration, height=720, crf=28,
                 audio_bitrate='64k', audio_only=False, max_bytes=50_000_000,
-                source_origin=0.0, timeout=240):
+                source_origin=0.0, timeout=240, fps=None, mono=False):
     media, output = Path(media).resolve(), Path(output).resolve()
     if output.exists():
         raise FileExistsError('Choose a new output path; existing outputs are protected')
@@ -32,6 +32,8 @@ def slice_media(media, output, start, duration, height=720, crf=28,
         raise ValueError('Duration must be finite and within 600 seconds (10 minutes)')
     if not 144 <= height <= 1080 or not 18 <= crf <= 40 or not 1 <= max_bytes <= 250_000_000:
         raise ValueError('Encoding or size bounds exceeded')
+    if fps is not None and (not math.isfinite(fps) or not 0.5 <= fps <= 60):
+        raise ValueError('fps must be between 0.5 and 60')
 
     before = media.stat()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -53,13 +55,15 @@ def slice_media(media, output, start, duration, height=720, crf=28,
             *codec, '-n', str(output),
         ]
     else:
+        vf_parts = ([f'fps={fps}'] if fps is not None else []) + [f'scale=-2:min({height}\\,ih)']
+        audio_ch = ['-ac', '1'] if mono else []
         cmd = [
             'ffmpeg', '-nostdin', '-hide_banner', '-v', 'error',
             *MEDIA_INPUT_OPTIONS, *seek_args,
             '-t', str(duration), '-map', '0:v:0', '-map', '0:a:0?',
-            '-vf', f'scale=-2:min({height}\\,ih)',
+            '-vf', ','.join(vf_parts),
             '-c:v', 'libx264', '-preset', 'veryfast', '-crf', str(crf), '-pix_fmt', 'yuv420p',
-            '-c:a', 'aac', '-b:a', audio_bitrate, '-movflags', '+faststart',
+            '-c:a', 'aac', *audio_ch, '-b:a', audio_bitrate, '-movflags', '+faststart',
             '-n', str(output),
         ]
 
@@ -124,6 +128,8 @@ def main():
     parser.add_argument('--height', type=int, default=720)
     parser.add_argument('--crf', type=int, default=28)
     parser.add_argument('--audio-bitrate', default='64k')
+    parser.add_argument('--fps', type=float, default=None, help='Optional output FPS (e.g., 2 for long slide/lecture packets)')
+    parser.add_argument('--mono', action='store_true', help='Downmix audio to mono (smaller speech packets)')
     parser.add_argument('--audio-only', action='store_true')
     parser.add_argument('--max-bytes', type=int, default=50_000_000)
     parser.add_argument('--source-origin', type=float, default=0.0)
@@ -133,7 +139,7 @@ def main():
         result = slice_media(
             args.media, args.output, args.start, args.duration,
             args.height, args.crf, args.audio_bitrate, args.audio_only,
-            args.max_bytes, args.source_origin,
+            args.max_bytes, args.source_origin, fps=args.fps, mono=args.mono,
         )
         if args.receipt:
             if args.receipt.resolve() in {args.media.resolve(), args.output.resolve()}:
