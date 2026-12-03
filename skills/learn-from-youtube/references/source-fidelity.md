@@ -1,50 +1,38 @@
-# Audiovisual evidence and source figures
+# Audiovisual evidence, dual-mode extraction, and source figures
 
-Use when a lesson depends on recordings, imperfect transcripts, slides, figures or demonstrations. These are evidence boundaries, not a requirement to exhaustively decode every frame.
+Use when a lesson depends on video recordings, live slides, charts, embedded clips, demonstrations, or imperfect transcripts.
 
-## Keep the channels distinct
+## Dual-mode extraction playbook
 
-Record what was available, acquired, inspected and incorporated for each channel: captions/ASR, perceptual audio listening, slide text, slide images, recording frames and clip sequences. A count of files or segments establishes inventory only. State the sampled scope and unresolved gaps without implying complete audiovisual understanding.
+### Path A — Native-video watching (Video+audio-capable models)
 
-Review the selected scope against the original clock. Validate segment bounds, missing intervals and repetitions before citing. Preserve repairs as flags; padding, resampling or timestamp clamping does not recover missing evidence. On multilingual speech, inspect whether language changes were captured; a multilingual setting alone is not an accuracy test. Use targeted listening where a consequential spoken claim remains unclear, or label it unresolved when listening is unavailable.
+Direct video ingestion is strictly superior to transcript + keyframe heuristics because it preserves synchrony across speech, slides, mouse pointers, live animations, embedded videos, and multilingual/code-switched dialogue.
 
-Slides and recordings can differ. A companion page may recover a readable diagram but cannot establish that it was shown, animated or explained at an assumed time. Record the page reference separately from approximate recording seeks. Inspect before/during/after states when change conveys the mechanism; do not invent unseen motion or dialogue.
+1. **Timeline scouting (`scripts/scout_video.py`):** On recordings longer than 10 minutes, generate a fast timestamped contact sheet (e.g., 20–30 tiles across the video, or denser within a chapter) using keyframe seeks. Read the sheet alongside any companion PDF slides to locate slide transitions, live screen shares, embedded video/audio players (which often export as blank black boxes in companion PDFs), breaks, and Q&A blocks.
+2. **Bounded clip slicing (`scripts/slice_clip.py`):** Slice in-scope windows into 2–5 minute `.mp4` packets (default 720p, CRF 28, AAC 64k, faststart — keeps slide text sharp at ~3–10 MB per 3 min). Record exact `source_origin_seconds` internally so every timestamp in the final lesson maps back to the original source clock (never expose clip-relative offsets in learner prose).
+3. **Active cross-channel audit while watching:**
+   - **Speech vs. Slide / Chart:** Read on-screen bullets, table cells, axis directions, units, scales, and legends *while listening*. Speakers frequently misread their own slides, invert definitions aloud, or misstate plotted slopes/axes.
+   - **Demo, derivation, or data design vs. claimed conclusion:** When a speaker runs a live demo, poll, chart, benchmark, derivation, or experiment, note what the setup actually controls for versus what the speaker claims it proves (missing control arms, non-random grouping, baseline priors, confounds, unstated assumptions) so the lesson can state the exact inferential limit concisely.
+   - **Embedded third-party clips & live interactions:** Watch embedded explainers/animations with full audio to capture both their core example and any pop-science errors, plus the host's reaction, audience Q&As, and impromptu analogies.
+
+### Path B — Non-native-video fallback (Text + image models)
+
+When your runtime cannot read video+audio files directly, combine every accessible channel honestly:
+
+1. **Transcript / ASR hygiene:** Prefer creator captions (JSON3, then VTT via `scripts/clean_vtt.py`). When captions are missing or when a missing phrase, qualifier, negation, or code-switched passage could change meaning, run bounded audio extraction (`scripts/slice_clip.py --audio-only`) with an authorized speech-to-text tool — never mistake an ASR dropout for speaker silence.
+2. **Synchronized visual & slide verification:** Use `scripts/scout_video.py` to map the timeline, inspect companion PDFs/slides natively, and call `scripts/capture_frames.py` densely around transitions, graphs, tables, UI/code updates, and embedded-clip frames. Compare consequential caption or ASR wording against a readable frame and matching slide at the same source timestamp, checking plotted values and demos against the speaker's claims. Before tightening prose, verify every recovered visual state, plotted point, and speaker caveat made it into the lesson.
+3. **Fallback provenance without pipeline leakage:** Tuck one brief, plain-language reader note at the end stating which source channels backed the lesson (e.g., captions/speech transcription, companion slides, sampled stills) and any genuinely unrecovered moments, while keeping script names, local workspace/file paths, stream offsets, and frame/tile counts strictly in internal working records. Attribute vocal emphasis only when audio was directly perceptible. Never invent dialogue, motion, or embedded-clip narration; bridge concepts via slides and primary sources marked as external context.
 
 ## Acquisition readiness and bounded recovery
 
-The parent owns acquisition before lesson-worker dispatch. Verify the resolved extractor binary/version, decoder and runtime, then fetch a short clip from the intended interval and decode it before fetching the bounded work packet. Cache the verified packet for the worker. Fail closed on missing media, decoder errors, inadequate duration or unreadable required screen content; metadata/caption success cannot override a failed video gate. Record original source bounds separately from local presentation timestamps and keyframe preroll.
+When delegating to worker agents, the parent owns media acquisition and validation before dispatch:
+- Validate bounded local clips (<=10 min) with `python scripts/source_ready.py CLIP --duration SECONDS --min-height PIXELS --receipt RECEIPT.json` (add `--require-audio` when audio matters). Require exit 0 in the dispatch chain.
+- Keep source recordings strictly read-only. Use wall-clock and storage bounds; never copy or transcode an entire multi-hour recording when bounded packets suffice.
+- For hosted-video `ffmpeg` remote-MP4 seeks that stall draining an open-ended HTTP stream, test `-request_size 1048576 -initial_request_size 1048576` (via `yt-dlp --downloader-args 'ffmpeg_i:-rw_timeout 15000000 -request_size 1048576 -initial_request_size 1048576'`) after verifying range support; redact expiring signed URLs from durable diagnostics.
 
-Use wall-clock, network and storage limits; kill the acquisition process tree on timeout and do not pass partial files to workers. Retry only when evidence supports a changed method. A format-unavailable error calls for inspecting current formats, not blindly repeating a stale selector. Select original-language audio explicitly when auto-dubbed tracks exist. Do not use account cookies or bypass access controls without the applicable authority.
+## Recovering and placing source figures
 
-For FFmpeg remote-MP4 seeks that stall after HTTP access succeeds, inspect a bounded debug log. Some builds drain a large open-ended response during a soft seek; a network read timeout does not stop an actively progressing drain. If `ffmpeg -h protocol=http` exposes the options and a range probe returns usable partial content, test input options `-request_size 1048576 -initial_request_size 1048576` on a short clip. With yt-dlp, pass them through `--downloader-args 'ffmpeg_i:-rw_timeout 15000000 -request_size 1048576 -initial_request_size 1048576'`. This is a conditional transport fix, not a generic cure for 403s. Verify the selected packet's duration and decoding afterward; redact expiring signed media URLs from durable diagnostics.
-
-For cached clips up to ten minutes, run `python scripts/source_ready.py CLIP --duration SECONDS --min-height PIXELS --receipt RECEIPT.json`, adding `--require-audio` when sound is required. Require exit 0 in the dispatch chain, not merely the existence of a receipt from an older attempt. Test missing/corrupt/truncated inputs as well as a valid clip. Recheck source identity when reusing an earlier receipt.
-
-## Select meaningful tutorial states
-
-Preserve a visual when it carries a relationship, sequence, comparison or example that prose does not adequately retain; naming its topic is not coverage. For procedural tutorials, map each substantive step to its starting state, action/target, relevant settings or values, and observable result. Capture readable before/after states and transient menus, selections or intermediate states when needed to reproduce the action. If motion matters, inspect a bounded sequence rather than presenting one still as the whole demonstration.
-
-Use coarse scene detection only to find candidates. Keyframe-only decoding, sparse time sampling, tiny grayscale frames and whole-frame difference thresholds can miss brief events, color-only changes and small but decisive UI updates. Lecturer movement can produce irrelevant candidates. Combine visual changes with demonstrated-step boundaries and speech cues; review visually active intervals even when narration is silent. Inspect bounded candidate intervals more densely with ordinary frame decoding and readable resolution; compare relevant regions when global differences hide local changes. Do not mask a screen region unless it is irrelevant for that source.
-
-Verify the selection method against manually reviewed examples from the actual source: a small meaningful change, a brief intermediate state, a substantial transition and irrelevant motion where present. Synthetic probes establish mechanism limits, not source-level recall. Misses require adjusted sampling/regions and reinspection of affected intervals, or an explicit coverage gap. No universal sampling interval or scene score proves that every teaching step was found.
-
-Before delivery, trace each substantive demonstrated step to its explanation and visual evidence or a justified text-only treatment. Distinguish intentional redundancy from an uninspected or missed state. This does not require screenshots for talking-head passages or actions adequately taught without them.
-
-## Recover the best real asset
-
-1. Inspect the supplied PDF/vector/native image before cropping a recording. Extract only the useful objects or selected pages; do not make a bulk frame dump.
-2. Maintain a compact asset manifest: source ID, page/object or frame locator, teaching purpose, adopted placement or exclusion, format/dimensions and any uncertainty. Deduplicate by actual content and role, not by filename alone.
-3. Inspect chart axes, legends, panel names and units at native and final reader size. A contact sheet may reveal layout while leaving labels unresolved. Do not normalize labels into familiar but different constructs.
-4. Preserve native encoded bytes when re-encoding adds no benefit. Detect raster MIME from content rather than extension. Preserve aspect ratio and embedded credits; provide meaningful alternatives and captions.
-5. Put load-bearing source figures next to their explanation. Optional evidence links supplement teaching; they do not replace an illustration the learner needs. Prefer fitted inline figures with click/keyboard enlargement for dense stills; keep wide-table scrolling local. Verify labels in the detail view and preserve aspect ratio, Escape and focus restoration. Do not hide inaccessible content through global overflow clipping.
-6. If native recovery is insufficient, redraw only verified structure/labels and identify the redraw. Generated illustrations may explain an idea when authorized; they must not reconstruct unknown source data, exact axes, numbers, quotations or speaker-specific evidence. No model name guarantees availability or source fidelity.
-
-A picture of an apparatus, stimulus, outcome table and explanatory cartoon supplies different evidence. Describe what is actually visible before interpreting what it demonstrates. Reconcile conflicting annotations against the original, including plausible-looking corrections from reviewers.
-
-## Teach and verify
-
-For each retained figure, explain what to notice, the relationship it clarifies and the inference it cannot establish. Separate original source content from the added reading guidance and verified external context. Keep qualitative curves qualitative when scales cannot be read.
-
-Check the built artifact, not just the extraction script: correct source bytes/MIME, placement, source captions, image loading, actual reader-size legibility, links and relevant interactions. Report automated consistency checks separately from visual inspection, listening and scientific claim verification. Evidence tables and test totals cannot certify comprehension.
-
-Keep source media read-only. Reuse available evidence; bound temporary audio/rendering and check free space before substantial work. Do not sacrifice useful final imagery merely to minimize a small file, but remove superseded generated intermediates after verifying their replacement. Preserve original evidence and necessary audit history.
+1. **Prefer native assets over blurry crops:** Extract crisp images/charts from companion PDFs when they match the recording; capture video frames (`scripts/capture_frames.py`) when the recording adds live annotations, cursor context, tables, or embedded video states not in the slides.
+2. **Verify labels at reader size:** Check axis directions (e.g., reversed or non-linear axes), units, legends, and panel titles directly against the original image. Never normalize an unfamiliar label into a different construct.
+3. **Place visuals beside their explanation:** Put load-bearing charts, tables, and before/after procedural states right where the learner needs them, with captions that explain *what to notice* rather than merely naming the figure.
+4. **Preserve provenance on redraws:** Preserve original encoded bytes and credits on real source images; clearly label any newly drawn teaching schematic as an added diagram rather than recovered source data.
