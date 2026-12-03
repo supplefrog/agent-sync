@@ -401,7 +401,7 @@ class SkillAndReaderParityTests(unittest.TestCase):
         try:
             import yaml
             parsed = yaml.safe_load(frontmatter)
-            self.assertEqual(parsed['name'], 'learn-from-youtube')
+            self.assertEqual(parsed['name'], 'learn-from-video')
         except ImportError:
             pass
         try:

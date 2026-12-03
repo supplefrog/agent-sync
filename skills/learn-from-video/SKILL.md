@@ -1,5 +1,5 @@
 ---
-name: learn-from-youtube
+name: learn-from-video
 description: Learn from any video, lecture recording, or mixed learning collection. Build complete standalone lessons that replace watching the video and surpass it with audiovisual fidelity, error corrections, and up-to-date primary-source context.
 license: MIT
 compatibility: "Dual-mode: native video+audio models watch bounded sliced clips or native audio+scene-deduped keyframes; non-video models use JSON3/VTT/ASR + scene-deduped stills + slides. Local media tools (ffmpeg/ffprobe/Python) are optional and authorization-bound."
