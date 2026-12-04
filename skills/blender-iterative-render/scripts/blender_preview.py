@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -227,10 +228,11 @@ def _configure_render(bpy_mod, args: argparse.Namespace) -> dict:
     }
 
 
-def _render_frames(bpy_mod, frames: list[int], out_dir: Path) -> list[str]:
+def _render_frames(bpy_mod, frames: list[int], out_dir: Path, emit_events: bool = False) -> list[str]:
     scene = bpy_mod.context.scene
     rendered: list[str] = []
-    for frame in frames:
+    total = len(frames)
+    for idx, frame in enumerate(frames, start=1):
         target = out_dir / f"{frame}.png"
         partial = out_dir / f".{frame}-partial.png"
         scene.frame_set(frame)
@@ -242,6 +244,11 @@ def _render_frames(bpy_mod, frames: list[int], out_dir: Path) -> list[str]:
             if partial.exists():
                 partial.unlink(missing_ok=True)
         rendered.append(str(target))
+        if emit_events:
+            print(
+                json.dumps({"event": "still_ready", "frame": frame, "path": str(target), "index": idx, "total": total}),
+                flush=True,
+            )
     return rendered
 
 
@@ -298,7 +305,7 @@ def cmd_still(args: argparse.Namespace) -> int:
     out_dir = Path(args.out).resolve() if args.out else _default_preview_current(bpy_mod)
     before_dir = _prepare_output_dir(out_dir, args.save_before, args.keep_existing)
     settings = _configure_render(bpy_mod, args)
-    rendered = _render_frames(bpy_mod, frames, out_dir)
+    rendered = _render_frames(bpy_mod, frames, out_dir, emit_events=True)
     receipt = {
         "mode": "still",
         "out_dir": str(out_dir),
@@ -313,20 +320,29 @@ def cmd_still(args: argparse.Namespace) -> int:
     return 0
 
 
-def _encode_clip(
-    rendered: list[str],
-    clip_out: Path,
-    start: int,
-    end: int,
-    step: int,
-    fps: float,
-    audio_arg: str | None,
-    fast: bool,
-) -> None:
-    fps_in = fps / step
-    clip_out.parent.mkdir(parents=True, exist_ok=True)
-    tmp_clip = clip_out.with_name(f".{clip_out.stem}-partial.mp4")
+def _atomic_replace_clip(tmp_clip: Path, clip_out: Path, is_final: bool) -> Path | None:
+    if not is_final:
+        try:
+            tmp_clip.replace(clip_out)
+            return clip_out
+        except PermissionError:
+            tmp_clip.unlink(missing_ok=True)
+            return None
+    for attempt in range(4):
+        try:
+            tmp_clip.replace(clip_out)
+            return clip_out
+        except PermissionError:
+            if attempt < 3:
+                time.sleep(0.5)
+    fallback = clip_out.with_name(f"{clip_out.stem}-latest{clip_out.suffix}")
+    tmp_clip.replace(fallback)
+    return fallback
 
+
+def _encode_video_chunk(png_paths: list[str], chunk_out: Path, fps_in: float, fast: bool) -> None:
+    crf = "21" if fast else "18"
+    preset = "ultrafast" if fast else "fast"
     cmd = [
         "ffmpeg",
         "-v",
@@ -340,20 +356,6 @@ def _encode_clip(
         "png",
         "-i",
         "pipe:0",
-    ]
-    if audio_arg:
-        audio_path = Path(audio_arg).resolve()
-        if not audio_path.is_file():
-            raise FileNotFoundError(audio_path)
-        ss = max(0.0, (start - 1) / fps)
-        dur = (end - start + 1) / fps
-        cmd += ["-ss", f"{ss:.6f}", "-t", f"{dur:.6f}", "-i", str(audio_path), "-map", "0:v:0", "-map", "1:a:0"]
-    else:
-        cmd += ["-map", "0:v:0"]
-
-    crf = "21" if fast else "18"
-    preset = "ultrafast" if fast else "fast"
-    cmd += [
         "-vf",
         "pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p",
         "-c:v",
@@ -362,21 +364,62 @@ def _encode_clip(
         crf,
         "-preset",
         preset,
+        "-video_track_timescale",
+        "90000",
+        str(chunk_out),
+    ]
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:
+        assert proc.stdin is not None
+        for png_str in png_paths:
+            proc.stdin.write(Path(png_str).read_bytes())
+        proc.stdin.close()
+        rc = proc.wait()
+        if rc != 0:
+            raise subprocess.CalledProcessError(rc, cmd)
+
+
+def _publish_chunks(
+    chunk_paths: list[Path],
+    clip_out: Path,
+    start: int,
+    rendered_count: int,
+    step: int,
+    fps: float,
+    audio_arg: str | None,
+    is_final: bool,
+) -> Path | None:
+    clip_out.parent.mkdir(parents=True, exist_ok=True)
+    concat_file = chunk_paths[0].parent / "chunks.txt"
+    concat_lines = ["file '" + str(p.resolve()).replace("'", "'\\''") + "'" for p in chunk_paths]
+    concat_file.write_text("\n".join(concat_lines) + "\n", encoding="utf-8")
+    tmp_clip = clip_out.with_name(f".{clip_out.stem}-partial.mp4")
+
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        str(concat_file),
     ]
     if audio_arg:
-        cmd += ["-c:a", "aac", "-b:a", "192k", "-shortest"]
+        audio_path = Path(audio_arg).resolve()
+        if not audio_path.is_file():
+            raise FileNotFoundError(audio_path)
+        ss = max(0.0, (start - 1) / fps)
+        dur = (rendered_count * step) / fps
+        cmd += ["-ss", f"{ss:.6f}", "-t", f"{dur:.6f}", "-i", str(audio_path), "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest"]
+    else:
+        cmd += ["-map", "0:v:0", "-c:v", "copy"]
     cmd += ["-movflags", "+faststart", str(tmp_clip)]
 
     try:
-        with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:
-            assert proc.stdin is not None
-            for png_str in rendered:
-                proc.stdin.write(Path(png_str).read_bytes())
-            proc.stdin.close()
-            rc = proc.wait()
-            if rc != 0:
-                raise subprocess.CalledProcessError(rc, cmd)
-        tmp_clip.replace(clip_out)
+        subprocess.run(cmd, check=True)
+        return _atomic_replace_clip(tmp_clip, clip_out, is_final=is_final)
     finally:
         if tmp_clip.exists():
             tmp_clip.unlink(missing_ok=True)
@@ -400,46 +443,79 @@ def cmd_clip(args: argparse.Namespace) -> int:
     base_out_dir = Path(args.out).resolve() if args.out else _default_preview_current(bpy_mod)
     clip_out = Path(args.clip_out).resolve() if args.clip_out else (base_out_dir.parent / "clip.mp4")
 
-    if args.delete_frames:
-        before_dir = None
-        settings = _configure_render(bpy_mod, args)
-        with tempfile.TemporaryDirectory(prefix="blender_clip_") as tmp_dir_str:
-            tmp_dir = Path(tmp_dir_str)
-            rendered = _render_frames(bpy_mod, frames, tmp_dir)
-            _encode_clip(
-                rendered,
+    before_dir = None if args.delete_frames else _prepare_output_dir(base_out_dir, args.save_before, args.keep_existing)
+    settings = _configure_render(bpy_mod, args)
+    fps_in = settings["fps"] / args.step
+    chunk_size = args.flush_every if args.flush_every > 0 else len(frames)
+    chunks = [frames[i : i + chunk_size] for i in range(0, len(frames), chunk_size)]
+
+    chunk_paths: list[Path] = []
+    rendered_so_far = 0
+    final_out = clip_out
+    with tempfile.TemporaryDirectory(prefix="blender_chunks_") as chunks_dir_str:
+        chunks_dir = Path(chunks_dir_str)
+        for idx, chunk_frames in enumerate(chunks):
+            is_final = idx == len(chunks) - 1
+            if args.delete_frames:
+                with tempfile.TemporaryDirectory(prefix="blender_clip_") as tmp_png_str:
+                    chunk_pngs = _render_frames(bpy_mod, chunk_frames, Path(tmp_png_str))
+                    chunk_mp4 = chunks_dir / f"chunk_{idx:04d}.mp4"
+                    _encode_video_chunk(chunk_pngs, chunk_mp4, fps_in, getattr(args, "fast", False))
+            else:
+                chunk_pngs = _render_frames(bpy_mod, chunk_frames, base_out_dir)
+                chunk_mp4 = chunks_dir / f"chunk_{idx:04d}.mp4"
+                _encode_video_chunk(chunk_pngs, chunk_mp4, fps_in, getattr(args, "fast", False))
+            chunk_paths.append(chunk_mp4)
+            rendered_so_far += len(chunk_frames)
+
+            actual_out = _publish_chunks(
+                chunk_paths,
                 clip_out,
                 start,
-                end,
+                rendered_so_far,
                 args.step,
                 settings["fps"],
                 args.audio,
-                getattr(args, "fast", False),
+                is_final=is_final,
             )
-    else:
-        before_dir = _prepare_output_dir(base_out_dir, args.save_before, args.keep_existing)
-        settings = _configure_render(bpy_mod, args)
-        rendered = _render_frames(bpy_mod, frames, base_out_dir)
-        _encode_clip(
-            rendered,
-            clip_out,
-            start,
-            end,
-            args.step,
-            settings["fps"],
-            args.audio,
-            getattr(args, "fast", False),
-        )
+            if actual_out is not None:
+                final_out = actual_out
+                print(
+                    json.dumps(
+                        {
+                            "event": "preview_updated",
+                            "clip_out": str(actual_out),
+                            "rendered": rendered_so_far,
+                            "total": len(frames),
+                            "frame_range_so_far": [frames[0], chunk_frames[-1]],
+                            "final": is_final,
+                        }
+                    ),
+                    flush=True,
+                )
+            else:
+                print(
+                    json.dumps(
+                        {
+                            "event": "preview_locked",
+                            "clip_out": str(clip_out),
+                            "rendered": rendered_so_far,
+                            "total": len(frames),
+                        }
+                    ),
+                    flush=True,
+                )
 
     receipt = {
         "mode": "clip",
         "range": [start, end],
         "step": args.step,
+        "flush_every": args.flush_every,
         "frames": frames,
         "out_dir": None if args.delete_frames else str(base_out_dir),
         "before_dir": str(before_dir) if before_dir else None,
         "frames_deleted": bool(args.delete_frames),
-        "clip_out": str(clip_out),
+        "clip_out": str(final_out),
         "audio": str(Path(args.audio).resolve()) if args.audio else None,
         "settings": settings,
     }
@@ -935,6 +1011,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_clip.add_argument("--clip-out", help="Output MP4 path (default: sibling clip.mp4)")
     p_clip.add_argument("--audio", help="Optional audio WAV/file aligned to scene timeline")
     p_clip.add_argument("--delete-frames", action="store_true", help="Render frames in a temp directory and delete them after encoding the MP4")
+    p_clip.add_argument("--flush-every", type=int, default=24, help="Progressively update the output MP4 every N rendered frames (0 = encode once at end; default: 24)")
     _add_render_flags(p_clip)
     p_clip.set_defaults(func=cmd_clip)
 
