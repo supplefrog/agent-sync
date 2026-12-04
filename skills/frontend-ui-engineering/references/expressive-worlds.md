@@ -33,15 +33,16 @@ Never paste tiny theme ornaments (four keycaps, a few dots, a small graph widget
 - **Typography freedom without template tics:** Load **1 versatile family** or a purposeful **2-font pairing** via Google Fonts / `next/font` tailored to the concept (avoid cycling through a repetitive serif+sans+mono checklist; skip a 3rd monospace font unless building a code/typewriter/instrumentation surface, using `tabular-nums` for digits).
 - **Kill reflexive AI hero tropes:** Start sections directly with `<h1>`/`<h2>`—omit decorative `ALL CAPS` eyebrow kickers, omit synthetic telemetry pills (`14ms`, `01 /`), omit automatic `<br><em>` single-italic-word splits, maintain balanced 3-step body typography (`<= 65ch` prose), and use zero fabricated social proof or `18px`-under-threshold contrast shortcuts.
 
-## 4. Asset Medium Strategy, Style Unity, and Image-Led Workflow
+## 4. Creative Mixed-Media Cohesion and Image-Led Workflow
 
-Match every layer—backdrop, hero object, and UI chrome—to **one cohesive visual medium** and never trade away live generative or interactive behavior for a flat bitmap:
+Unify every layer—backdrop, hero object, and UI chrome—around a **reference-backed visual thesis** (single-medium or deliberate mixed media), never trading away live generative or interactive behavior for a flat bitmap:
 - **Procedural code & authored vector (SVG / Canvas 2D / WebGL2) win** when real-time state, motion, or geometry owns the experience: navigable 3D spaces, interactive mechanical instruments, live cords/physics, scroll-driven organic growth (drawing stems, petals, or architecture progressively), and stylized substrates tuned to match illustrated foregrounds.
-- **Bespoke raster (`ChatGPT / GPT Images` via `AGENTS.md`) wins** when used **selectively** without breaking medium unity:
+- **Bespoke raster (`ChatGPT / GPT Images` via `AGENTS.md`) wins** when graded and lit to belong inside the scene:
   - **PBR material maps wrapped onto live 3D meshes** (stone, metal, plaster) where real-time scene lighting and shadows unify the texture into the world.
-  - **Contained physical artifacts** (a framed photograph/print, stamp, optical prism, or restrained fine paper tooth) that sit *within* the world instead of replacing the interactive centerpiece.
+  - **Contained physical artifacts & toned substrates** (framed prints, stamps, fine paper tooth, or light-matched wood/stone surfaces) that support rather than replace the interactive centerpiece.
   - **Whole-page art-direction mockups** to judge proportion, lighting, and contrast before implementing cleanly in code.
-- **Anti-clash gate:** Do not layer coarse, high-frequency macro photography behind crisp vector illustrations or UI cards ("real photo + flat render" clash), and do not replace procedural/interactive craft with a stock-looking full-bleed wallpaper.
+- **Mixed-media unity (resource-aware craft):** Rather than rigidly banning rasters beside vector/coded UI, match mixed layers deliberately across **contrast range, saturation ceiling, light temperature/direction, and grain scale**—e.g., pulling back live-action backdrop contrast and grain so foreground cards/pins dominate, unifying a studio desk surface and coded instrument under shared warm directional key light (such as an incandescent lamp), or committing openly to reference-backed collage/newsclippings/risograph craft when dense 3D hits resource limits.
+- **Hard raster boundaries:** Never drop ungraded high-contrast macro stock behind flat UI, never stretch blurry or low-resolution rasters across panned/zoomed viewports, and never replace procedural/interactive craft with a static full-bleed wallpaper.
 
 When generating via GPT Images: brief audience, real copy, lighting direction, and medium harmony; inspect outputs for contrast traps and style clash before wiring code; always keep text and controls as **live semantic HTML**; and prove the hardest visual claim at desktop and phone crops before coding lower sections.
 
