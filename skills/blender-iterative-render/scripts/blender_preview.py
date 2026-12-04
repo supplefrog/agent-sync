@@ -173,7 +173,7 @@ def _configure_render(bpy_mod, args: argparse.Namespace) -> dict:
         device_used = _set_cycles_device(bpy_mod, scene, args.device)
         scene.cycles.samples = args.samples
         scene.cycles.use_denoising = not args.no_denoise
-        scene.render.use_persistent_data = not getattr(args, "no_persistent_data", False)
+        scene.render.use_persistent_data = bool(getattr(args, "persistent_data", False))
         if scene.cycles.use_denoising and device_used == "OPTIX":
             try:
                 scene.cycles.denoiser = "OPTIX"
@@ -989,7 +989,7 @@ def _add_render_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--compositor", default="keep", choices=("keep", "on", "off"))
     parser.add_argument("--no-denoise", action="store_true", help="Disable Cycles denoising")
     parser.add_argument("--fast", action="store_true", help="Preview speedups: lower Cycles bounces, adaptive threshold 0.1, PNG compression=0, ultrafast encode")
-    parser.add_argument("--no-persistent-data", action="store_true", help="Disable Blender persistent render data across frames")
+    parser.add_argument("--persistent-data", action="store_true", help="Enable Blender persistent render data across frames (opt-in; can OOM 6-8 GB GPUs on animated GeoNodes)")
     parser.add_argument("--receipt", help="Optional JSON receipt output path")
 
 
