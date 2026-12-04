@@ -10,7 +10,7 @@ description: >-
 
 # Blender Iterative Render
 
-Keep Blender workspaces lean and verify small changes with fast targeted previews before touching a full timeline render.
+Keep Blender workspaces lean and verify edits with fast GPU-accelerated single-video or targeted previews before touching a full final render.
 
 Why this exists: saving numbered `.blend` trials filled with packed textures, installing project-local `bpy` wheels, and launching multi-minute renders for minor edits wastes tens of gigabytes and floods directories so every agent burns tokens rediscovering what is current.
 
@@ -53,7 +53,17 @@ Follow these invariants across every edit:
 
 ## 2. Staged Preview Ladder
 
-Always climb stages from cheapest to slowest; stop as soon as you see what you need.
+Always choose the **cheapest preview that answers the question**—for a video render, default to **one fast single preview video**, not a mandatory parade of stills, `review.html`, and multiple split section clips.
+
+### Fast Single-Video Preview (Default when user wants 1 video / full-shot review)
+Render **one** fast GPU-accelerated preview MP4 directly (no leftover PNGs, no split clips, no `review.html`):
+```powershell
+blender --factory-startup -b scene/working.blend --python "<skill-dir>/scripts/blender_preview.py" -- clip `
+  --range full --step 2 --scale 50 --samples 4 --fast --delete-frames --clip-out preview/preview.mp4
+```
+- Add `--audio assets/mix.wav` when audio exists, or use `--engine eevee` / `--engine workbench` for near-instant pure motion/blocking previews.
+- **Skip Stage 1 stills, `review.html`, and split section clips** unless doing localized single-frame shader/lighting/seam debugging or the user explicitly asks for before/after stills.
+- Built-in GPU speedups: `blender_preview.py` enables `OPTIX` GPU rendering, switches the denoiser from slow CPU `OPENIMAGEDENOISE` to the **`OPTIX` GPU denoiser**, turns on `use_persistent_data = True` across frames, and with `--fast` caps preview bounces (`4/2/2/4/6`, `volume=0`), sets adaptive threshold `0.1`, writes uncompressed fast temp PNGs (`compression=0`), and encodes with `ultrafast` (`--delete-frames` removes temp PNGs automatically). Also keep `cycles.device = 'GPU'`, `cycles.denoiser = 'OPTIX'`, and `render.use_persistent_data = True` saved in the working `.blend`.
 
 ### Stage 0 — Structural check (0s render)
 Verify geometry, frame range, active camera, samples, and missing assets before rendering any pixels:
@@ -61,23 +71,23 @@ Verify geometry, frame range, active camera, samples, and missing assets before 
 blender --factory-startup -b scene/working.blend --python "<skill-dir>/scripts/blender_preview.py" -- inspect
 ```
 
-### Stage 1 — Targeted keyframes or border crop (seconds)
-Render **only** the 1–6 affected keyframes at low scale and samples, archiving the prior pass into `preview/before/`:
+### Stage 1 — Optional targeted keyframes or border crop (seconds; skip if 1 video suffices)
+When debugging a localized shader, seam, or contact issue on 1–6 keyframes, render **only** those keyframes at low scale and samples, archiving the prior pass into `preview/before/`:
 ```powershell
 blender --factory-startup -b scene/working.blend --python "<skill-dir>/scripts/blender_preview.py" -- still `
-  --frames 1,569,577 --scale 50 --samples 8 --save-before
+  --frames 1,569,577 --scale 50 --samples 6 --fast --save-before
 ```
 - Use `--engine workbench` or `--engine eevee` for pure camera blocking, silhouette, or motion checks.
 - Use `--crop x,y,w,h` (pixel region from top-left at native scene resolution) for localized shader, seam, or contact fixes so GPU time focuses solely on the edited region.
 
-### Stage 2 — Short-range clip & interactive review (tens of seconds)
-Once key stills look right, render **only** the affected frame window (`--step 2` is enough for pacing checks) and build a single self-contained interactive review page:
+### Stage 2 — Optional short window & before/after HTML sheet (skip if 1 video suffices)
+When isolating a short sub-window (`--step 2` is enough for pacing checks) or building an explicit before/after still comparison:
 ```powershell
 blender --factory-startup -b scene/working.blend --python "<skill-dir>/scripts/blender_preview.py" -- clip `
-  --range 555-590 --step 1 --scale 60 --samples 8 --save-before --audio assets/mix.wav
+  --range 555-590 --step 1 --scale 60 --samples 8 --fast --save-before --audio assets/mix.wav
 python "<skill-dir>/scripts/blender_preview.py" compare-html --current preview/current --before preview/before --out preview/review.html
 ```
-`review.html` embeds frames directly with a before/after split wipe, zoom, frame switcher, and live Exposure/Contrast/Saturation/Gamma + interactive 5-point Luma/RGB tone curves with copyable JSON parameters.
+Only generate `review.html` when before/after still inspection was requested; otherwise deliver the single preview video directly.
 
 ### Stage 3 — Final render commit gate
 **Do not start a full-timeline, full-resolution Cycles render until the user explicitly approves the preview.** Once approved:

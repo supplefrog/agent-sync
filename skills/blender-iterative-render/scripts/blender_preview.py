@@ -172,6 +172,21 @@ def _configure_render(bpy_mod, args: argparse.Namespace) -> dict:
         device_used = _set_cycles_device(bpy_mod, scene, args.device)
         scene.cycles.samples = args.samples
         scene.cycles.use_denoising = not args.no_denoise
+        scene.render.use_persistent_data = not getattr(args, "no_persistent_data", False)
+        if scene.cycles.use_denoising and device_used == "OPTIX":
+            try:
+                scene.cycles.denoiser = "OPTIX"
+            except (AttributeError, TypeError, ValueError):
+                pass
+        if getattr(args, "fast", False):
+            scene.cycles.max_bounces = min(scene.cycles.max_bounces, 4)
+            scene.cycles.diffuse_bounces = min(scene.cycles.diffuse_bounces, 2)
+            scene.cycles.glossy_bounces = min(scene.cycles.glossy_bounces, 2)
+            scene.cycles.transmission_bounces = min(scene.cycles.transmission_bounces, 4)
+            scene.cycles.transparent_max_bounces = min(scene.cycles.transparent_max_bounces, 6)
+            scene.cycles.volume_bounces = 0
+            scene.cycles.use_adaptive_sampling = True
+            scene.cycles.adaptive_threshold = max(scene.cycles.adaptive_threshold, 0.1)
 
     scene.render.resolution_percentage = args.scale
     scene.render.use_sequencer = False
@@ -196,11 +211,14 @@ def _configure_render(bpy_mod, args: argparse.Namespace) -> dict:
         scene.render.image_settings.media_type = "IMAGE"
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_depth = "8"
-    scene.render.image_settings.compression = 15
+    scene.render.image_settings.compression = 0 if getattr(args, "fast", False) else 15
 
     return {
         "engine": engine,
         "device": device_used,
+        "denoiser": getattr(scene.cycles, "denoiser", None) if (engine == "CYCLES" and scene.cycles.use_denoising) else None,
+        "persistent_data": scene.render.use_persistent_data,
+        "fast": bool(getattr(args, "fast", False)),
         "scale": args.scale,
         "samples": args.samples if engine == "CYCLES" else None,
         "crop": args.crop,
@@ -295,23 +313,17 @@ def cmd_still(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_clip(args: argparse.Namespace) -> int:
-    bpy_mod = _require_bpy()
-    if "-" not in args.range:
-        raise ValueError(f"--range must be start-end (got {args.range!r})")
-    lo_s, hi_s = args.range.split("-", 1)
-    start, end = int(lo_s), int(hi_s)
-    if start < 0 or end < start or args.step < 1:
-        raise ValueError(f"Invalid range/step: {args.range} step={args.step}")
-    frames = list(range(start, end + 1, args.step))
-
-    out_dir = Path(args.out).resolve() if args.out else _default_preview_current(bpy_mod)
-    before_dir = _prepare_output_dir(out_dir, args.save_before, args.keep_existing)
-    settings = _configure_render(bpy_mod, args)
-    rendered = _render_frames(bpy_mod, frames, out_dir)
-
-    fps_in = settings["fps"] / args.step
-    clip_out = Path(args.clip_out).resolve() if args.clip_out else (out_dir.parent / "clip.mp4")
+def _encode_clip(
+    rendered: list[str],
+    clip_out: Path,
+    start: int,
+    end: int,
+    step: int,
+    fps: float,
+    audio_arg: str | None,
+    fast: bool,
+) -> None:
+    fps_in = fps / step
     clip_out.parent.mkdir(parents=True, exist_ok=True)
     tmp_clip = clip_out.with_name(f".{clip_out.stem}-partial.mp4")
 
@@ -329,27 +341,29 @@ def cmd_clip(args: argparse.Namespace) -> int:
         "-i",
         "pipe:0",
     ]
-    if args.audio:
-        audio_path = Path(args.audio).resolve()
+    if audio_arg:
+        audio_path = Path(audio_arg).resolve()
         if not audio_path.is_file():
             raise FileNotFoundError(audio_path)
-        ss = max(0.0, (start - 1) / settings["fps"])
-        dur = (end - start + 1) / settings["fps"]
+        ss = max(0.0, (start - 1) / fps)
+        dur = (end - start + 1) / fps
         cmd += ["-ss", f"{ss:.6f}", "-t", f"{dur:.6f}", "-i", str(audio_path), "-map", "0:v:0", "-map", "1:a:0"]
     else:
         cmd += ["-map", "0:v:0"]
 
+    crf = "21" if fast else "18"
+    preset = "ultrafast" if fast else "fast"
     cmd += [
         "-vf",
         "pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p",
         "-c:v",
         "libx264",
         "-crf",
-        "18",
+        crf,
         "-preset",
-        "fast",
+        preset,
     ]
-    if args.audio:
+    if audio_arg:
         cmd += ["-c:a", "aac", "-b:a", "192k", "-shortest"]
     cmd += ["-movflags", "+faststart", str(tmp_clip)]
 
@@ -367,13 +381,64 @@ def cmd_clip(args: argparse.Namespace) -> int:
         if tmp_clip.exists():
             tmp_clip.unlink(missing_ok=True)
 
+
+def cmd_clip(args: argparse.Namespace) -> int:
+    bpy_mod = _require_bpy()
+    scene = bpy_mod.context.scene
+    range_spec = (args.range or "full").strip()
+    if range_spec.lower() == "full":
+        start, end = int(scene.frame_start), int(scene.frame_end)
+    else:
+        if "-" not in range_spec:
+            raise ValueError(f"--range must be start-end or 'full' (got {args.range!r})")
+        lo_s, hi_s = range_spec.split("-", 1)
+        start, end = int(lo_s), int(hi_s)
+    if start < 0 or end < start or args.step < 1:
+        raise ValueError(f"Invalid range/step: {args.range} step={args.step}")
+    frames = list(range(start, end + 1, args.step))
+
+    base_out_dir = Path(args.out).resolve() if args.out else _default_preview_current(bpy_mod)
+    clip_out = Path(args.clip_out).resolve() if args.clip_out else (base_out_dir.parent / "clip.mp4")
+
+    if args.delete_frames:
+        before_dir = None
+        settings = _configure_render(bpy_mod, args)
+        with tempfile.TemporaryDirectory(prefix="blender_clip_") as tmp_dir_str:
+            tmp_dir = Path(tmp_dir_str)
+            rendered = _render_frames(bpy_mod, frames, tmp_dir)
+            _encode_clip(
+                rendered,
+                clip_out,
+                start,
+                end,
+                args.step,
+                settings["fps"],
+                args.audio,
+                getattr(args, "fast", False),
+            )
+    else:
+        before_dir = _prepare_output_dir(base_out_dir, args.save_before, args.keep_existing)
+        settings = _configure_render(bpy_mod, args)
+        rendered = _render_frames(bpy_mod, frames, base_out_dir)
+        _encode_clip(
+            rendered,
+            clip_out,
+            start,
+            end,
+            args.step,
+            settings["fps"],
+            args.audio,
+            getattr(args, "fast", False),
+        )
+
     receipt = {
         "mode": "clip",
         "range": [start, end],
         "step": args.step,
         "frames": frames,
-        "out_dir": str(out_dir),
+        "out_dir": None if args.delete_frames else str(base_out_dir),
         "before_dir": str(before_dir) if before_dir else None,
+        "frames_deleted": bool(args.delete_frames),
         "clip_out": str(clip_out),
         "audio": str(Path(args.audio).resolve()) if args.audio else None,
         "settings": settings,
@@ -847,6 +912,8 @@ def _add_render_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--crop", help="Top-left pixel crop at native res: x,y,w,h")
     parser.add_argument("--compositor", default="keep", choices=("keep", "on", "off"))
     parser.add_argument("--no-denoise", action="store_true", help="Disable Cycles denoising")
+    parser.add_argument("--fast", action="store_true", help="Preview speedups: lower Cycles bounces, adaptive threshold 0.1, PNG compression=0, ultrafast encode")
+    parser.add_argument("--no-persistent-data", action="store_true", help="Disable Blender persistent render data across frames")
     parser.add_argument("--receipt", help="Optional JSON receipt output path")
 
 
@@ -862,11 +929,12 @@ def build_parser() -> argparse.ArgumentParser:
     _add_render_flags(p_still)
     p_still.set_defaults(func=cmd_still)
 
-    p_clip = sub.add_parser("clip", help="Render a short frame window and encode clip.mp4")
-    p_clip.add_argument("--range", required=True, help="Inclusive frame range start-end")
+    p_clip = sub.add_parser("clip", help="Render a short or full frame window and encode clip.mp4")
+    p_clip.add_argument("--range", default="full", help="Inclusive frame range start-end, or 'full' for entire scene timeline (default: full)")
     p_clip.add_argument("--step", type=int, default=1, help="Frame step (default: 1)")
     p_clip.add_argument("--clip-out", help="Output MP4 path (default: sibling clip.mp4)")
     p_clip.add_argument("--audio", help="Optional audio WAV/file aligned to scene timeline")
+    p_clip.add_argument("--delete-frames", action="store_true", help="Render frames in a temp directory and delete them after encoding the MP4")
     _add_render_flags(p_clip)
     p_clip.set_defaults(func=cmd_clip)
 
