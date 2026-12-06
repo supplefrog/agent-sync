@@ -33,6 +33,8 @@ Keep one fixed layout per project so files never sprawl:
 
 ```text
 <project>/
+├── DESIGN_SPEC.md           # Cumulative user design spec (read FIRST on every pass/thread; append only, never wipe older rules)
+├── AGENTS.md                # Project rules pointing every agent/thread to DESIGN_SPEC.md & immutable orig
 ├── scene/
 │   ├── working.blend        # Active editable scene
 │   └── prev.blend           # Single rolling backup (max 2 working .blend files)
