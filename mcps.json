@@ -26,6 +26,7 @@
     "tavily",
     "crawl4ai",
     "learnharness_native",
-    "learnharness_shared"
+    "learnharness_shared",
+    "chrome-devtools"
   ]
 }
