@@ -307,11 +307,13 @@ def _configure_render(bpy_mod, args: argparse.Namespace) -> dict:
         if getattr(args, "safe_bvh", False):
             try:
                 scene.cycles.debug_bvh_type = "STATIC_BVH"
+                scene.cycles.debug_use_spatial_splits = False
                 scene.cycles.debug_use_texture_cache_eviction = False
             except Exception:
                 pass
-            scene.cycles.use_auto_tile = True
-            scene.cycles.tile_size = int(getattr(args, "tile_size", 192) or 192)
+            scene.cycles.use_auto_tile = bool(getattr(args, "tile_size", 0))
+            if getattr(args, "tile_size", 0):
+                scene.cycles.tile_size = int(args.tile_size)
             scene.render.use_persistent_data = False
         elif getattr(args, "tile_size", 0):
             scene.cycles.use_auto_tile = True
@@ -643,6 +645,43 @@ def cmd_diff_audit(args: argparse.Namespace) -> int:
         motion_flatten_pct=args.motion_flatten_pct,
         contract=contract_data,
     )
+
+    # Enforce contract["source_lock"] full SHA-256 directly + optional --check-freshness on sidecars
+    extra_crits: list[dict[str, Any]] = []
+    if contract_data:
+        slock = contract_data.get("source_lock") or {}
+        if slock.get("orig_path") and slock.get("orig_sha256"):
+            op = Path(slock["orig_path"])
+            if not op.is_file():
+                extra_crits.append({"code": "SOURCE_LOCK_MISSING", "severity": "CRITICAL", "detail": f"Locked ORIG file missing: {op}"})
+            else:
+                import hashlib as _hl
+                h = _hl.sha256()
+                with op.open("rb") as _fh:
+                    for _ch in iter(lambda: _fh.read(4 * 1024 * 1024), b""):
+                        h.update(_ch)
+                if h.hexdigest().lower() != str(slock["orig_sha256"]).lower():
+                    extra_crits.append({"code": "SOURCE_LOCK_MODIFIED", "severity": "CRITICAL", "detail": f"Locked ORIG SHA-256 mismatch: {h.hexdigest()} != {slock['orig_sha256']}"})
+        if getattr(args, "check_freshness", False) and Path(working_arg).suffix.lower() == ".blend" and Path(working_arg).is_file():
+            w_mtime = Path(working_arg).stat().st_mtime
+            base_dir = Path(args.contract).resolve().parents[1] if args.contract else Path.cwd()
+            checked_sidecars: set[str] = set()
+            for r_spec in (contract_data.get("hard_user_rules") or []) + (contract_data.get("custom_invariants") or []):
+                for k_path in ("path", "audit_json"):
+                    rel_p = r_spec.get(k_path)
+                    if not rel_p or rel_p in checked_sidecars:
+                        continue
+                    checked_sidecars.add(rel_p)
+                    sp_file = Path(rel_p) if Path(rel_p).is_absolute() else (base_dir / rel_p)
+                    if not sp_file.is_file():
+                        extra_crits.append({"code": "STALE_SIDECAR_MISSING", "severity": "CRITICAL", "detail": f"Sidecar missing: {sp_file}"})
+                    elif sp_file.stat().st_mtime + 2.0 < w_mtime:
+                        extra_crits.append({"code": "STALE_SIDECAR", "severity": "CRITICAL", "detail": f"Sidecar {rel_p} is older than {Path(working_arg).name} (re-run full build/audit)"})
+    if extra_crits:
+        report.setdefault("findings", []).extend(extra_crits)
+        report["summary"]["passed"] = False
+        report["summary"]["critical_count"] = int(report["summary"].get("critical_count", 0)) + len(extra_crits)
+
     md = blender_audit.format_diff_markdown(report)
 
     if args.out:
@@ -908,6 +947,42 @@ def cmd_style_preview(args: argparse.Namespace) -> int:
         if not args.blend:
             raise RuntimeError("Pass --blend <scene.blend> when running style-preview outside Blender.")
         blender_bin = find_blender_executable(args.blender)
+        # VRAM-safe batch recycling for 6 GB GPUs: when rendering > 6 stills without --sweep,
+        # split into 6-frame fresh Blender launches so CUDA/OptiX never fragments mid-strip!
+        batch_sz = int(getattr(args, "batch_frames", 6) or 6)
+        if (not args.sweep) and args.frames and args.frames.lower() not in ("auto", "current") and batch_sz > 0:
+            all_fs = _parse_frames(args.frames)
+            if len(all_fs) > batch_sz:
+                out_dir = Path(args.out).resolve() if args.out else (_default_preview_base(Path(args.blend)) / "style")
+                out_dir.mkdir(parents=True, exist_ok=True)
+                if not args.keep_existing:
+                    _prepare_output_dir(out_dir, args.save_before, False)
+                chunks = [all_fs[i : i + batch_sz] for i in range(0, len(all_fs), batch_sz)]
+                fwd = [a for a in _forward_render_flags(args, skip_fast=True) if a not in ("--save-before", "--keep-existing")]
+                for ch in chunks:
+                    sub_args = ["style-preview", "--frames", ",".join(str(x) for x in ch), "--keep-existing", "--no-html"]
+                    if args.crop_center is not None:
+                        sub_args += ["--crop-center", str(args.crop_center)]
+                    if args.no_fast:
+                        sub_args.append("--no-fast")
+                    sub_args += fwd
+                    res = _run_self_in_blender(blender_bin, Path(args.blend), sub_args)
+                    if res.returncode != 0:
+                        for sf in ch:
+                            if (out_dir / f"{sf}.png").is_file():
+                                continue
+                            s_args = ["style-preview", "--frames", str(sf), "--keep-existing", "--no-html"]
+                            if args.crop_center is not None:
+                                s_args += ["--crop-center", str(args.crop_center)]
+                            if args.no_fast:
+                                s_args.append("--no-fast")
+                            s_args += fwd
+                            r1 = _run_self_in_blender(blender_bin, Path(args.blend), s_args)
+                            if r1.returncode != 0:
+                                return r1.returncode
+                if args.strip:
+                    _build_contact_strip([out_dir / f"{f}.png" for f in all_fs], Path(args.strip).resolve())
+                return 0
         sub_args = ["style-preview"]
         if args.frames:
             sub_args += ["--frames", args.frames]
@@ -1052,6 +1127,59 @@ def cmd_style_preview(args: argparse.Namespace) -> int:
             meta={"default_grid": bool(args.sweep and len(html_items) > 1)},
         )
 
+    # Auto-compute lightweight pure-NumPy photometry.json in-process (0 extra Blender launch!)
+    photometry_path: Path | None = None
+    if rendered_paths:
+        try:
+            import numpy as _np
+            phot_entries: dict[str, Any] = {}
+            for rp in rendered_paths:
+                if not rp.is_file():
+                    continue
+                im = bpy_mod.data.images.load(str(rp), check_existing=False)
+                try:
+                    iw, ih = im.size[0], im.size[1]
+                    if iw > 0 and ih > 0:
+                        arr = _np.array(im.pixels[:], dtype=_np.float32).reshape(ih, iw, 4)[::-1, :, :3]
+                        lum = 0.2126 * arr[:, :, 0] + 0.7152 * arr[:, :, 1] + 0.0722 * arr[:, :, 2]
+                        sat = arr.max(axis=2) - arr.min(axis=2)
+                        bx, by = max(1, int(iw * 0.08)), max(1, int(ih * 0.08))
+                        border_mask = _np.ones((ih, iw), dtype=bool)
+                        border_mask[by:-by, bx:-bx] = False
+                        ctr = lum[int(ih * 0.42):int(ih * 0.58), int(iw * 0.42):int(iw * 0.58)]
+                        ctr_sat = sat[int(ih * 0.42):int(ih * 0.58), int(iw * 0.42):int(iw * 0.58)]
+                        ur = lum[:int(ih * 0.30), int(iw * 0.75):]
+                        b_med = float(_np.median(lum[border_mask]))
+                        i_med = float(_np.median(lum[~border_mask]))
+                        phot_entries[rp.name] = {
+                            "size": [iw, ih],
+                            "luma_p05": round(float(_np.percentile(lum, 5)), 4),
+                            "luma_p50": round(float(_np.percentile(lum, 50)), 4),
+                            "luma_p95": round(float(_np.percentile(lum, 95)), 4),
+                            "luma_max": round(float(lum.max()), 4),
+                            "crushed_black_pct": round(float((lum < 0.015).mean() * 100.0), 2),
+                            "blown_white_pct": round(float((lum > 0.96).mean() * 100.0), 2),
+                            "border_vs_interior_luma_ratio": round(b_med / max(i_med, 1e-4), 3),
+                            "upper_right_p95": round(float(_np.percentile(ur, 95)), 4),
+                            "center_luma_p50": round(float(_np.median(ctr)), 4),
+                            "center_chroma_p90": round(float(_np.percentile(ctr_sat, 90)), 4),
+                        }
+                finally:
+                    bpy_mod.data.images.remove(im, do_unlink=True)
+            if phot_entries:
+                photometry_path = out_dir / "photometry.json"
+                # Merge with existing photometry.json if --keep-existing so full-strip telemetry stays complete
+                merged = {}
+                if args.keep_existing and photometry_path.is_file():
+                    try:
+                        merged = json.loads(photometry_path.read_text(encoding="utf-8"))
+                    except Exception:
+                        merged = {}
+                merged.update(phot_entries)
+                photometry_path.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+        except Exception as _pe:
+            print(f"[photometry] advisory skip: {_pe}", file=sys.stderr)
+
     receipt = {
         "mode": "style-preview",
         "elapsed_sec": round(time.perf_counter() - t0, 3),
@@ -1062,6 +1190,7 @@ def cmd_style_preview(args: argparse.Namespace) -> int:
         "rendered_items": rendered_items,
         "strip_png": str(strip_path) if strip_path else None,
         "lookdev_html": str(html_path) if html_path else None,
+        "photometry_json": str(photometry_path) if photometry_path else None,
         "settings": settings,
     }
     if args.receipt:
@@ -2246,6 +2375,258 @@ def _add_render_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--receipt", help="Optional JSON receipt output path")
 
 
+# ---------------------------------------------------------------------------
+# Subcommand: lint (Fast <2s Pre-Render Static Scene & Shader Hygiene Gate)
+# ---------------------------------------------------------------------------
+def cmd_lint(args: argparse.Namespace) -> int:
+    if not _in_blender():
+        if not args.blend:
+            raise RuntimeError("Pass --blend <scene.blend> when running lint outside Blender.")
+        blender_bin = find_blender_executable(args.blender)
+        sub_args = ["lint"]
+        if args.waive_sss:
+            sub_args += ["--waive-sss", args.waive_sss]
+        if args.strict:
+            sub_args.append("--strict")
+        if args.out:
+            sub_args += ["--out", str(Path(args.out).resolve())]
+        res = _run_self_in_blender(blender_bin, Path(args.blend), sub_args)
+        return res.returncode
+
+    bpy_mod = _require_bpy()
+    scene = bpy_mod.context.scene
+    waive_sss = {s.strip() for s in (args.waive_sss or "").split(",") if s.strip()}
+    blocking: list[dict[str, Any]] = []
+    advisories: list[dict[str, Any]] = []
+
+    # 1. Blender 5.3 Cycles GPU safety settings
+    if scene.render.engine == "CYCLES":
+        if getattr(scene.cycles, "debug_bvh_type", "") != "STATIC_BVH":
+            advisories.append({"code": "CYCLES_BVH_NOT_STATIC", "detail": f"debug_bvh_type={getattr(scene.cycles, 'debug_bvh_type', None)}"})
+        if getattr(scene.cycles, "debug_use_spatial_splits", False):
+            advisories.append({"code": "CYCLES_SPATIAL_SPLITS_ON", "detail": "debug_use_spatial_splits=True risks CUDA 700 on animated meshes"})
+        if getattr(scene.cycles, "use_auto_tile", False):
+            advisories.append({"code": "CYCLES_AUTO_TILE_ON", "detail": "use_auto_tile=True can degrade stability on 6 GB Blender 5.3 CUDA"})
+        if scene.render.use_persistent_data:
+            blocking.append({"code": "PERSISTENT_DATA_ON", "detail": "use_persistent_data=True risks 6 GB VRAM OOM across batches"})
+    if bpy_mod.context.preferences.filepaths.save_version != 0:
+        advisories.append({"code": "SAVE_VERSION_NONZERO", "detail": f"save_version={bpy_mod.context.preferences.filepaths.save_version}"})
+
+    # 2. Recursive SSS check on shadowless meshes + vertex-attribute -> Bump.Height hazard check
+    def _scan_nt(nt, mat_name: str, check_sss: bool, seen: set):
+        if not nt or nt in seen:
+            return
+        seen.add(nt)
+        for nd in nt.nodes:
+            if nd.type == "GROUP" and nd.node_tree:
+                _scan_nt(nd.node_tree, mat_name, check_sss, seen)
+            elif check_sss and nd.type == "BSDF_PRINCIPLED" and "Subsurface Weight" in nd.inputs:
+                inp = nd.inputs["Subsurface Weight"]
+                if inp.is_linked or float(inp.default_value) > 1e-4:
+                    blocking.append({"code": "SSS_ON_SHADOWLESS_MESH", "material": mat_name, "node": nd.name, "linked": inp.is_linked, "value": round(float(inp.default_value), 4)})
+            elif nd.type == "BUMP" and "Height" in nd.inputs and nd.inputs["Height"].is_linked:
+                # BFS upstream from Bump.Height looking for scalar/color ShaderNodeAttribute ramps (e.g. vertex fade
+                # feeding Height creates faceted triangle-gradient terraces; ignore Vector coordinate attributes like Rest position!).
+                q = [(lk.from_node, lk.from_socket.name) for lk in nd.inputs["Height"].links]
+                vis_b = set()
+                while q:
+                    cur, sock_nm = q.pop(0)
+                    if (cur, sock_nm) in vis_b:
+                        continue
+                    vis_b.add((cur, sock_nm))
+                    if cur.type == "ATTRIBUTE":
+                        if sock_nm != "Vector":
+                            blocking.append({"code": "VERTEX_ATTR_IN_BUMP_HEIGHT", "material": mat_name, "bump_node": nd.name, "attribute": cur.attribute_name})
+                            break
+                        continue
+                    for i_s in cur.inputs:
+                        if i_s.name == "Vector":
+                            continue  # Texture coordinates driving procedural noise are safe!
+                        for lk in i_s.links:
+                            q.append((lk.from_node, lk.from_socket.name))
+
+    for ob in bpy_mod.data.objects:
+        if ob.type == "MESH":
+            chk_sss = (not ob.visible_shadow) and (ob.name not in waive_sss)
+            for slot in ob.material_slots:
+                if slot.material and slot.material.use_nodes and slot.material.node_tree:
+                    _scan_nt(slot.material.node_tree, f"{ob.name}:{slot.material.name}", chk_sss, set())
+        # 3. Non-CONSTANT visibility / hide F-curves
+        if ob.animation_data and ob.animation_data.action:
+            for fc in blender_audit._iter_action_fcurves(ob.animation_data.action, ob.animation_data.action_slot):
+                dp = getattr(fc, "data_path", "") or ""
+                if dp in ("hide_render", "hide_viewport", "visible_camera", "visible_glossy", "visible_shadow", "visible_diffuse", "visible_transmission"):
+                    non_const = [kp.interpolation for kp in fc.keyframe_points if kp.interpolation != "CONSTANT"]
+                    if non_const:
+                        blocking.append({"code": "NON_CONSTANT_VIS_FCURVE", "object": ob.name, "data_path": dp, "interpolations": sorted(set(non_const))})
+        # 4. Invalid drivers
+        if ob.animation_data:
+            for drv in getattr(ob.animation_data, "drivers", []) or []:
+                if not getattr(drv, "is_valid", True):
+                    blocking.append({"code": "INVALID_DRIVER", "object": ob.name, "data_path": drv.data_path})
+
+    # 5. Suspicious .001 material collisions
+    mat_names = {m.name for m in bpy_mod.data.materials}
+    for mn in sorted(mat_names):
+        if mn.endswith(".001") and mn[:-4] in mat_names:
+            advisories.append({"code": "MATERIAL_001_COLLISION", "material": mn})
+
+    payload = {
+        "mode": "lint",
+        "blend": bpy_mod.data.filepath,
+        "passed": len(blocking) == 0,
+        "blocking_count": len(blocking),
+        "advisory_count": len(advisories),
+        "blocking": blocking,
+        "advisories": advisories,
+    }
+    if args.out:
+        op = Path(args.out).resolve()
+        op.parent.mkdir(parents=True, exist_ok=True)
+        op.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print(json.dumps(payload, indent=2))
+    if blocking:
+        return 2
+    if args.strict and advisories:
+        return 1
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Subcommand: xray (Fast <3s Pixel-to-Raycast Multi-Hit Root-Cause Diagnostic)
+# ---------------------------------------------------------------------------
+def cmd_xray(args: argparse.Namespace) -> int:
+    if not _in_blender():
+        if not args.blend:
+            raise RuntimeError("Pass --blend <scene.blend> when running xray outside Blender.")
+        blender_bin = find_blender_executable(args.blender)
+        sub_args = ["xray", "--frame", str(args.frame)]
+        if args.images_dir:
+            sub_args += ["--images-dir", str(Path(args.images_dir).resolve())]
+        if args.at:
+            sub_args += ["--at", args.at]
+        if args.box:
+            sub_args += ["--box", args.box]
+        if args.grid:
+            sub_args += ["--grid", str(args.grid)]
+        if args.mirror:
+            sub_args += ["--mirror", args.mirror]
+        if args.out:
+            sub_args += ["--out", str(Path(args.out).resolve())]
+        res = _run_self_in_blender(blender_bin, Path(args.blend), sub_args)
+        return res.returncode
+
+    import numpy as _np
+    bpy_mod = _require_bpy()
+    scene = bpy_mod.context.scene
+    scene.frame_set(int(args.frame))
+    deps = bpy_mod.context.evaluated_depsgraph_get()
+    deps.update()
+    cam = scene.camera
+    if cam is None:
+        raise RuntimeError("Scene has no active camera for xray.")
+
+    arr = None
+    W, H = float(scene.render.resolution_x), float(scene.render.resolution_y)
+    if args.images_dir:
+        img_p = Path(args.images_dir) / f"{int(args.frame)}.png"
+        if img_p.is_file():
+            im = bpy_mod.data.images.load(str(img_p), check_existing=False)
+            try:
+                iw, ih = im.size[0], im.size[1]
+                if iw > 0 and ih > 0:
+                    W, H = float(iw), float(ih)
+                    arr = _np.array(im.pixels[:], dtype=_np.float32).reshape(ih, iw, 4)[::-1, :, :3]
+            finally:
+                bpy_mod.data.images.remove(im, do_unlink=True)
+
+    pts_px: list[tuple[float, float]] = []
+    if args.at:
+        for pair in args.at.split(";"):
+            pair = pair.strip()
+            if not pair:
+                continue
+            xs, ys = pair.split(",", 1)
+            pts_px.append((float(xs), float(ys)))
+    elif args.box:
+        x0, y0, x1, y1 = [float(v) for v in args.box.split(",")]
+        g = max(2, int(args.grid or 4))
+        for vy in _np.linspace(y0, y1, g):
+            for ux in _np.linspace(x0, x1, g):
+                pts_px.append((float(ux), float(vy)))
+    else:
+        g = max(2, int(args.grid or 4))
+        for vy in _np.linspace(H * 0.15, H * 0.85, g):
+            for ux in _np.linspace(W * 0.15, W * 0.85, g):
+                pts_px.append((float(ux), float(vy)))
+
+    tr, br, bl, tl = [cam.matrix_world @ c for c in cam.data.view_frame(scene=scene)]
+    orig = cam.matrix_world.translation
+
+    def _trace(o_vec, d_vec, require_attr: str = "visible_camera", max_hits: int = 4):
+        out_h = []
+        cur = o_vec.copy()
+        for _ in range(max_hits * 3):
+            ok, loc, norm, idx, obj, _ = scene.ray_cast(deps, cur, d_vec)
+            if not ok:
+                break
+            cur = loc + d_vec * 0.002
+            if not getattr(obj, require_attr, True):
+                continue
+            me = obj.evaluated_get(deps).data
+            poly = me.polygons[idx]
+            mname = obj.material_slots[poly.material_index].name if (obj.material_slots and poly.material_index < len(obj.material_slots) and obj.material_slots[poly.material_index].material) else "NONE"
+            uv_val = None
+            if me.uv_layers.active and poly.loop_indices:
+                c_uv = me.uv_layers.active.data[poly.loop_indices[0]].uv
+                uv_val = [round(float(c_uv.x), 4), round(float(c_uv.y), 4)]
+            out_h.append({
+                "object": obj.name,
+                "material": mname,
+                "loc": [round(float(loc.x), 3), round(float(loc.y), 3), round(float(loc.z), 3)],
+                "normal": [round(float(norm.x), 3), round(float(norm.y), 3), round(float(norm.z), 3)],
+                "uv": uv_val,
+                "poly_index": int(idx),
+            })
+            if len(out_h) >= max_hits:
+                break
+        return out_h
+
+    samples = []
+    for px, py in pts_px:
+        u, v = px / max(W, 1.0), py / max(H, 1.0)
+        pt = tl.lerp(tr, u).lerp(bl.lerp(br, u), v)
+        d = (pt - orig).normalized()
+        hits = _trace(orig, d, "visible_camera", max_hits=4)
+        rec: dict[str, Any] = {"px": [round(px, 1), round(py, 1)], "hits": hits}
+        if arr is not None:
+            ix = min(arr.shape[1] - 1, max(0, int(round(px))))
+            iy = min(arr.shape[0] - 1, max(0, int(round(py))))
+            rgb = arr[iy, ix]
+            rec["rgb"] = [round(float(rgb[0]), 3), round(float(rgb[1]), 3), round(float(rgb[2]), 3)]
+            rec["luma"] = round(float(0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]), 4)
+        if args.mirror and hits and hits[0]["object"] == args.mirror:
+            from mathutils import Vector as _Vec
+            mloc = _Vec(hits[0]["loc"])
+            mnorm = _Vec(hits[0]["normal"])
+            rd = d.reflect(mnorm).normalized()
+            rec["mirror_hits"] = _trace(mloc + rd * 0.01, rd, "visible_glossy", max_hits=2)
+        samples.append(rec)
+
+    payload = {
+        "mode": "xray",
+        "frame": int(args.frame),
+        "coord_space": [int(W), int(H)],
+        "samples": samples,
+    }
+    if args.out:
+        op = Path(args.out).resolve()
+        op.parent.mkdir(parents=True, exist_ok=True)
+        op.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print(json.dumps(payload, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -2284,8 +2665,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_diff.add_argument("--out", help="Optional JSON report path")
     p_diff.add_argument("--markdown", help="Optional Markdown Side-Effects Report path")
     p_diff.add_argument("--json", dest="json_out", action="store_true", help="Print JSON instead of Markdown to stdout")
+    p_diff.add_argument("--check-freshness", action="store_true", help="Fail if contract-referenced JSON/CSV sidecars are older than --working .blend")
     p_diff.add_argument("--fail-on-regression", action="store_true", help="Exit with code 2 if critical unintended regressions are detected")
     p_diff.set_defaults(func=cmd_diff_audit)
+
+    p_lint = sub.add_parser("lint", help="Fast <2s pre-render static lint for CUDA 5.3 SSS, Bump.Height vertex-attr hazards, non-CONSTANT visibility F-curves, and drivers")
+    _add_blender_host_flags(p_lint)
+    p_lint.add_argument("--waive-sss", default="", help="Comma-separated shadowless object names allowed to keep Subsurface Weight > 0")
+    p_lint.add_argument("--strict", action="store_true", help="Exit 1 on advisories as well as exit 2 on blocking defects")
+    p_lint.add_argument("--out", help="Optional JSON output path")
+    p_lint.set_defaults(func=cmd_lint)
+
+    p_xray = sub.add_parser("xray", help="Fast <3s pixel-to-raycast multi-hit + mirror-reflection + luminance root-cause diagnostic")
+    _add_blender_host_flags(p_xray)
+    p_xray.add_argument("--frame", type=int, required=True, help="Frame number to inspect")
+    p_xray.add_argument("--images-dir", help="Optional directory containing <frame>.png to read exact pixel RGB/luma")
+    p_xray.add_argument("--at", help="Semicolon-separated pixel coordinates 'x1,y1;x2,y2' (top-left origin)")
+    p_xray.add_argument("--box", help="Top-left pixel ROI 'x0,y0,x1,y1' sampled on a --grid x --grid lattice")
+    p_xray.add_argument("--grid", type=int, default=4, help="Grid samples per axis for --box or default frame scan (default: 4)")
+    p_xray.add_argument("--mirror", help="Optional mirror object name to trace secondary glossy reflection rays")
+    p_xray.add_argument("--out", help="Optional JSON output path")
+    p_xray.set_defaults(func=cmd_xray)
 
     p_still = sub.add_parser("still", help="Render targeted keyframes or border crops")
     p_still.add_argument("--frames", required=True, help="Comma-separated frames or ranges, e.g. 1,569,573-577")
