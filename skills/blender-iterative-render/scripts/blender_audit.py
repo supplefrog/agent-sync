@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import blender_contract_v2 as contract_v2
+
 
 KEY_SHADER_NODE_TYPES = {
     "BSDF_PRINCIPLED",
@@ -75,9 +77,9 @@ def _safe_val(val: Any, digits: int = 5) -> Any:
     return str(val)[:120]
 
 
-def _file_fingerprint(path: Path | None) -> dict[str, Any]:
+def _file_fingerprint(path: Path | None, full_hash: bool = False) -> dict[str, Any]:
     if not path or not path.is_file():
-        return {"path": str(path) if path else "", "size_mb": 0.0, "mtime_ns": 0, "head_sha256": ""}
+        return {"path": str(path) if path else "", "size_mb": 0.0, "mtime_ns": 0, "head_sha256": "", "sha256": ""}
     st = path.stat()
     h = hashlib.sha256()
     with path.open("rb") as fh:
@@ -87,12 +89,15 @@ def _file_fingerprint(path: Path | None) -> dict[str, Any]:
             fh.seek(-1_048_576, 2)
             h.update(fh.read(1_048_576))
         h.update(str(st.st_size).encode("ascii"))
-    return {
+    out = {
         "path": str(path),
         "size_mb": round(st.st_size / 1_048_576, 2),
         "mtime_ns": st.st_mtime_ns,
         "head_sha256": h.hexdigest()[:16],
     }
+    if full_hash:
+        out["sha256"] = contract_v2.full_file_sha256(path)
+    return out
 
 
 def _iter_action_fcurves(action: Any, slot: Any = None) -> list[Any]:
@@ -854,6 +859,8 @@ def collect_snapshot(
     frames: list[int] | None = None,
     sample_count: int = 9,
     contract_path: str | None = None,
+    full_hash: bool = False,
+    orig_snap: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Capture structural, animated envelope, material, light, camera, and mesh-sanity snapshot."""
     scene = bpy_mod.context.scene
@@ -1054,20 +1061,23 @@ def collect_snapshot(
         ]
         objects_envelope[name] = env
 
-    # Custom contract metrics (if provided)
+    # Custom contract metrics (v1 metrics + v2 hard_user_rules / soft_assumptions)
     custom_metrics: dict[str, Any] = {}
+    contract_v2_results: dict[str, Any] = {}
     if contract_path:
         c_file = Path(contract_path)
         if c_file.is_file():
             contract_data = json.loads(c_file.read_text(encoding="utf-8"))
             custom_metrics = _evaluate_custom_contract_in_blender(bpy_mod, contract_data)
+            if contract_data.get("hard_user_rules") or contract_data.get("soft_assumptions"):
+                contract_v2_results = contract_v2.evaluate_v2_contract_in_blender(bpy_mod, contract_data, orig_snap=orig_snap)
 
     scene.frame_set(orig_frame)
 
     return {
-        "schema": "blender-audit-snapshot/v1",
+        "schema": "blender-audit-snapshot/v2",
         "blender_version": bpy_mod.app.version_string,
-        "file": _file_fingerprint(fp),
+        "file": _file_fingerprint(fp, full_hash=full_hash),
         "sampled_frames": sampled,
         "scene": {
             "engine": scene.render.engine,
@@ -1090,6 +1100,7 @@ def collect_snapshot(
         "exposure_series": exposure_series,
         "objects_envelope": objects_envelope,
         "custom_metrics": custom_metrics,
+        "contract_v2": contract_v2_results,
     }
 
 
@@ -1197,11 +1208,12 @@ def diff_snapshots(
             _add("WARNING", "OBJECT_ADDED", "objects", label,
                  f"Object added vs {label}: {added} ({w_stat[added]['type']})", obj=added)
         for removed in sorted(set(r_stat) - set(w_stat)):
-            _add("WARNING", "OBJECT_REMOVED", "objects", label,
+            _add("CRITICAL", "OBJECT_REMOVED", "objects", label,
                  f"Object removed vs {label}: {removed} ({r_stat[removed]['type']})", obj=removed)
         for obj_name in sorted(set(w_stat) & set(r_stat)):
             if w_stat[obj_name]["hide_render"] != r_stat[obj_name]["hide_render"]:
-                _add("WARNING", "VISIBILITY_CHANGED", "objects", label,
+                sev_vis = "CRITICAL" if (w_stat[obj_name]["hide_render"] and not r_stat[obj_name]["hide_render"]) else "WARNING"
+                _add(sev_vis, "VISIBILITY_CHANGED", "objects", label,
                      f"{obj_name}: hide_render changed vs {label}: {r_stat[obj_name]['hide_render']} -> {w_stat[obj_name]['hide_render']}",
                      obj=obj_name)
             if w_stat[obj_name].get("base_verts") != r_stat[obj_name].get("base_verts"):
@@ -1465,27 +1477,73 @@ def diff_snapshots(
                 tol = float(spec.get("tol", 1e-6))
                 if abs(val - float(spec["eq"])) > tol:
                     reasons.append(f"|{val} - {spec['eq']}| > tol {tol}")
-            if "max_delta_from_prev" in spec and name in p_cm and "value" in p_cm[name]:
-                delta = abs(val - float(p_cm[name]["value"]))
-                if delta > float(spec["max_delta_from_prev"]):
-                    reasons.append(f"Δprev {delta:.5f} > {spec['max_delta_from_prev']}")
-            if "max_delta_from_orig" in spec and name in o_cm and "value" in o_cm[name]:
-                delta = abs(val - float(o_cm[name]["value"]))
-                if delta > float(spec["max_delta_from_orig"]):
-                    reasons.append(f"Δorig {delta:.5f} > {spec['max_delta_from_orig']}")
+            if "max_delta_from_prev" in spec:
+                if name not in p_cm or "value" not in p_cm[name]:
+                    reasons.append("missing prev baseline metric for max_delta_from_prev")
+                else:
+                    delta = abs(val - float(p_cm[name]["value"]))
+                    if delta > float(spec["max_delta_from_prev"]):
+                        reasons.append(f"Δprev {delta:.5f} > {spec['max_delta_from_prev']}")
+            if "max_delta_from_orig" in spec:
+                if name not in o_cm or "value" not in o_cm[name]:
+                    reasons.append("missing orig baseline metric for max_delta_from_orig")
+                else:
+                    delta = abs(val - float(o_cm[name]["value"]))
+                    if delta > float(spec["max_delta_from_orig"]):
+                        reasons.append(f"Δorig {delta:.5f} > {spec['max_delta_from_orig']}")
             passed = not reasons
-            contract_results.append({"name": name, "value": val, "passed": passed, "reasons": reasons})
+            contract_results.append({"name": name, "tier": "hard", "value": val, "passed": passed, "reasons": reasons})
             if not passed:
                 _add("CRITICAL", "CONTRACT_INVARIANT_FAILED", "contract", "contract",
                      f"Invariant {name!r} FAILED: {'; '.join(reasons)}",
                      details={"value": val, "spec": spec}, force_unintended=True)
 
+        # 3b. Two-tier v2 contract rules: hard_user_rules (non-waivable!) vs soft_assumptions (advisory!)
+        w_v2 = working.get("contract_v2", {})
+        for tier, sev, force_block in (("hard_user_rules", "CRITICAL", True), ("soft_assumptions", "ADVISORY", False)):
+            for rule in contract.get(tier, []):
+                rid = rule.get("id") or rule.get("name")
+                if not rid:
+                    continue
+                if tier == "hard_user_rules" and not str(rule.get("user_ref", "")).strip():
+                    _add("WARNING", "CONTRACT_MISSING_USER_REF", "contract", "contract",
+                         f"Hard rule {rid!r} is missing verbatim `user_ref` (do not promote agent assumptions to hard)",
+                         force_unintended=True)
+                ev = w_v2.get(tier, {}).get(rid)
+                if ev is None:
+                    # Pure-Python file-based rules can evaluate directly here
+                    if rule.get("type") in ("color_id_coverage", "json_metric", "csv"):
+                        ev = contract_v2.evaluate_pure_python_rule(rule)
+                    else:
+                        ev = {"passed": False, "error": "Observer skipped / not evaluated in Blender snapshot"}
+                passed = bool(ev.get("passed", False))
+                reasons_v2 = list(ev.get("reasons", []))
+                if ev.get("error"):
+                    reasons_v2.append(str(ev["error"]))
+                contract_results.append({
+                    "name": rid,
+                    "tier": "hard_user" if tier == "hard_user_rules" else "soft_assumption",
+                    "user_ref": rule.get("user_ref"),
+                    "passed": passed,
+                    "reasons": reasons_v2,
+                    "details": ev,
+                })
+                if not passed:
+                    code = "HARD_USER_RULE_FAILED" if tier == "hard_user_rules" else "SOFT_ASSUMPTION_FLEXED"
+                    prefix = f"Hard user rule {rid!r} FAILED" if tier == "hard_user_rules" else f"Soft assumption {rid!r} flexed"
+                    _add(sev, code, "contract", "contract",
+                         f"{prefix}: {'; '.join(reasons_v2) or 'failed'}",
+                         details={"rule": rule, "evaluation": ev},
+                         force_unintended=force_block)
+
     critical_unintended = [f for f in findings if f["severity"] == "CRITICAL" and not f["expected"]]
+    advisory_notes = [f for f in findings if f["severity"] == "ADVISORY"]
     warning_unintended = [f for f in findings if f["severity"] == "WARNING" and not f["expected"]]
     expected_changes = [f for f in findings if f["expected"]]
 
+    hard_contract_items = [r for r in contract_results if r.get("tier") != "soft_assumption"]
     return {
-        "schema": "blender-diff-audit/v1",
+        "schema": "blender-diff-audit/v2",
         "working_file": working.get("file", {}),
         "prev_file": prev.get("file", {}) if prev else None,
         "orig_file": orig.get("file", {}) if orig else None,
@@ -1495,10 +1553,11 @@ def diff_snapshots(
         "summary": {
             "passed": len(critical_unintended) == 0,
             "critical_unintended": len(critical_unintended),
+            "advisory_flexed": len(advisory_notes),
             "warning_unintended": len(warning_unintended),
             "expected_changes": len(expected_changes),
             "total_findings": len(findings),
-            "contract_passed": all(r["passed"] for r in contract_results) if contract_results else None,
+            "contract_passed": all(r["passed"] for r in hard_contract_items) if hard_contract_items else None,
         },
         "contract_results": contract_results,
         "findings": findings,
@@ -1527,6 +1586,7 @@ def format_diff_markdown(report: dict[str, Any]) -> str:
 
     findings = report.get("findings", [])
     crit = [f for f in findings if f["severity"] == "CRITICAL" and not f["expected"]]
+    adv = [f for f in findings if f["severity"] == "ADVISORY"]
     warn = [f for f in findings if f["severity"] == "WARNING" and not f["expected"]]
     exp = [f for f in findings if f["expected"]]
 
@@ -1537,13 +1597,17 @@ def format_diff_markdown(report: dict[str, Any]) -> str:
     warn_orig = [f for f in warn if f["baseline"] == "orig"]
 
     if crit_pass:
-        lines.append("\n## Blocking / Critical Regressions (This Pass / Contract)")
+        lines.append("\n## Blocking Failures (Hard User Rules & Unintended Critical Drift)")
         for f in crit_pass:
             lines.append(f"- **[{f['code']}]** ({f['baseline']}) {f['message']}")
     if crit_orig:
         lines.append("\n## Critical Cumulative Drift vs Immutable Orig Baseline")
         for f in crit_orig:
             lines.append(f"- **[{f['code']}]** (orig) {f['message']}")
+    if adv:
+        lines.append("\n## Soft Assumptions (Advisory — Flex Permitted With Note)")
+        for f in adv:
+            lines.append(f"- **[{f['code']}]** {f['message']}")
     if warn_pass:
         lines.append("\n## Unintended Side-Effects (This Pass vs Prev)")
         for f in warn_pass[:30]:

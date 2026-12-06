@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import copy
+import fnmatch
+import importlib.util
 import json
 import os
 import queue
@@ -21,6 +23,7 @@ _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
+import blender_assets  # noqa: E402
 import blender_audit  # noqa: E402
 import blender_review_html  # noqa: E402
 
@@ -504,6 +507,8 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
             sub_args += ["--frames", args.frames]
         if args.contract:
             sub_args += ["--contract", str(Path(args.contract).resolve())]
+        if getattr(args, "full_hash", False):
+            sub_args.append("--full-hash")
         if args.out:
             sub_args += ["--out", str(Path(args.out).resolve())]
         res = _run_self_in_blender(blender_bin, Path(args.blend), sub_args)
@@ -516,6 +521,7 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
         frames=frames,
         sample_count=args.sample_count,
         contract_path=args.contract,
+        full_hash=bool(getattr(args, "full_hash", False)),
     )
     text = json.dumps(snap, indent=2)
     if args.out:
@@ -1675,6 +1681,422 @@ def cmd_clip(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Subcommand: playblast-audit (Fast Workbench Clay-Cavity + Flat Color-ID Gate)
+# ---------------------------------------------------------------------------
+def _render_single_png(bpy_mod: Any, scene: Any, frame: int, out_path: Path) -> Path:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    partial = out_path.with_name(f".{out_path.stem}-partial.png")
+    scene.frame_set(frame)
+    scene.render.filepath = str(partial)
+    try:
+        bpy_mod.ops.render.render(write_still=True)
+        partial.replace(out_path)
+    finally:
+        if partial.exists():
+            partial.unlink(missing_ok=True)
+    return out_path
+
+
+def _count_color_id_pixels(bpy_mod: Any, png_path: Path, color_rules: list[dict[str, Any]], tol: int = 3) -> dict[str, Any]:
+    import numpy as np  # type: ignore
+
+    img = bpy_mod.data.images.load(str(png_path), check_existing=False)
+    try:
+        w, h = int(img.size[0]), int(img.size[1])
+        pix = np.empty(w * h * 4, dtype=np.float32)
+        img.pixels.foreach_get(pix)
+        rgb = np.clip(np.rint(pix.reshape((h, w, 4))[:, :, :3] * 255.0), 0, 255).astype(np.int16)
+        total = max(w * h, 1)
+        groups: dict[str, Any] = {}
+        for rule in color_rules:
+            grp = rule["group"]
+            tr, tg, tb = [int(c) for c in rule["rgb"]]
+            m = (np.abs(rgb[:, :, 0] - tr) <= tol) & (np.abs(rgb[:, :, 1] - tg) <= tol) & (np.abs(rgb[:, :, 2] - tb) <= tol)
+            cnt = int(np.count_nonzero(m))
+            entry: dict[str, Any] = {"pixels": cnt, "pct": round((cnt / total) * 100.0, 4)}
+            if cnt > 0:
+                ys, xs = np.nonzero(m)
+                entry["bbox_norm"] = [
+                    round(float(xs.min()) / w, 4),
+                    round(float(ys.min()) / h, 4),
+                    round(float(xs.max()) / w, 4),
+                    round(float(ys.max()) / h, 4),
+                ]
+            groups[grp] = entry
+        return {"width": w, "height": h, "total_pixels": total, "groups": groups}
+    finally:
+        bpy_mod.data.images.remove(img)
+
+
+def cmd_playblast_audit(args: argparse.Namespace) -> int:
+    if not _in_blender():
+        if not args.blend:
+            raise RuntimeError("Pass --blend <scene.blend> when running playblast-audit outside Blender.")
+        blender_bin = find_blender_executable(args.blender)
+        sub_args = ["playblast-audit", "--mode", args.mode, "--scale", str(args.scale)]
+        if args.frames:
+            sub_args += ["--frames", args.frames]
+        if args.range:
+            sub_args += ["--range", args.range, "--step", str(args.step)]
+        if args.color_map:
+            sub_args += ["--color-map", str(Path(args.color_map).resolve())]
+        if args.out:
+            sub_args += ["--out", str(Path(args.out).resolve())]
+        if args.strip:
+            sub_args += ["--strip", str(Path(args.strip).resolve())]
+        if args.clip_out:
+            sub_args += ["--clip-out", str(Path(args.clip_out).resolve())]
+        if args.audit_out:
+            sub_args += ["--audit-out", str(Path(args.audit_out).resolve())]
+        res = _run_self_in_blender(blender_bin, Path(args.blend), sub_args)
+        return res.returncode
+
+    bpy_mod = _require_bpy()
+    scene = bpy_mod.context.scene
+    t0 = time.perf_counter()
+    start_f, end_f = int(scene.frame_start), int(scene.frame_end)
+    if args.frames:
+        frames = _parse_frames(args.frames)
+    else:
+        rspec = (args.range or "full").strip()
+        if rspec.lower() == "full":
+            s0, s1 = start_f, end_f
+        else:
+            lo_s, hi_s = rspec.split("-", 1)
+            s0, s1 = int(lo_s), int(hi_s)
+        frames = list(range(s0, s1 + 1, max(1, int(args.step))))
+
+    fp = Path(bpy_mod.data.filepath) if bpy_mod.data.filepath else None
+    out_dir = Path(args.out).resolve() if args.out else (_default_preview_base(fp) / "audit")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    color_rules: list[dict[str, Any]] = []
+    if args.color_map:
+        raw_cm = json.loads(Path(args.color_map).read_text(encoding="utf-8"))
+        color_rules = raw_cm.get("groups", raw_cm) if isinstance(raw_cm, dict) else raw_cm
+
+    # Configure Workbench fast settings in memory (never saves .blend)
+    scene.render.engine = "BLENDER_WORKBENCH"
+    scene.render.resolution_percentage = int(args.scale)
+    scene.render.use_compositing = False
+    scene.render.use_sequencer = False
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_depth = "8"
+    scene.render.image_settings.compression = 0
+    scene.view_settings.view_transform = "Standard"
+    scene.view_settings.look = "None"
+    scene.view_settings.exposure = 0.0
+    scene.view_settings.gamma = 1.0
+
+    clay_paths: list[Path] = []
+    id_paths: list[Path] = []
+    frame_audits: list[dict[str, Any]] = []
+
+    if args.mode in ("clay-cavity", "both"):
+        scene.display.shading.light = "STUDIO"
+        scene.display.shading.color_type = "SINGLE"
+        scene.display.shading.single_color = (0.72, 0.70, 0.68)
+        scene.display.shading.show_cavity = True
+        scene.display.shading.cavity_type = "BOTH"
+        scene.display.shading.cavity_ridge_factor = 1.5
+        scene.display.shading.cavity_valley_factor = 1.5
+        scene.display.shading.curvature_ridge_factor = 1.5
+        scene.display.shading.curvature_valley_factor = 1.5
+        scene.display.render_aa = "FXAA"
+        for f in frames:
+            clay_paths.append(_render_single_png(bpy_mod, scene, f, out_dir / f"clay_{f:04d}.png"))
+
+    if args.mode in ("color-id", "both"):
+        scene.display.shading.light = "FLAT"
+        scene.display.shading.color_type = "MATERIAL"
+        scene.display.shading.show_cavity = False
+        scene.display.render_aa = "OFF"
+        # Assign flat RGB diffuse_color per matched object/material in memory
+        default_mat = bpy_mod.data.materials.new("__ColorID_Default__")
+        default_mat.diffuse_color = (0.08, 0.08, 0.10, 1.0)
+        rule_mats: list[tuple[dict[str, Any], Any]] = []
+        for rule in color_rules:
+            rm = bpy_mod.data.materials.new(f"__ColorID_{rule['group']}__")
+            r, g, b = [int(c) / 255.0 for c in rule["rgb"]]
+            rm.diffuse_color = (r, g, b, 1.0)
+            rule_mats.append((rule, rm))
+
+        for obj in scene.objects:
+            if obj.type != "MESH" or obj.data is None:
+                continue
+            mat_names = [m.name for m in obj.data.materials if m]
+            chosen_mat = default_mat
+            for rule, rm in rule_mats:
+                o_pats = rule.get("match_objects", [])
+                m_pats = rule.get("match_materials", [])
+                if any(fnmatch.fnmatch(obj.name, p) for p in o_pats) or any(
+                    fnmatch.fnmatch(mn, p) for mn in mat_names for p in m_pats
+                ):
+                    chosen_mat = rm
+                    break
+            if len(obj.data.materials) == 0:
+                obj.data.materials.append(chosen_mat)
+            else:
+                for si in range(len(obj.data.materials)):
+                    obj.data.materials[si] = chosen_mat
+
+        for f in frames:
+            p = _render_single_png(bpy_mod, scene, f, out_dir / f"id_{f:04d}.png")
+            id_paths.append(p)
+            if color_rules:
+                stats = _count_color_id_pixels(bpy_mod, p, color_rules)
+                frame_audits.append({"frame": f, **stats})
+
+    # Combine side-by-side pairs when mode == both
+    final_frames: list[Path] = []
+    if args.mode == "both" and len(clay_paths) == len(id_paths):
+        for f, cp, ip in zip(frames, clay_paths, id_paths):
+            comb = out_dir / f"both_{f:04d}.png"
+            _build_contact_strip([cp, ip], comb)
+            final_frames.append(comb)
+    else:
+        final_frames = clay_paths or id_paths
+
+    strip_out: Path | None = None
+    if args.strip and final_frames:
+        sp = Path(args.strip).resolve()
+        if _build_contact_strip(final_frames[:12], sp):
+            strip_out = sp
+
+    clip_out: Path | None = None
+    if args.clip_out and final_frames:
+        cp_out = Path(args.clip_out).resolve()
+        fps_eff = (scene.render.fps / scene.render.fps_base) / max(1, int(args.step))
+        with tempfile.TemporaryDirectory(prefix="pb_audit_") as td:
+            ch = Path(td) / "chunk.mp4"
+            _encode_video_chunk([str(p) for p in final_frames], ch, fps_eff, fast=True)
+            _publish_chunks([ch], cp_out, frames[0], len(final_frames), max(1, int(args.step)), scene.render.fps / scene.render.fps_base, None, is_final=True)
+            clip_out = cp_out
+
+    audit_report = {
+        "schema": "blender-color-id-audit/v1",
+        "mode": args.mode,
+        "elapsed_sec": round(time.perf_counter() - t0, 3),
+        "frames": frame_audits,
+        "strip_png": str(strip_out) if strip_out else None,
+        "clip_out": str(clip_out) if clip_out else None,
+    }
+    if args.audit_out:
+        ap = Path(args.audit_out).resolve()
+        ap.parent.mkdir(parents=True, exist_ok=True)
+        ap.write_text(json.dumps(audit_report, indent=2), encoding="utf-8")
+    print(json.dumps(audit_report, indent=2))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Subcommand: choice-sheet (Fast Side-by-Side Object/Style/Animation Picker)
+# ---------------------------------------------------------------------------
+def _apply_choice_variant(bpy_mod: Any, variant: dict[str, Any]):
+    """Apply an in-memory artistic variant (visibility, sweeps, props, or hook) and return undo fn."""
+    scene = bpy_mod.context.scene
+    undos: list[Any] = []
+
+    for pat in variant.get("hide_objects", []):
+        for o in scene.objects:
+            if fnmatch.fnmatch(o.name, pat):
+                old_r, old_v = o.hide_render, o.hide_viewport
+                o.hide_render = o.hide_viewport = True
+                undos.append(lambda obj=o, r=old_r, v=old_v: (setattr(obj, "hide_render", r), setattr(obj, "hide_viewport", v)))
+
+    for pat in variant.get("show_objects", []):
+        for o in scene.objects:
+            if fnmatch.fnmatch(o.name, pat):
+                old_r, old_v = o.hide_render, o.hide_viewport
+                o.hide_render = o.hide_viewport = False
+                undos.append(lambda obj=o, r=old_r, v=old_v: (setattr(obj, "hide_render", r), setattr(obj, "hide_viewport", v)))
+
+    for spec in variant.get("sweeps", []):
+        target, raw_val = spec.split("=", 1)
+        undo_fn, _ = _apply_style_override(bpy_mod, target.strip(), raw_val.strip())
+        undos.append(undo_fn)
+
+    hook = variant.get("python_hook")
+    if hook:
+        mod_path, func_name = hook.rsplit(":", 1)
+        mspec = importlib.util.spec_from_file_location("_choice_hook", mod_path)
+        if mspec is None or mspec.loader is None:
+            raise RuntimeError(f"Cannot load python_hook module: {mod_path}")
+        mod = importlib.util.module_from_spec(mspec)
+        mspec.loader.exec_module(mod)
+        fn = getattr(mod, func_name)
+        hook_undo = fn(bpy_mod, variant.get("params", {}))
+        if callable(hook_undo):
+            undos.append(hook_undo)
+
+    def _restore():
+        for fn in reversed(undos):
+            fn()
+
+    return _restore
+
+
+def _hstack_labelled_videos(clips: list[tuple[str, Path]], out_mp4: Path) -> None:
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    if len(clips) == 1:
+        shutil.copy2(clips[0][1], out_mp4)
+        return
+    cmd = ["ffmpeg", "-v", "error", "-y"]
+    for _, p in clips:
+        cmd += ["-i", str(p)]
+    filt_parts = []
+    labels = []
+    for i, (lbl, _) in enumerate(clips):
+        safe_lbl = lbl.replace(":", " ").replace("'", "").replace("\\", "")[:32]
+        # Clean top label bar using drawtext if available; fallback handled below
+        filt_parts.append(f"[{i}:v]pad=ceil(iw/2)*2:ceil(ih/2)*2,drawbox=x=0:y=0:w=iw:h=26:color=black@0.72:t=fill,drawtext=text='{safe_lbl}':fontcolor=white:fontsize=16:x=8:y=5[v{i}]")
+        labels.append(f"[v{i}]")
+    filt_parts.append("".join(labels) + f"hstack=inputs={len(clips)}[outv]")
+    cmd_lbl = cmd + ["-filter_complex", ";".join(filt_parts), "-map", "[outv]", "-c:v", "libx264", "-crf", "20", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4)]
+    res = subprocess.run(cmd_lbl, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        # Fallback without drawtext (in case ffmpeg lacks libfreetype)
+        cmd_plain = cmd + ["-filter_complex", f"hstack=inputs={len(clips)}", "-c:v", "libx264", "-crf", "20", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4)]
+        subprocess.run(cmd_plain, check=True)
+
+
+def cmd_choice_sheet(args: argparse.Namespace) -> int:
+    if not _in_blender():
+        if not args.blend:
+            raise RuntimeError("Pass --blend <scene.blend> when running choice-sheet outside Blender.")
+        blender_bin = find_blender_executable(args.blender)
+        sub_args = ["choice-sheet", "--variants", str(Path(args.variants).resolve())]
+        if args.frames:
+            sub_args += ["--frames", args.frames]
+        if args.range:
+            sub_args += ["--range", args.range, "--step", str(args.step)]
+        if args.strip:
+            sub_args += ["--strip", str(Path(args.strip).resolve())]
+        if args.clip_out:
+            sub_args += ["--clip-out", str(Path(args.clip_out).resolve())]
+        if args.html:
+            sub_args += ["--html", str(Path(args.html).resolve())]
+        sub_args += _forward_render_flags(args)
+        res = _run_self_in_blender(blender_bin, Path(args.blend), sub_args)
+        return res.returncode
+
+    bpy_mod = _require_bpy()
+    scene = bpy_mod.context.scene
+    t0 = time.perf_counter()
+    raw_v = json.loads(Path(args.variants).read_text(encoding="utf-8"))
+    variants = raw_v.get("variants", raw_v) if isinstance(raw_v, dict) else raw_v
+    if not variants:
+        raise ValueError("No variants found in --variants JSON")
+
+    args.fast = True
+    settings = _configure_render(bpy_mod, args)
+    fp = Path(bpy_mod.data.filepath) if bpy_mod.data.filepath else None
+    out_dir = Path(args.out).resolve() if args.out else (_default_preview_base(fp) / "choices")
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.range:
+        lo_s, hi_s = args.range.split("-", 1)
+        frames = list(range(int(lo_s), int(hi_s) + 1, max(1, int(args.step))))
+        clips: list[tuple[str, Path]] = []
+        fps_eff = settings["fps"] / max(1, int(args.step))
+        with tempfile.TemporaryDirectory(prefix="choice_clips_") as td:
+            troot = Path(td)
+            for idx, var in enumerate(variants):
+                lbl = str(var.get("label", f"Option {chr(65 + idx)}"))
+                slug = re.sub(r"[^A-Za-z0-9._-]+", "_", lbl).strip("_")
+                undo_fn = _apply_choice_variant(bpy_mod, var)
+                try:
+                    vdir = troot / f"v_{idx:02d}_{slug}"
+                    pngs = _render_frames(bpy_mod, frames, vdir)
+                    vmp4 = troot / f"v_{idx:02d}_{slug}.mp4"
+                    _encode_video_chunk(pngs, vmp4, fps_eff, fast=True)
+                    clips.append((lbl, vmp4))
+                finally:
+                    undo_fn()
+            clip_out = Path(args.clip_out).resolve() if args.clip_out else (out_dir / "choices.mp4")
+            _hstack_labelled_videos(clips, clip_out)
+        receipt = {
+            "mode": "choice-sheet-animation",
+            "elapsed_sec": round(time.perf_counter() - t0, 3),
+            "variants": [v.get("label") for v in variants],
+            "frames": frames,
+            "clip_out": str(clip_out),
+            "settings": settings,
+        }
+        print(json.dumps(receipt, indent=2))
+        return 0
+
+    frames = _parse_frames(args.frames) if args.frames else [int(scene.frame_current)]
+    items: list[dict[str, Any]] = []
+    png_paths: list[Path] = []
+    for idx, var in enumerate(variants):
+        lbl = str(var.get("label", f"Option {chr(65 + idx)}"))
+        slug = re.sub(r"[^A-Za-z0-9._-]+", "_", lbl).strip("_")
+        for f in frames:
+            scene.frame_set(f)
+            undo_fn = _apply_choice_variant(bpy_mod, var)
+            try:
+                p = _render_single_png(bpy_mod, scene, f, out_dir / f"{idx:02d}_{slug}_f{f}.png")
+                png_paths.append(p)
+                items.append({
+                    "name": p.name,
+                    "label": lbl if len(frames) == 1 else f"{lbl} (f{f})",
+                    "params": var,
+                    "current": blender_review_html.png_data_uri(p),
+                    "path": str(p),
+                })
+            finally:
+                undo_fn()
+
+    strip_out: Path | None = None
+    if args.strip and png_paths:
+        sp = Path(args.strip).resolve()
+        if _build_contact_strip(png_paths, sp):
+            strip_out = sp
+    html_out = Path(args.html).resolve() if args.html else (out_dir / "choices.html")
+    blender_review_html.write_review_html(items, html_out, title="Artistic Choice Sheet", meta={"default_grid": True})
+    receipt = {
+        "mode": "choice-sheet-still",
+        "elapsed_sec": round(time.perf_counter() - t0, 3),
+        "variants": [v.get("label") for v in variants],
+        "frames": frames,
+        "strip_png": str(strip_out) if strip_out else None,
+        "choices_html": str(html_out),
+        "settings": settings,
+    }
+    print(json.dumps(receipt, indent=2))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Subcommand: assets (CC0 Poly Haven / ambientCG / Blender Extensions)
+# ---------------------------------------------------------------------------
+def cmd_assets(args: argparse.Namespace) -> int:
+    if args.action == "search":
+        results: list[dict[str, Any]] = []
+        if args.source in ("all", "polyhaven"):
+            results.extend(blender_assets.search_polyhaven(args.query, asset_type=args.asset_type, limit=args.limit))
+        if args.source in ("all", "ambientcg"):
+            results.extend(blender_assets.search_ambientcg(args.query, asset_type=args.asset_type if args.asset_type != "all" else "", limit=args.limit))
+        if args.source == "extensions":
+            blender_bin = find_blender_executable(args.blender)
+            print(json.dumps(blender_assets.search_blender_extensions(blender_bin, args.query), indent=2))
+            return 0
+        print(json.dumps({"query": args.query, "count": len(results), "results": results}, indent=2))
+        return 0
+    if args.action == "fetch":
+        out_dir = Path(args.out).resolve()
+        if args.source == "polyhaven":
+            rec = blender_assets.fetch_polyhaven(args.id, out_dir, fmt=args.format, resolution=args.res)
+        elif args.source == "ambientcg":
+            rec = blender_assets.fetch_ambientcg(args.id, out_dir, resolution=args.res)
+        else:
+            raise ValueError(f"Unsupported fetch source: {args.source!r}")
+        print(json.dumps(rec, indent=2))
+        return 0
+    raise ValueError(f"Unsupported assets action: {args.action!r}")
+
+
+# ---------------------------------------------------------------------------
 # Subcommand: compare-html & clean
 # ---------------------------------------------------------------------------
 def cmd_compare_html(args: argparse.Namespace) -> int:
@@ -1829,6 +2251,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_snap.add_argument("--frames", help="Explicit frames to sample (e.g. 1,60,180,360,577,680)")
     p_snap.add_argument("--sample-count", type=int, default=9, help="Evenly spaced timeline samples when --frames is omitted (default: 9)")
     p_snap.add_argument("--contract", help="Optional custom numeric invariants JSON file to evaluate")
+    p_snap.add_argument("--full-hash", action="store_true", help="Compute full-file SHA-256 for immutable source lock")
     p_snap.add_argument("--out", help="Output JSON snapshot path")
     p_snap.set_defaults(func=cmd_snapshot)
 
@@ -1886,6 +2309,44 @@ def build_parser() -> argparse.ArgumentParser:
     p_worker.add_argument("--frames", required=True)
     _add_render_flags(p_worker)
     p_worker.set_defaults(func=cmd_render_worker)
+
+    p_pb = sub.add_parser("playblast-audit", help="5-12s Workbench Clay-Cavity + Flat Color-ID pre-Cycles visibility & topology gate")
+    _add_blender_host_flags(p_pb)
+    p_pb.add_argument("--mode", default="both", choices=("color-id", "clay-cavity", "both"))
+    p_pb.add_argument("--frames", help="Comma-separated beat frames (e.g. 1,30,120,345,626,960)")
+    p_pb.add_argument("--range", help="Optional frame range start-end or 'full'")
+    p_pb.add_argument("--step", type=int, default=4, help="Frame step for --range (default: 4)")
+    p_pb.add_argument("--color-map", help="JSON mapping semantic groups to object/material globs and RGB triples")
+    p_pb.add_argument("--scale", type=int, default=50, help="Resolution percentage (default: 50)")
+    p_pb.add_argument("--out", help="Output directory for audit frames")
+    p_pb.add_argument("--strip", help="Optional side-by-side contact strip PNG")
+    p_pb.add_argument("--clip-out", help="Optional side-by-side MP4 playblast")
+    p_pb.add_argument("--audit-out", help="Optional color_id_audit.json output path")
+    p_pb.set_defaults(func=cmd_playblast_audit)
+
+    p_ch = sub.add_parser("choice-sheet", help="Fast multi-option visual/animation choice sheet (Option A/B/C) to resolve artistic ambiguity before full renders")
+    p_ch.add_argument("--variants", required=True, help="JSON list of artistic option specs (label, show_objects, hide_objects, sweeps, python_hook)")
+    p_ch.add_argument("--frames", help="Hero frame(s) for still choice sheet")
+    p_ch.add_argument("--range", help="Short animation range start-end for side-by-side labelled MP4 choices")
+    p_ch.add_argument("--step", type=int, default=2, help="Frame step for animation choice sheet (default: 2)")
+    p_ch.add_argument("--strip", help="Optional contact strip PNG path")
+    p_ch.add_argument("--clip-out", help="Output side-by-side MP4 path when --range is set")
+    p_ch.add_argument("--html", help="Interactive choices.html output path")
+    _add_render_flags(p_ch)
+    p_ch.set_defaults(func=cmd_choice_sheet, scale=50, samples=4)
+
+    p_as = sub.add_parser("assets", help="Search and fetch free CC0 Blender assets (Poly Haven, ambientCG, Blender Extensions)")
+    p_as.add_argument("action", choices=("search", "fetch"))
+    p_as.add_argument("--source", default="polyhaven", choices=("all", "polyhaven", "ambientcg", "extensions"))
+    p_as.add_argument("--query", default="", help="Search keywords")
+    p_as.add_argument("--type", dest="asset_type", default="all", help="Asset type filter (e.g. models, textures, hdris)")
+    p_as.add_argument("--limit", type=int, default=12)
+    p_as.add_argument("--id", default="", help="Asset ID for fetch")
+    p_as.add_argument("--format", default="blend", help="Poly Haven format (blend, gltf, hdr, etc.)")
+    p_as.add_argument("--res", default="1k", help="Resolution (1k, 2k, 4k)")
+    p_as.add_argument("--out", default="assets", help="Destination assets directory")
+    p_as.add_argument("--blender", help="Explicit Blender executable path for extensions")
+    p_as.set_defaults(func=cmd_assets)
 
     p_html = sub.add_parser("compare-html", help="Build standalone interactive before/after & live-grade review HTML")
     p_html.add_argument("--current", required=True, help="Directory of current preview PNGs")

@@ -19,7 +19,7 @@ Why this exists: multi-pass Blender edits routinely spiral when agents save bloa
 
 ## Bundled Tool
 
-Use [scripts/blender_preview.py](scripts/blender_preview.py) (with sibling modules [scripts/blender_audit.py](scripts/blender_audit.py) and [scripts/blender_review_html.py](scripts/blender_review_html.py)) for deep inspection, anti-regression diff audits, sub-10s lookdev sweeps, VRAM-safe progressive clips, interactive review HTML, and workspace hygiene.
+Use [scripts/blender_preview.py](scripts/blender_preview.py) (with sibling modules [scripts/blender_audit.py](scripts/blender_audit.py), [scripts/blender_contract_v2.py](scripts/blender_contract_v2.py), [scripts/blender_assets.py](scripts/blender_assets.py), and [scripts/blender_review_html.py](scripts/blender_review_html.py)) for deep inspection, two-tier anti-regression diff audits, fast Clay-Cavity + Color-ID playblast gates, multi-option artistic `choice-sheet` pickers, sub-10s lookdev sweeps, CC0 asset discovery/fetch, VRAM-safe progressive clips, and workspace hygiene.
 
 - **Plain Python mode (recommended — auto-discovers installed Blender 5.x/4.x, zero project-local `bpy` installs):**
   `python "<skill-dir>/scripts/blender_preview.py" <subcommand> --blend scene/working.blend ...`
@@ -52,7 +52,8 @@ Keep one fixed layout per project so files never sprawl:
 
 Follow these invariants across every edit:
 
-- **Enforce a 2-`.blend` rolling cap:** Never save suffixed trials (`_v2`, `_test`, `_fixed`, `trial.blend`). Before saving a new `working.blend`, overwrite `prev.blend` with the prior `working.blend`, and set `bpy.context.preferences.filepaths.save_version = 0` so Blender does not generate `.blend1`/`.blend2` files.
+- **Enforce a 2-`.blend` rolling cap + Clean-from-`ORIG` parametric rebuilds:** Never save suffixed trials (`_v2`, `_test`, `_fixed`, `trial.blend`). Keep the original user `.blend` as an immutable source asset (full SHA-256 locked via `snapshot --full-hash`), and when iterating > 2 passes on procedural/cached geometry or retimed animation, **rebuild cleanly from `ORIG` + versioned modular Python scripts** rather than mutating `prev.blend` cumulatively ("Ship of Theseus" drift). Build into a staging `.blend`, audit independently, and promote atomically only on pass. Before overwriting `working.blend`, rotate it to `prev.blend` (`save_version = 0`).
+- **Prefer real CC0 assets & native physics over crude hand-coded placeholders:** Before sculpting organic rocks, props, PBR shaders, or faking fluid lofts by hand, search & fetch free CC0 assets (`blender_preview.py assets search|fetch --source polyhaven|ambientcg|extensions`) and use Blender 5.x's native physics/GeoNodes (**OpenVDB SDF `PointsToVolume -> GridMean -> GridToMesh` / `SDFGridBoolean`** or **Mantaflow high-viscosity liquid / SPH viscoelastic springs**) for realistic merging/breaking viscous liquids and mucus instead of rigid hand-lofted cylinders.
 - **Keep assets & reusable node groups external while iterating; pack only on delivery:** Keep large images, audio, and shared procedural shader/GeoNodes libraries external (`//assets/...`, linked with `link=True`) so `working.blend` stays small and fast to load/save. Pack assets once into `outputs/<name> - editable.blend` on final delivery.
 - **Keep driver caches and Python environments out of the project:** Never install `bpy` or `.venv` inside the project. `blender_preview.py` redirects `OPTIX_CACHE_PATH` and `CUDA_CACHE_PATH` to `%TEMP%/blender-cycles-cache` automatically so `optix7cache.db*` never pollutes the repo.
 - **Prefer stateless CLI + in-process batching over Blender MCP or a persistent daemon:** On 400–600 MB animated `.blend` scenes, Blender loads binary datablocks in ~1.5 s, whereas always-on Blender MCP servers burn ~5–7k context tokens per turn, expose an unauthenticated localhost socket, hang on long operations in headless mode, and a persistent daemon accumulates CUDA/OptiX VRAM fragmentation across frames. Use `blender_preview.py` CLI batching for headless pipelines; only use official Blender Lab MCP if the user explicitly wants live interactive GUI co-editing.
@@ -63,20 +64,21 @@ Follow these invariants across every edit:
 
 Why: enforcing an invented metric (e.g. forcing monotonic closing radii) can erase authored end-of-shot animation; rebuilding a cache or modifier can wipe out subtle silhouette harmonics, bloat adjacent parts, or introduce localized mesh kinks/bends on objects you did not mean to touch.
 
-1. **Capture the immutable original baseline ONCE** (before your first edit, ~50 KB JSON — avoids keeping a 3rd 600 MB `.blend` on disk):
+1. **Capture the immutable original baseline ONCE with full SHA-256 lock:**
    ```powershell
-   python "<skill-dir>/scripts/blender_preview.py" snapshot --blend scene/working.blend --out preview/orig-snap.json
+   python "<skill-dir>/scripts/blender_preview.py" snapshot --blend scene/orig.blend --full-hash --out preview/orig-snap.json
    ```
-2. **Audit EVERY scene edit BEFORE returning to the user** by running `diff-audit` against `prev.blend` and `preview/orig-snap.json`, declaring your exact intended edit scope (`--allowed-objects`, `--allowed-categories`, where `lookdev` expands to `lighting,materials,compositor`):
+2. **Use Two-Tier Contracts (`blender-contract/v2` in `scripts/invariants.json`) to eliminate both silent drift AND over-rigidity:**
+   - **`hard_user_rules` (non-waivable, blocking):** Put ONLY explicit user-stated rules here (with a mandatory verbatim `user_ref` quote). These are **immune to `--allowed-objects`**, fail on missing role/baseline/NaN/skipped observer, and block exit code 2 even on edited meshes. Supported built-in observers: `visibility_presence` (frustum + `not hide_render`), `profile_correlation` (axial ridge/valley profile vs `orig`), `cross_section_harmonics` (Reuleaux/polar template + `E_axial/E_radial` anti-washboard check), `zone_drift`, `kinematics` (anti-pause, anti-autocorr copy-paste, stroke parity), `pairwise_clearance` (`BVHTree` zero-intersection & `KDTree` exclusion zones), `island_distribution` (size spread + zone entropy), `color_id_coverage`, `json_metric`, `csv`.
+   - **`soft_assumptions` (advisory, flex-by-default):** Put agent-chosen defaults and heuristics here. They emit `ADVISORY` only (never exit code 2) so you stay flexible whenever user intent evolves.
+   - Outside `--allowed-objects`, `OBJECT_REMOVED` and `VISIBILITY_CHANGED (hide_render: False -> True)` are automatically **CRITICAL** so required assets never vanish silently.
+3. **Audit EVERY scene edit independently BEFORE promoting staging -> `working.blend`:**
    ```powershell
    python "<skill-dir>/scripts/blender_preview.py" diff-audit `
-     --working scene/working.blend --prev scene/prev.blend --orig preview/orig-snap.json `
-     --allowed-objects HeroObject --allowed-categories modifiers,materials `
+     --working scene/staging.blend --prev scene/prev.blend --orig preview/orig-snap.json `
+     --contract scripts/invariants.json --allowed-objects HeroObject --allowed-categories modifiers,materials `
      --fail-on-regression
    ```
-   - Automatically checks per-object world bounding-box/scale envelopes across sampled frames, modifier stacks/enabled states/GeoNodes inputs, material sockets, camera/light/exposure curves, compositor changes, mesh sanity (NaN/Inf, degenerate face regressions, frame-to-frame jump spikes, localized edge-kink spikes, axial bend spikes, cross-section contour flattening), and **opening/middle/closing authored motion preservation**.
-   - Optionally attach domain-specific numeric bounds via `--contract scripts/invariants.json` (`csv`, `object_bbox`, or `expr` metrics with `min`, `max`, `eq`, `max_delta_from_prev`, `max_delta_from_orig`).
-   - Review the **Side-Effects & Diff Report** before reporting done: fix unintended regressions immediately, or ask the user explicitly before keeping any drift to authored choreography.
 
 ## 3. Smart-Planner -> Executor Split (Edit Blueprints)
 
@@ -87,10 +89,9 @@ Stop burning high/xhigh executor reasoning rediscovering object names, modifier 
    python "<skill-dir>/scripts/blender_preview.py" inspect --deep --compact --blend scene/working.blend --out preview/deep.json
    ```
    This single JSON dumps complete ordered modifier stacks, live Geometry Nodes input paths (`mod.properties.inputs.<Socket_ID>.value` on Blender 5.3+ vs `mod["Socket_ID"]` on 4.x), Slotted Action F-curve digests, material node sockets, drivers, `api_notes`, and **`shared_dependencies`** (highlighting materials/node-groups shared across multiple objects so edits never leak onto bystanders).
-2. **Planner writes a zero-ambiguity Edit Blueprint** containing:
-   - Exact object, modifier, node, socket/access paths, and formulas.
-   - Explicit shared-datablock guards (e.g., copy shared material/node-group before editing one object) and untouched objects/windows.
-   - Exact post-edit `diff-audit --fail-on-regression` and preview commands.
+2. **Planner writes a zero-ambiguity Edit Blueprint + Verified Pre-Flight Math Kernel (< 2 s/iter):**
+   - For non-trivial kinematics, deformation, clearance, or scatter constraints, the frontier planner (Neon/Astra/Opus) writes and hillclimbs standalone pure-Python/NumPy math modules against `orig_cache.npz` + `invariants.json` in **< 2 s per iteration** (verifying zero pauses, anti-copy-paste entropy, exact templates, ridge correlation, exclusion zones) *before* opening Blender — never hand prose to an executor to translate into toy sine waves or copy-paste Gaussians!
+   - Include exact object, modifier, node, socket/access paths, shared-datablock guards, and exact post-edit `diff-audit --fail-on-regression` + `playblast-audit` commands.
 3. **Delegate execution to `pi` (`openai-codex/gpt-6.2-sol`):**
    - Use `thinking: "medium"` for concrete, single-pass blueprints (parameter/shader/lighting/modifier-input edits with exact paths).
    - Use `thinking: "high"` for complex multi-constraint geometry, rigging, or custom solver edits.
@@ -98,6 +99,18 @@ Stop burning high/xhigh executor reasoning rediscovering object names, modifier 
 ## 4. Task-Matched Preview Fast Paths
 
 Choose the **cheapest preview that honestly answers the question**:
+
+### A0. Artistic Choice Picker (`choice-sheet` — resolve object/style/animation ambiguity in seconds!)
+Whenever an artistic choice is ambiguous (silhouette variants, ridge/fold style, debris scale/density, or short motion feel), **do not render the whole film guessing** — render Option A / B / C side-by-side in 10–25 s and let the user pick:
+```powershell
+# Static object/material choice sheet (labelled strip + interactive choices.html)
+python "<skill-dir>/scripts/blender_preview.py" choice-sheet --blend scene/working.blend `
+  --variants scripts/choices.json --frames 460 --scale 50 --samples 4 --strip preview/choices/strip.png --html preview/choices/choices.html
+
+# Short 1-2s animation choice sheet (single labelled side-by-side MP4 via hstack)
+python "<skill-dir>/scripts/blender_preview.py" choice-sheet --blend scene/working.blend `
+  --variants scripts/motion_choices.json --range 60-110 --step 2 --engine workbench --scale 50 --clip-out preview/choices/motion_choices.mp4
+```
 
 ### A. Small Style / Lookdev Tweaks (`style-preview` — ~6–20 s, never re-render a full clip)
 For lighting, exposure/gamma, AgX look, tint, roughness, SSS, specular, DoF, or compositor tweaks:
@@ -114,13 +127,16 @@ python "<skill-dir>/scripts/blender_preview.py" style-preview --blend scene/work
 - Supported `--sweep` targets: `exposure`, `gamma`, `look`, `cam.fstop`, `light:<name|*>.<energy|energy_scale|temp_tint>`, `mat:<Mat[:Node]|*>.<Socket>`, `prop:<bpy_path>`. Automatically mutes conflicting F-curves/drivers during variant renders and restores everything without modifying the `.blend`.
 - `lookdev.html` gives the user one unified interactive panel (variant grid, variant A/B split wipe, side-by-side compare, live Exposure/Contrast/Gamma/Sat/Temp/Tint sliders, interactive RGB/Luma tone curves, zoom, reset, and copyable Blender-mapped JSON) instead of guessing blindly across slow renders.
 
-### B. Pure Motion / Timing / Blocking Checks (Playblast — fastest, zero Cycles VRAM risk)
-Before spending Cycles GPU time on timing, silhouette, or camera-blocking checks, render a fast playblast (automatically disables heavy compositor stacks with `--fast`):
+### B. Mandatory Pre-Cycles Gate on Multi-Constraint Edits (`playblast-audit` — ~8–15 s, ZERO Cycles VRAM risk)
+Before spending Cycles GPU time on full-timeline motion/geometry/visibility edits, run `playblast-audit --mode both`:
 ```powershell
-python "<skill-dir>/scripts/blender_preview.py" clip --blend scene/working.blend `
-  --range full --step 2 --engine workbench --scale 50 --fast --delete-frames --clip-out preview/playblast.mp4
+python "<skill-dir>/scripts/blender_preview.py" playblast-audit --blend scene/staging.blend `
+  --mode both --frames 1,30,120,345,460,626,760,922,970 --color-map scripts/color_map.json `
+  --scale 50 --strip preview/audit/strip.png --clip-out preview/audit/playblast.mp4 --audit-out preview/color_id_audit.json
 ```
-Use `--engine eevee` when lighting/material silhouettes also matter during motion blocking.
+- **Clay-Cavity** exposes 3D radial ridges vs fake concentric washboard rings, Reuleaux corners, valleys, and pullback deformation 10× more clearly than noisy low-sample Cycles.
+- **Flat Color-ID** (`render_aa='OFF'`, `Standard` view) outputs exact per-group pixel counts (`color_id_audit.json`) proving required fluids/mucus are visibly unoccluded on screen and exclusion zones are clean. Pair with 3–5 Cycles `style-preview` hero frames so transparent shaders are verified under real lighting too.
+- For pure timing/blocking motion checks across the full timeline, run `clip --engine workbench --step 2 --scale 50 --fast --delete-frames`.
 
 ### C. Motion & Full-Shot Cycles Previews (`clip` — Live Progressive MP4 + VRAM-Safe Recycling)
 For motion/animation verification in Cycles, render **one** progressive OptiX GPU preview MP4 that becomes playable after the first chunk and updates cleanly in place:
