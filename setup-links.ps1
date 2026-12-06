@@ -256,6 +256,13 @@ if (Test-Path -LiteralPath $t3AgyRoot -PathType Container) {
     }
 }
 
+$piAgentDir = Join-Path $HOME '.pi\agent'
+if (Test-Path -LiteralPath $piAgentDir -PathType Container) {
+    $piAgentsMd = Join-Path $piAgentDir 'AGENTS.md'
+    Ensure-FileHardlink -LinkPath $piAgentsMd -TargetPath $agentsMdTarget
+    $writtenRuleFiles += $piAgentsMd
+}
+
 if (-not $SkipCodex) {
     $codexSkillsDir = Join-Path $HOME '.codex\skills'
     Sync-PerSkillJunctions -RootDir $codexSkillsDir -SourceDirs @($codexSkillsTarget) -OwnedPrefix $codexSkillsTarget -PreserveUnmanaged

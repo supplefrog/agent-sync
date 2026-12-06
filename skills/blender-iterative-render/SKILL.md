@@ -109,4 +109,4 @@ Fix any warning where `> 2` `.blend` files exist outside `outputs/`, remove `.bl
 ## 4. Delegation & Media Boundary
 
 - When delegating a small Blender edit or verification pass to another agent, give it the exact `.blend` path, affected frame numbers, exact `blender_preview.py` command, and explicit instruction not to create extra `.blend` files, `.venv`s, or unrequested full renders.
-- Follow the active host/workspace media-routing rules when inspecting explicit imagery (for Antigravity/Gemini or Claude hosts, deliver `preview/review.html` directly to the user or delegate visual inspection of explicit frames to Codex `gpt-6.2-sol` rather than viewing explicit media directly).
+- Follow the active host/workspace media-routing rules when inspecting explicit imagery (for Antigravity/Gemini or Claude hosts, deliver `preview/review.html` directly to the user or delegate visual inspection of explicit frames to OpenAI `gpt-6.2-sol` via `pi` per `AGENTS.md` rather than viewing explicit media directly).
