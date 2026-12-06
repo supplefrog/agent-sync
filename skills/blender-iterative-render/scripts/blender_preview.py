@@ -1697,11 +1697,15 @@ def _render_single_png(bpy_mod: Any, scene: Any, frame: int, out_path: Path) -> 
     return out_path
 
 
-def _count_color_id_pixels(bpy_mod: Any, png_path: Path, color_rules: list[dict[str, Any]], tol: int = 3) -> dict[str, Any]:
+def _count_color_id_pixels(bpy_mod: Any, png_path: Path, color_rules: list[dict[str, Any]], tol: int = 4) -> dict[str, Any]:
     import numpy as np  # type: ignore
 
     img = bpy_mod.data.images.load(str(png_path), check_existing=False)
     try:
+        try:
+            img.colorspace_settings.name = "Non-Color"
+        except Exception:
+            pass
         w, h = int(img.size[0]), int(img.size[1])
         pix = np.empty(w * h * 4, dtype=np.float32)
         img.pixels.foreach_get(pix)
@@ -1775,6 +1779,8 @@ def cmd_playblast_audit(args: argparse.Namespace) -> int:
         color_rules = raw_cm.get("groups", raw_cm) if isinstance(raw_cm, dict) else raw_cm
 
     # Configure Workbench fast settings in memory (never saves .blend)
+    if scene.animation_data:
+        scene.animation_data_clear()
     scene.render.engine = "BLENDER_WORKBENCH"
     scene.render.resolution_percentage = int(args.scale)
     scene.render.use_compositing = False
@@ -1806,6 +1812,7 @@ def cmd_playblast_audit(args: argparse.Namespace) -> int:
             clay_paths.append(_render_single_png(bpy_mod, scene, f, out_dir / f"clay_{f:04d}.png"))
 
     if args.mode in ("color-id", "both"):
+        scene.view_settings.view_transform = "Raw"
         scene.display.shading.light = "FLAT"
         scene.display.shading.color_type = "MATERIAL"
         scene.display.shading.show_cavity = False
@@ -1838,6 +1845,12 @@ def cmd_playblast_audit(args: argparse.Namespace) -> int:
             else:
                 for si in range(len(obj.data.materials)):
                     obj.data.materials[si] = chosen_mat
+            # Also override GeometryNodeSetMaterial nodes on this object's GeoNodes modifiers in memory!
+            for mod in getattr(obj, "modifiers", []):
+                if mod.type == "NODES" and getattr(mod, "node_group", None):
+                    for nd in mod.node_group.nodes:
+                        if nd.bl_idname == "GeometryNodeSetMaterial" and "Material" in nd.inputs:
+                            nd.inputs["Material"].default_value = chosen_mat
 
         for f in frames:
             p = _render_single_png(bpy_mod, scene, f, out_dir / f"id_{f:04d}.png")
