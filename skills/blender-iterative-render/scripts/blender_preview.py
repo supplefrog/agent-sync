@@ -648,12 +648,25 @@ def cmd_diff_audit(args: argparse.Namespace) -> int:
 
     # Enforce contract["source_lock"] full SHA-256 directly + optional --check-freshness on sidecars
     extra_crits: list[dict[str, Any]] = []
+
+    def _make_contract_crit(code: str, msg: str) -> dict[str, Any]:
+        return {
+            "severity": "CRITICAL",
+            "code": code,
+            "category": "contract",
+            "baseline": "contract",
+            "object": None,
+            "expected": False,
+            "message": msg,
+            "details": {},
+        }
+
     if contract_data:
         slock = contract_data.get("source_lock") or {}
         if slock.get("orig_path") and slock.get("orig_sha256"):
             op = Path(slock["orig_path"])
             if not op.is_file():
-                extra_crits.append({"code": "SOURCE_LOCK_MISSING", "severity": "CRITICAL", "detail": f"Locked ORIG file missing: {op}"})
+                extra_crits.append(_make_contract_crit("SOURCE_LOCK_MISSING", f"Locked ORIG file missing: {op}"))
             else:
                 import hashlib as _hl
                 h = _hl.sha256()
@@ -661,12 +674,17 @@ def cmd_diff_audit(args: argparse.Namespace) -> int:
                     for _ch in iter(lambda: _fh.read(4 * 1024 * 1024), b""):
                         h.update(_ch)
                 if h.hexdigest().lower() != str(slock["orig_sha256"]).lower():
-                    extra_crits.append({"code": "SOURCE_LOCK_MODIFIED", "severity": "CRITICAL", "detail": f"Locked ORIG SHA-256 mismatch: {h.hexdigest()} != {slock['orig_sha256']}"})
+                    extra_crits.append(_make_contract_crit("SOURCE_LOCK_MODIFIED", f"Locked ORIG SHA-256 mismatch: {h.hexdigest()} != {slock['orig_sha256']}"))
         if getattr(args, "check_freshness", False) and Path(working_arg).suffix.lower() == ".blend" and Path(working_arg).is_file():
             w_mtime = Path(working_arg).stat().st_mtime
             base_dir = Path(args.contract).resolve().parents[1] if args.contract else Path.cwd()
             checked_sidecars: set[str] = set()
-            for r_spec in (contract_data.get("hard_user_rules") or []) + (contract_data.get("custom_invariants") or []):
+            all_rules = (
+                list(contract_data.get("hard_user_rules") or [])
+                + list(contract_data.get("soft_assumptions") or [])
+                + list(contract_data.get("custom_invariants") or [])
+            )
+            for r_spec in all_rules:
                 for k_path in ("path", "audit_json"):
                     rel_p = r_spec.get(k_path)
                     if not rel_p or rel_p in checked_sidecars:
@@ -674,13 +692,14 @@ def cmd_diff_audit(args: argparse.Namespace) -> int:
                     checked_sidecars.add(rel_p)
                     sp_file = Path(rel_p) if Path(rel_p).is_absolute() else (base_dir / rel_p)
                     if not sp_file.is_file():
-                        extra_crits.append({"code": "STALE_SIDECAR_MISSING", "severity": "CRITICAL", "detail": f"Sidecar missing: {sp_file}"})
+                        extra_crits.append(_make_contract_crit("STALE_SIDECAR_MISSING", f"Sidecar missing: {sp_file}"))
                     elif sp_file.stat().st_mtime + 2.0 < w_mtime:
-                        extra_crits.append({"code": "STALE_SIDECAR", "severity": "CRITICAL", "detail": f"Sidecar {rel_p} is older than {Path(working_arg).name} (re-run full build/audit)"})
+                        extra_crits.append(_make_contract_crit("STALE_SIDECAR", f"Sidecar {rel_p} is older than {Path(working_arg).name} (re-run full build/audit)"))
     if extra_crits:
         report.setdefault("findings", []).extend(extra_crits)
         report["summary"]["passed"] = False
-        report["summary"]["critical_count"] = int(report["summary"].get("critical_count", 0)) + len(extra_crits)
+        report["summary"]["critical_unintended"] = int(report["summary"].get("critical_unintended", 0)) + len(extra_crits)
+        report["summary"]["total_findings"] = int(report["summary"].get("total_findings", 0)) + len(extra_crits)
 
     md = blender_audit.format_diff_markdown(report)
 
@@ -957,6 +976,9 @@ def cmd_style_preview(args: argparse.Namespace) -> int:
                 out_dir.mkdir(parents=True, exist_ok=True)
                 if not args.keep_existing:
                     _prepare_output_dir(out_dir, args.save_before, False)
+                    photo_p = out_dir / "photometry.json"
+                    if photo_p.is_file():
+                        photo_p.unlink()
                 chunks = [all_fs[i : i + batch_sz] for i in range(0, len(all_fs), batch_sz)]
                 fwd = [a for a in _forward_render_flags(args, skip_fast=True) if a not in ("--save-before", "--keep-existing")]
                 for ch in chunks:
@@ -2409,7 +2431,9 @@ def cmd_lint(args: argparse.Namespace) -> int:
             advisories.append({"code": "CYCLES_AUTO_TILE_ON", "detail": "use_auto_tile=True can degrade stability on 6 GB Blender 5.3 CUDA"})
         if scene.render.use_persistent_data:
             blocking.append({"code": "PERSISTENT_DATA_ON", "detail": "use_persistent_data=True risks 6 GB VRAM OOM across batches"})
-    if bpy_mod.context.preferences.filepaths.save_version != 0:
+    # Note: `save_version` is a Blender user preference (not stored in .blend), so under `--factory-startup`
+    # it always defaults to 1; only warn when not running in factory-startup mode so `lint --strict` stays clean!
+    if "--factory-startup" not in sys.argv and bpy_mod.context.preferences.filepaths.save_version != 0:
         advisories.append({"code": "SAVE_VERSION_NONZERO", "detail": f"save_version={bpy_mod.context.preferences.filepaths.save_version}"})
 
     # 2. Recursive SSS check on shadowless meshes + vertex-attribute -> Bump.Height hazard check
