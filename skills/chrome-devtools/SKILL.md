@@ -23,7 +23,7 @@ Prerequisite: remote debugging enabled in Chrome (`chrome://inspect/#remote-debu
    chrome-devtools start --autoConnect --categoryExtensions --no-usage-statistics
    ```
    > **Important:** Do **not** run `chrome-devtools list_pages` while the daemon is stopped; implicit startup omits `--autoConnect` and launches a separate isolated headless Chrome instead of attaching to the user's open Chrome.
-3. Keep the daemon running across commands/turns so Chrome's remote-debugging approval prompt fires at most once per session. Only run `chrome-devtools stop` if explicitly requested or when changing startup flags.
+3. Keep the daemon running across commands, turns, and future sessions so Chrome's remote-debugging approval prompt fires at most once per browser session. On Windows, `chrome-devtools.ps1` launches `start` via a user-level Scheduled Task (`ChromeDevToolsMcpDaemon`) so the daemon lives outside agent shell Job Objects and survives shell exit. Never call `chrome-devtools stop` at the end of a task—only stop it if explicitly requested or when changing startup flags.
 
 ## Command Rules
 - Required parameters are **positional** (no flag name); optional parameters are `--flag value`.
