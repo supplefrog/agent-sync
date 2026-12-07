@@ -102,7 +102,7 @@ Stop burning high/xhigh executor reasoning rediscovering object names, modifier 
 
 ## 4. Task-Matched Preview Fast Paths
 
-Choose the **cheapest preview that honestly answers the question**:
+Choose the **cheapest preview that honestly answers the question**, and **proactively optimize preview turnaround with reversible preview-only LOD/cache simplifications** (e.g., lower hair `render_step` / child density, reduced subdiv render levels, lean asset caches, and affected-frame GPU renders) whenever renders drag—while keeping full-complexity settings clearly preserved and cleanly restorable for final Stage 3 renders:
 
 ### A0. Artistic Choice Picker (`choice-sheet` — resolve object/style/animation ambiguity in seconds!)
 Whenever an artistic choice is ambiguous (silhouette variants, ridge/fold style, debris scale/density, or short motion feel), **do not render the whole film guessing** — render Option A / B / C side-by-side in 10–25 s and let the user pick:
@@ -155,7 +155,7 @@ python "<skill-dir>/scripts/blender_preview.py" clip --blend scene/working.blend
 
 ### D. Final Render Commit Gate
 **Never start a full-resolution, full-timeline Cycles render until the user approves the preview.** Once approved:
-1. Lock the source `.blend` SHA-256 and render resumable PNGs into `renders/final/<short-sha>/`, skipping valid existing `<frame>.png`.
+1. Restore full-complexity production settings (removing any preview-only LOD, hair-density, or subdiv simplifications), lock the source `.blend` SHA-256, and render resumable PNGs into `renders/final/<short-sha>/`, skipping valid existing `<frame>.png`.
 2. Delete superseded frame-cache directories under `renders/final/` whenever the scene changes.
 3. Encode `outputs/<name>.mp4`, verify exact frame count, FPS, duration, and audio sync (`ffprobe`), pack final assets once into `outputs/<name> - editable.blend`, and clean `renders/final/` once verified.
 
