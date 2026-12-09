@@ -1061,6 +1061,7 @@ def _run_playblast_audit_in_blender(bp: Any, bpy_mod: Any, args: argparse.Namesp
     saved_slot_overrides: list[tuple[Any, str, Any]] = []
     appended_empty_meshes: list[Any] = []
     saved_mod_ngs: list[tuple[Any, Any]] = []
+    saved_hidden_objs: list[tuple[Any, bool, list[tuple[Any, bool]]]] = []
     temp_ngs: list[Any] = []
     temp_mats: list[Any] = []
     clay_paths: list[Path] = []
@@ -1068,6 +1069,13 @@ def _run_playblast_audit_in_blender(bp: Any, bpy_mod: Any, args: argparse.Namesp
     frame_audits: list[dict[str, Any]] = []
 
     try:
+        # Workbench ignores Cycles `visible_camera = False`; hide camera-invisible meshes (e.g. mirror-only
+        # exteriors/probes) in-memory during playblast-audit so Workbench honors Cycles primary-ray visibility!
+        for obj in scene.objects:
+            if obj.type == "MESH" and not getattr(obj, "visible_camera", True):
+                m_ob = _mute_matching_anim(getattr(obj, "animation_data", None), ("hide_render",))
+                saved_hidden_objs.append((obj, bool(obj.hide_render), m_ob))
+                obj.hide_render = True
         r.engine = "BLENDER_WORKBENCH"
         r.resolution_percentage = int(args.scale)
         r.use_compositing = False
@@ -1184,6 +1192,12 @@ def _run_playblast_audit_in_blender(bp: Any, bpy_mod: Any, args: argparse.Namesp
                 if color_rules:
                     frame_audits.append({"frame": f, **_count_color_id_pixels(bpy_mod, p, color_rules)})
     finally:
+        for obj, orig_hr, m_ob in reversed(saved_hidden_objs):
+            try:
+                _restore_muted_anim(m_ob)
+                obj.hide_render = orig_hr
+            except Exception:
+                pass
         # Restore every per-object slot override cleanly (clear OBJECT slot before restoring DATA to avoid user-count inflation!)
         for sl, orig_link, orig_mat in reversed(saved_slot_overrides):
             try:
