@@ -7,6 +7,7 @@
   --muted: #5b5750;
   --rule: #ddd8ce;
   --rule-strong: #bdb6a8;
+  --input-border: #767065;
   --accent: #1d5c63;
   --accent-ink: #164b52;
   --accent-soft: rgba(29, 92, 99, 0.08);
@@ -30,6 +31,36 @@
   --radius: 6px;
 }
 
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #161615;
+    --surface: #1f1e1c;
+    --surface-raised: #252421;
+    --ink: #ece9e1;
+    --muted: #a9a49a;
+    --rule: #32302c;
+    --rule-strong: #4e4a43;
+    --input-border: #8a8478;
+    --accent: #6ec0c9;
+    --accent-ink: #84d3db;
+    --accent-soft: rgba(110, 192, 201, 0.12);
+    --mark-bg: #5a4919;
+    --mark-ink: #faf5e4;
+    --corr-rule: #d97566;
+    --corr-ink: #ef998c;
+    --corr-bg: #201a19;
+    --limit-rule: #d1a152;
+    --limit-ink: #e4bd74;
+    --limit-bg: #201d17;
+    --update-rule: #5db2bc;
+    --update-ink: #84d3db;
+    --update-bg: #181f20;
+    --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.34);
+    --shadow-dialog: 0 24px 72px rgba(0, 0, 0, 0.65);
+  }
+}
+
 html[data-theme="dark"] {
   color-scheme: dark;
   --bg: #161615;
@@ -39,6 +70,7 @@ html[data-theme="dark"] {
   --muted: #a9a49a;
   --rule: #32302c;
   --rule-strong: #4e4a43;
+  --input-border: #8a8478;
   --accent: #6ec0c9;
   --accent-ink: #84d3db;
   --accent-soft: rgba(110, 192, 201, 0.12);
@@ -71,7 +103,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 19.5px/1.68 var(--font-serif);
+  font: 1.1875rem/1.68 var(--font-serif);
   text-rendering: optimizeLegibility;
 }
 
@@ -84,7 +116,7 @@ main {
 h1, h2, h3, h4, h5, h6,
 .deck, .byline, nav, summary, figcaption, footer, button,
 .reading-tools, .lesson-meta, .epistemic-label, .ts-badge,
-.table-scroll, dialog, .cite-popover {
+.table-scroll, dialog, .cite-popover, dt {
   font-family: var(--font-sans);
 }
 
@@ -123,6 +155,13 @@ h4 {
   text-wrap: balance;
 }
 
+h5, h6 {
+  font-size: 1rem;
+  font-weight: 650;
+  line-height: 1.4;
+  margin: 26px 0 10px;
+}
+
 p {
   margin: 0 0 22px;
   text-wrap: pretty;
@@ -135,6 +174,20 @@ ul, ol {
 
 li {
   margin: 8px 0;
+}
+
+dl {
+  margin: 0 0 24px;
+}
+
+dt {
+  font-weight: 650;
+  margin-top: 14px;
+  color: var(--ink);
+}
+
+dd {
+  margin: 4px 0 12px 20px;
 }
 
 a {
@@ -165,6 +218,22 @@ hr {
   margin: 44px 0;
 }
 
+/* Presentation MathML for offline STEM equations */
+math {
+  font-size: 1.03em;
+}
+
+math[display="block"] {
+  display: block;
+  width: fit-content;
+  margin: 22px auto;
+  padding: 6px 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  text-align: center;
+}
+
 /* Inline code, code blocks, and muted tabular timestamp badges */
 code {
   font-family: var(--font-mono);
@@ -184,7 +253,7 @@ pre {
   border-radius: var(--radius);
   overflow-x: auto;
   max-width: 100%;
-  font: 14px/1.58 var(--font-mono);
+  font: 0.875rem/1.58 var(--font-mono);
 }
 
 pre code {
@@ -241,7 +310,7 @@ blockquote > :last-child {
 
 .epistemic-label {
   margin: 0 0 6px;
-  font-size: 11.5px;
+  font-size: 0.72rem;
   font-weight: 700;
   line-height: 1.3;
   letter-spacing: 0.09em;
@@ -282,7 +351,7 @@ blockquote > :last-child {
   left: 16px;
   top: 8px;
   transform: translateY(-220%);
-  font: 600 14px/1.2 var(--font-sans);
+  font: 600 0.875rem/1.2 var(--font-sans);
   color: var(--ink);
   background: var(--surface-raised);
   border: 1px solid var(--rule-strong);
@@ -324,6 +393,10 @@ html[data-input-modality="pointer"] :focus-visible {
   box-shadow: none;
 }
 
+#reader-search-input:focus {
+  border-color: var(--accent);
+}
+
 .table-scroll:focus-visible,
 pre:focus-visible {
   outline-offset: -2px;
@@ -334,14 +407,14 @@ pre:focus-visible {
 }
 
 .deck {
-  font-size: 21px;
+  font-size: 1.3rem;
   line-height: 1.48;
   color: var(--muted);
   margin-bottom: 20px;
 }
 
 .byline, .lesson-meta {
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.55;
   color: var(--muted);
 }
@@ -355,7 +428,7 @@ pre:focus-visible {
   border-block: 1px solid var(--rule);
   padding: 10px 0;
   margin: 28px 0 36px;
-  font-size: 13.5px;
+  font-size: 0.85rem;
 }
 
 .reading-tools-compact {
@@ -383,7 +456,7 @@ pre:focus-visible {
   border-radius: var(--radius);
   background: var(--surface-raised);
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: 0.85rem;
   font-weight: 550;
   line-height: 1;
   cursor: pointer;
@@ -422,7 +495,7 @@ pre:focus-visible {
   margin-top: 12px;
   padding: 12px 0 4px;
   border-top: 1px solid var(--rule);
-  font-size: 14.5px;
+  font-size: 0.9rem;
   line-height: 1.45;
 }
 
@@ -459,7 +532,7 @@ pre:focus-visible {
 .contents .toc-h3 a,
 .contents .lesson-link {
   padding-left: 18px;
-  font-size: 13.5px;
+  font-size: 0.85rem;
   color: var(--muted);
 }
 
@@ -494,7 +567,7 @@ html.no-js .tools-actions {
   border-radius: var(--radius);
   background: var(--surface-raised);
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: 0.85rem;
   font-weight: 550;
   line-height: 1;
   white-space: nowrap;
@@ -502,9 +575,10 @@ html.no-js .tools-actions {
   transition: border-color 140ms ease;
 }
 
-.tool-btn kbd {
+.tool-btn kbd,
+.shortcut-pref kbd {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 0.7rem;
   line-height: 1;
   padding: 2px 5px;
   border: 1px solid var(--rule-strong);
@@ -522,7 +596,7 @@ details:not(.contents) {
 
 details:not(.contents) > summary {
   cursor: pointer;
-  font-size: 15.5px;
+  font-size: 0.97rem;
   font-weight: 600;
   line-height: 1.5;
   padding: 8px 0;
@@ -558,6 +632,15 @@ figure .zoom:hover {
   border-color: var(--rule-strong);
 }
 
+html.no-js figure .zoom {
+  cursor: default;
+  pointer-events: none;
+}
+
+html.no-js figure .zoom-hint {
+  display: none;
+}
+
 figure img {
   display: block;
   width: auto;
@@ -570,7 +653,7 @@ figure img {
 figure .zoom-hint {
   display: block;
   border-top: 1px solid var(--rule);
-  font-size: 12.5px;
+  font-size: 0.78rem;
   line-height: 1.45;
   padding: 8px 12px;
   text-align: right;
@@ -579,7 +662,7 @@ figure .zoom-hint {
 }
 
 figcaption {
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.55;
   color: var(--muted);
   margin: 10px 0 0;
@@ -597,7 +680,7 @@ figcaption p {
   border: 1px solid var(--rule);
   border-radius: var(--radius);
   background: var(--surface-raised);
-  font: 14.5px/1.55 var(--font-sans);
+  font: 0.9rem/1.55 var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
 
@@ -614,7 +697,16 @@ th, td {
   vertical-align: top;
 }
 
-tr:last-child td {
+th.align-center, td.align-center {
+  text-align: center;
+}
+
+th.align-right, td.align-right {
+  text-align: right;
+}
+
+tr:last-child td,
+tr:last-child th {
   border-bottom: 0;
 }
 
@@ -626,7 +718,7 @@ th {
 
 /* Inline citations & Sources section */
 .citation {
-  font: 600 12px/1 var(--font-sans);
+  font: 600 0.75rem/1 var(--font-sans);
   font-variant-numeric: tabular-nums;
   vertical-align: super;
   white-space: nowrap;
@@ -651,7 +743,7 @@ th {
 }
 
 [data-source-num] {
-  font: 14.5px/1.62 var(--font-sans);
+  font: 0.9rem/1.62 var(--font-sans);
   margin: 12px 0;
   padding: 4px 6px;
   border-radius: 4px;
@@ -659,7 +751,7 @@ th {
 }
 
 footer {
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.6;
   color: var(--muted);
   margin-top: 44px;
@@ -696,7 +788,7 @@ dialog::backdrop {
   padding: 12px 16px;
   border-bottom: 1px solid var(--rule);
   background: var(--surface);
-  font: 600 14.5px/1.4 var(--font-sans);
+  font: 600 0.9rem/1.4 var(--font-sans);
 }
 
 #figure-title,
@@ -749,10 +841,10 @@ dialog::backdrop {
 
 #reader-search-input {
   width: 100%;
-  font: 16px/1.4 var(--font-sans);
+  font: 1rem/1.4 var(--font-sans);
   color: var(--ink);
   background: var(--bg);
-  border: 1px solid var(--rule-strong);
+  border: 1.5px solid var(--input-border);
   border-radius: var(--radius);
   padding: 9px 12px;
 }
@@ -761,11 +853,29 @@ dialog::backdrop {
   color: var(--muted);
 }
 
+.search-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
 .search-status {
-  font-size: 12.5px;
+  font-size: 0.78rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   min-height: 1.3em;
+}
+
+.shortcut-pref {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
 }
 
 .search-results {
@@ -803,7 +913,7 @@ dialog::backdrop {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: 0.72rem;
   font-weight: 650;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -824,7 +934,7 @@ dialog::backdrop {
 .search-result-snippet {
   display: block;
   font-family: var(--font-serif);
-  font-size: 14.5px;
+  font-size: 0.9rem;
   line-height: 1.48;
   color: var(--ink);
 }
@@ -838,7 +948,7 @@ dialog::backdrop {
 
 .search-empty {
   padding: 20px 12px;
-  font-size: 14px;
+  font-size: 0.875rem;
   color: var(--muted);
   text-align: center;
 }
@@ -865,7 +975,7 @@ dialog::backdrop {
   background: var(--surface-raised);
   color: var(--ink);
   box-shadow: var(--shadow-popover);
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.5;
 }
 
@@ -882,7 +992,7 @@ dialog::backdrop {
 }
 
 .cite-eyebrow {
-  font-size: 11px;
+  font-size: 0.69rem;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -899,7 +1009,7 @@ dialog::backdrop {
   border-radius: 4px;
   background: transparent;
   color: var(--muted);
-  font-size: 18px;
+  font-size: 1.125rem;
   line-height: 1;
   cursor: pointer;
 }
@@ -911,7 +1021,7 @@ dialog::backdrop {
 
 .cite-title {
   margin: 0 0 11px;
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.48;
   color: var(--ink);
 }
@@ -923,7 +1033,7 @@ dialog::backdrop {
   gap: 10px 16px;
   padding-top: 9px;
   border-top: 1px solid var(--rule);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
 }
 
@@ -965,7 +1075,7 @@ dialog::backdrop {
 
 @media (max-width: 600px) {
   body {
-    font-size: 18px;
+    font-size: 1.0625rem;
   }
   main {
     width: min(100% - 32px, 700px);
@@ -978,7 +1088,7 @@ dialog::backdrop {
     margin-top: 36px;
   }
   .deck {
-    font-size: 19px;
+    font-size: 1.1875rem;
   }
   .dialog-head {
     flex-wrap: wrap;
@@ -991,7 +1101,7 @@ dialog::backdrop {
   }
 }
 
-@media (max-width: 360px) and (pointer: coarse) {
+@media (max-width: 360px) {
   .tools-actions {
     grid-column: 1 / -1;
     grid-row: 2;
@@ -1018,11 +1128,16 @@ dialog::backdrop {
     border: 1px solid CanvasText;
     border-left-width: 4px;
   }
+  mark {
+    background: Mark;
+    color: MarkText;
+  }
 }
 
 @media print {
   :root,
-  html[data-theme="dark"] {
+  html[data-theme="dark"],
+  html:not([data-theme="light"]) {
     color-scheme: light;
     --bg: #fff;
     --surface: #f7f7f7;
@@ -1031,6 +1146,7 @@ dialog::backdrop {
     --muted: #444;
     --rule: #ccc;
     --rule-strong: #999;
+    --input-border: #666;
     --accent-ink: #111;
     --corr-ink: #111;
     --limit-ink: #111;
@@ -1060,7 +1176,8 @@ dialog::backdrop {
   figure .zoom {
     border: 0;
   }
-  details > * {
+  details::details-content {
+    content-visibility: visible !important;
     display: block !important;
   }
   .table-scroll {

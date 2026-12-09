@@ -10,7 +10,7 @@ Establish what the learner wants to understand or do, current prerequisites, and
 
 Create stable source IDs and record locator, type, author/date where available, accessibility, prerequisites, central contribution, overlap, apparent evidence quality and expected study effort. Mark assessment basis: metadata only, sampled, or fully reviewed. Missing access is unknown, not low quality; popularity is not credibility.
 
-Choose useful roles rather than an opaque score: foundational explanation, worked example, primary evidence, application, alternative interpretation, or redundant/outdated material. Return a short study order with reasons and explicit defer/skip decisions. A source count is not an obligation to fully extract every item before making this triage recommendation.
+Choose useful roles rather than an opaque score: foundational explanation, worked example, primary evidence, application, alternative interpretation, or redundant/outdated material. Return a short study order with reasons and explicit defer/skip decisions. A source count is not an obligation to fully extract every item before making this triage recommendation. When triaging a large local video archive, an optional already-running local VideoSeek loopback index (`text_search` / `image_search`) can help locate which recordings show a specific concept, chart, or slide during screening — while remembering that visual appearance search is not full-source coverage.
 
 ## Join claims, not summaries
 

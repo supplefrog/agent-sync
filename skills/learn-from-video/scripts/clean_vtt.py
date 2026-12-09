@@ -11,9 +11,13 @@ import re
 import sys
 from pathlib import Path
 
-TIME = r"(?:\d{2,}:)?\d{2}:\d{2}[.,]\d{3}"
+# Accept single- or multi-digit hours (e.g. 0:01:02.000, 01:02:03.000, or 02:03.000).
+TIME = r"(?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3}"
 TIMING_RE = re.compile(rf"^({TIME})[ \t]+-->[ \t]+({TIME})(?:[ \t]|$)")
 TAG_RE = re.compile(r"<[^>]+>")
+# Only inline WebVTT word-timing tags (<00:01.500>) signal progressive rolling captions.
+# Standard styling classes such as <c.important> must NOT trigger rolling-caption deduplication.
+INLINE_CUE_TIME_RE = re.compile(r"<\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3}>")
 VOICE_RE = re.compile(r"</v\s*>|<v(?:\.[^\s>]+)*\s+([^>]+)>", re.IGNORECASE)
 ROLLING_WINDOW = 2.5
 
@@ -36,8 +40,8 @@ def overlap_trim(previous_words: list[str], words: list[str]) -> list[str]:
     return words
 
 
-def cue_seconds(stamp: str) -> float:
-    *hours, minutes, seconds = stamp.replace(",", ".").split(":")
+def cue_seconds(timestamp_text: str) -> float:
+    *hours, minutes, seconds = timestamp_text.replace(",", ".").split(":")
     return int(hours[0] if hours else 0) * 3600 + int(minutes) * 60 + float(seconds)
 
 
@@ -61,18 +65,26 @@ def vtt_cues(text: str):
             match = TIMING_RE.match(line)
             if match:
                 start, end = map(cue_seconds, match.groups())
-                for speaker, content in voice_fragments(" ".join(lines[index + 1:])):
-                    yield start, end, speaker, content
+                raw_payload = " ".join(lines[index + 1:])
+                has_inline_time = bool(INLINE_CUE_TIME_RE.search(raw_payload))
+                for speaker, content in voice_fragments(raw_payload):
+                    yield start, end, speaker, content, has_inline_time
                 break
 
 
 def json3_cues(text: str):
-    for event in json.loads(text)["events"]:
-        content = "".join(seg.get("utf8", "") for seg in event.get("segs", []))
-        content = " ".join(content.replace("\u200b", "").split())
+    data = json.loads(text)
+    for event in data.get("events", []):
+        raw_start = event.get("tStartMs")
+        if not isinstance(raw_start, (int, float)) or not math.isfinite(raw_start):
+            continue
+        content = "".join(str(seg.get("utf8", "")) for seg in event.get("segs", []))
+        content = " ".join(html.unescape(content).replace("\u200b", "").split())
         if content:
-            start = event["tStartMs"] / 1000
-            yield start, start + event.get("dDurationMs", 0) / 1000, None, content
+            start = raw_start / 1000
+            raw_dur = event.get("dDurationMs", 0)
+            dur = (raw_dur / 1000) if isinstance(raw_dur, (int, float)) and math.isfinite(raw_dur) else 0.0
+            yield start, start + max(0.0, dur), None, content, False
 
 
 def parse_vtt(path: Path, *, start=0.0, end=None, source_origin=0.0) -> list[dict[str, object]]:
@@ -82,19 +94,34 @@ def parse_vtt(path: Path, *, start=0.0, end=None, source_origin=0.0) -> list[dic
     if end is not None and (not math.isfinite(end) or end <= start):
         raise ValueError("End must be finite and later than start")
     text = path.read_text(encoding="utf-8-sig")
-    cues = json3_cues(text) if text.lstrip().startswith("{") else vtt_cues(text)
+    is_json3 = text.lstrip().startswith("{")
+    raw_cues = list(json3_cues(text) if is_json3 else vtt_cues(text))
+
+    # YouTube JSON3 auto-caption events overlap in duration by design and never duplicate rolling lines;
+    # trimming JSON3 would delete genuine repeated speech. Apply rolling overlap trimming only to WebVTT
+    # cues that temporally overlap or follow an inline-timestamped rolling caption cue.
     segments = []
     previous = {}
-    for cue_start, cue_end, speaker, content in sorted(cues, key=lambda cue: cue[0]):
+    for cue_start, cue_end, speaker, content, has_inline_time in sorted(raw_cues, key=lambda cue: cue[0]):
         if not content or (cue_start < start and cue_end <= start):
             continue
         if end is not None and cue_start >= end:
             break
         words = content.split()
         prior = previous.get(speaker)
-        rolling = prior is not None and cue_start - prior[0] <= ROLLING_WINDOW
-        new_words = overlap_trim(prior[1], words) if rolling else words
-        previous[speaker] = (cue_end, words)
+        if not is_json3 and prior is not None:
+            prior_end, prior_words, prior_rolling = prior
+            temporally_overlaps = cue_start < prior_end
+            rolling_followup = (has_inline_time or prior_rolling) and (cue_start - prior_end <= ROLLING_WINDOW)
+            should_trim = temporally_overlaps or rolling_followup
+        else:
+            should_trim = False
+        new_words = overlap_trim(prior[1], words) if should_trim else words
+        trimmed_any = len(new_words) < len(words)
+        # Propagate rolling status only when this cue itself carries inline word timestamps
+        # or actually trimmed rolling overlap from a prior rolling cue (never across unrelated cues).
+        is_rolling_cue = (not is_json3) and (has_inline_time or (should_trim and trimmed_any))
+        previous[speaker] = (cue_end, words, is_rolling_cue)
         if not new_words:
             continue
         seconds = round(max(start, cue_start) + source_origin, 6)
@@ -117,7 +144,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         segments = parse_vtt(args.vtt, start=args.start, end=args.end, source_origin=args.source_origin)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         parser.error(str(exc))
     sys.stdout.reconfigure(encoding="utf-8")
     if args.format == "json":

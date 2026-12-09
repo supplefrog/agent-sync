@@ -47,4 +47,4 @@ Return only what helps the user run or preserve the workflow:
 4. the requested durable artifact (skill/reference/template) when authorized;
 5. concise verification that the artifact loads or executes.
 
-Do not emit the standard Learn From YouTube teaching artifact in this mode unless requested.
+Do not emit the standard `learn-from-video` teaching artifact in this mode unless requested.

@@ -28,7 +28,7 @@ class ReadinessTests(unittest.TestCase):
     def gate(self, media, duration='2', extra=()):
         receipt = self.root / 'receipt.json'
         receipt.write_text('{"status":"media_ready_not_semantically_reviewed"}', encoding='utf-8')
-        p = subprocess.run([sys.executable, str(SCRIPT), str(media), '--duration', duration, '--receipt', str(receipt), *extra], capture_output=True, text=True, timeout=40)
+        p = subprocess.run([sys.executable, '-B', str(SCRIPT), str(media), '--duration', duration, '--receipt', str(receipt), *extra], capture_output=True, text=True, timeout=40)
         return p.returncode, json.loads(receipt.read_text(encoding='utf-8'))
 
     def test_valid_silent_source(self):
@@ -127,10 +127,59 @@ class ReadinessTests(unittest.TestCase):
                 except OSError as exc:
                     if kind == 'symlink': continue  # Windows may disallow symlinks.
                     raise exc
-                p = subprocess.run([sys.executable, str(SCRIPT), str(source), '--duration', '2',
+                p = subprocess.run([sys.executable, '-B', str(SCRIPT), str(source), '--duration', '2',
                                     '--receipt', str(receipt)], capture_output=True, text=True, timeout=40)
                 self.assertNotEqual(p.returncode, 0)
                 self.assertEqual(source.read_bytes(), before)
+
+    def test_low_fps_packets_and_non_ascii_metadata_pass(self):
+        # Reproduce --fps 2 fractional duration (5.7s) and --fps 0.5 (6.0s) plus non-ASCII tags under cp1252.
+        low2 = self.root / 'fps2.mp4'
+        subprocess.run([
+            'ffmpeg', '-v', 'error', '-nostdin', '-f', 'lavfi',
+            '-i', 'testsrc2=size=160x90:rate=2:duration=5.7',
+            '-metadata', 'title=मनोविज्ञान — Lecture 日本語',
+            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-y', str(low2),
+        ], check=True, timeout=30)
+        receipt = self.root / 'low2.json'
+        proc = subprocess.run(
+            [sys.executable, '-B', '-X', 'utf8=0', str(SCRIPT), str(low2), '--duration', '5.7', '--receipt', str(receipt)],
+            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=40,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(json.loads(receipt.read_text(encoding='utf-8'))['status'], 'media_ready_not_semantically_reviewed')
+
+        low_half = self.root / 'fps05.mp4'
+        subprocess.run([
+            'ffmpeg', '-v', 'error', '-nostdin', '-f', 'lavfi',
+            '-i', 'testsrc2=size=160x90:rate=0.5:duration=6',
+            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-y', str(low_half),
+        ], check=True, timeout=30)
+        code, result = self.gate(low_half, '6.0')
+        self.assertEqual(code, 0, result)
+
+    def test_late_starting_stream_is_rejected(self):
+        late = self.root / 'late-video.mkv'
+        subprocess.run([
+            'ffmpeg', '-v', 'error', '-nostdin',
+            '-itsoffset', '1.0', '-f', 'lavfi', '-i', 'testsrc2=size=96x64:rate=10:duration=2',
+            '-f', 'lavfi', '-i', 'sine=duration=3',
+            '-c:v', 'libx264', '-c:a', 'pcm_s16le', '-y', str(late),
+        ], check=True, timeout=30)
+        code, result = self.gate(late, '3', extra=['--require-audio'])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(result['status'], 'blocked')
+
+    def test_positive_start_matroska_rebases_cleanly(self):
+        pos_mkv = self.root / 'pos-start.mkv'
+        subprocess.run([
+            'ffmpeg', '-v', 'error', '-nostdin',
+            '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=10:duration=2',
+            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-output_ts_offset', '5', '-y', str(pos_mkv),
+        ], check=True, timeout=30)
+        code, result = self.gate(pos_mkv, '2')
+        self.assertEqual(code, 0, result)
+        self.assertTrue(result['full_decode_passed'])
 
 
 if __name__ == '__main__':

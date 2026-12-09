@@ -97,6 +97,148 @@ class ReaderTests(unittest.TestCase):
                 finally:
                     self.output.unlink(missing_ok=True)
 
+    def test_v23_multidomain_mathml_lang_aria_svg_url_and_sources_parity(self):
+        svg = self.root / 'chart 01.svg'
+        svg.write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40">'
+            '<defs><linearGradient id="grad"><stop offset="0%" stop-color="#111"/></linearGradient></defs>'
+            '<rect width="80" height="40" fill="url(\'#grad\')"/></svg>',
+            encoding='utf-8',
+        )
+        self.write(
+            '---\nlang: hi\n---\n'
+            '# शीर्षक\n\n'
+            '## Reading\n\n'
+            '## सिद्धांत\n\n'
+            'Ratio `1:10` stays code while timestamp `01:02:03` becomes a badge [1][2].\n\n'
+            '<math display="block"><mfrac><mi>x</mi><mn>2</mn></mfrac></math>\n\n'
+            '```python\nx = 1\n```\n\n'
+            '<table><thead><tr><th>Metric</th><th style="text-align:right">Value</th></tr></thead>'
+            '<tbody><tr><th>Row A</th><td style="text-align:right">42</td></tr></tbody></table>\n\n'
+            '![Percent encoded SVG](chart%2001.svg)\n\n'
+            '*Caption with local gradient SVG.*\n\n'
+            '> **Correction:** Fix the claim.\n\n'
+            '## Sources of error\n\n'
+            '- [1] This is prose about measurement error, not a bibliography.\n\n'
+            '## References\n\n'
+            '[1] [Attention paper](https://en.wikipedia.org/wiki/Attention_(machine_learning))\n'
+            '[2] https://example.org/doc_(v2). — Second source\n'
+        )
+        res = render(self.source, self.output)
+        self.assertEqual(res['lang'], 'hi')
+        soup = BeautifulSoup(self.output.read_text(encoding='utf-8'), 'html.parser')
+        self.assertEqual(soup.html['lang'], 'hi')
+        # ## Reading auto-disambiguates rather than colliding with <main id="reading">.
+        self.assertIsNotNone(soup.find('h2', id='section-reading'))
+        # Devanagari heading preserves Unicode slug rather than collapsing to _1.
+        self.assertIsNotNone(soup.find('h2', id='सिद्धांत'))
+        # Ratio `1:10` stays <code>; timestamp `01:02:03` becomes .ts-badge.
+        self.assertIn('1:10', [c.get_text() for c in soup.find_all('code')])
+        self.assertEqual([b.get_text() for b in soup.select('.ts-badge')], ['01:02:03'])
+        # Presentation MathML preserved; language-python class preserved.
+        self.assertIsNotNone(soup.find('mfrac'))
+        self.assertIn('language-python', soup.find('pre').find('code').get('class', []))
+        # Table region role, col vs row header scope, and safe alignment class.
+        wrapper = soup.select_one('.table-scroll')
+        self.assertEqual(wrapper.get('role'), 'region')
+        self.assertEqual(soup.select_one('thead th')['scope'], 'col')
+        self.assertEqual(soup.select_one('tbody th')['scope'], 'row')
+        self.assertIn('align-right', soup.select_one('tbody td').get('class', []))
+        # Epistemic note uses role="note" instead of unlabeled <aside>.
+        note = soup.select_one('.epistemic-note')
+        self.assertEqual(note.name, 'div')
+        self.assertEqual(note.get('role'), 'note')
+        # Multi-line References keeps Markdown <a href> and balanced parentheses; Sources of error untouched.
+        s1 = soup.find(id='source-1')
+        s2 = soup.find(id='source-2')
+        self.assertIsNotNone(s1)
+        self.assertEqual(s1.find('a')['href'], 'https://en.wikipedia.org/wiki/Attention_(machine_learning)')
+        self.assertEqual(s2['data-source-url'], 'https://example.org/doc_(v2)')
+        # Inline <svg> must fail loudly.
+        bad = self.root / 'inline-svg.md'
+        bad.write_text('# Bad\n\n<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>\n', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            render(bad, self.root / 'bad.html')
+        # External SVG url() must still be rejected.
+        ext_svg = self.root / 'ext.svg'
+        ext_svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect fill="url(https://evil.test/a)"/></svg>', encoding='utf-8')
+        bad2 = self.root / 'ext-svg.md'
+        bad2.write_text('# Bad\n\n![Ext](ext.svg)\n', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            render(bad2, self.root / 'bad2.html')
+
+    def test_mathml_href_xss_protocol_relative_unc_and_unsupported_mathml(self):
+        # Protocol-relative //, backslash UNC \\ and /\ links must be stripped; safe MathML (mmultiscripts + linethickness) kept; CSP hash present.
+        self.write(
+            '# Security\n\n'
+            '<math><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac>'
+            '<mmultiscripts><mi>F</mi><mn>1</mn><none/><mprescripts/><mn>2</mn><none/></mmultiscripts></math>\n\n'
+            '<a href="//evil.example/payload">ProtoRel</a> '
+            '<a href="\\\\evil.example/share/a">BackslashUNC</a> '
+            '<a href="/\\evil.example/share/b">MixedUNC</a>\n'
+        )
+        render(self.source, self.output)
+        soup = BeautifulSoup(self.output.read_text(encoding='utf-8'), 'html.parser')
+        self.assertEqual(soup.find('mfrac').get('linethickness'), '0')
+        self.assertIsNotNone(soup.find('mmultiscripts'))
+        for label in ('ProtoRel', 'BackslashUNC', 'MixedUNC'):
+            self.assertIsNone(soup.find('a', string=label).get('href'), label)
+        csp_meta = soup.find('meta', attrs={'http-equiv': 'Content-Security-Policy'})
+        self.assertIsNotNone(csp_meta)
+        self.assertIn("'sha256-", csp_meta.get('content', ''))
+
+        # MathML href (even inert #anchor or javascript:) must fail loudly for parity with lint.
+        for name, snippet in (
+            ('math-js-href', '<math><mi href="javascript:alert(1)">x</mi></math>'),
+            ('math-hash-href', '<math><mi href="#reading">x</mi></math>'),
+            ('bad-math-tag', '<math><maction actiontype="toggle"><mi>a</mi><mi>b</mi></maction></math>'),
+            ('cdata-xss', 'Hello <![CDATA[><script>window.__pwn=1</script>]]> world.'),
+            ('unc-img', '![Share](//nonexistent-host.invalid/share/img.png)'),
+        ):
+            with self.subTest(case=name):
+                md = self.root / f'{name}.md'
+                md.write_text(f'# Case {name}\n\n{snippet}\n', encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    render(md, self.root / f'{name}.html')
+
+    def test_details_heading_excluded_from_toc_and_hidden_figure_preserved(self):
+        # Headings inside <details> must not appear in Contents TOC or subsequent table aria-labels.
+        self.write(
+            '# TOC Privacy\n\n'
+            '## Visible Section\n\n'
+            'Intro paragraph.\n\n'
+            '<details markdown="1"><summary>Reveal proof</summary>\n\n'
+            '### SecretProofHeading\n\n'
+            'Hidden answer body.\n\n'
+            '</details>\n\n'
+            '| A | B |\n'
+            '| --- | --- |\n'
+            '| 1 | 2 |\n'
+        )
+        render(self.source, self.output)
+        soup = BeautifulSoup(self.output.read_text(encoding='utf-8'), 'html.parser')
+        toc_text = soup.select_one('.contents').get_text()
+        self.assertIn('Visible Section', toc_text)
+        self.assertNotIn('SecretProofHeading', toc_text)
+        table_wrap = soup.select_one('.table-scroll')
+        self.assertEqual(table_wrap.get('aria-label'), 'Scrollable table: Visible Section')
+
+    def test_multiline_bracket_sources_with_unnumbered_continuation(self):
+        self.write(
+            '# Bibliography Continuation\n\n'
+            'Claims [1] and [2].\n\n'
+            '## Sources\n\n'
+            '[1] [First](https://example.org/one)\n'
+            'continuation note\n'
+            '[2] [Second](https://example.org/two)\n'
+        )
+        render(self.source, self.output)
+        soup = BeautifulSoup(self.output.read_text(encoding='utf-8'), 'html.parser')
+        self.assertIsNotNone(soup.find(id='source-1'))
+        self.assertIsNotNone(soup.find(id='source-2'))
+        self.assertIn('continuation note', soup.find(id='source-1').get_text())
+        self.assertEqual(len(soup.select('a.citation[data-cite]')), 2)
+
 
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'local media tools required')
 class CaptureTests(unittest.TestCase):

@@ -4,6 +4,7 @@
   const root = document.documentElement;
   root.classList.remove('no-js');
   const THEME_KEY = 'lesson-reader-theme';
+  const SLASH_KEY = 'lesson-reader-slash-shortcut';
 
   const applyTheme = theme => {
     const resolved = theme === 'dark' ? 'dark' : 'light';
@@ -53,6 +54,22 @@
       }
     }, { signal });
     window.addEventListener('pagehide', () => modalityAC.abort(), { once: true });
+
+    // 1b. Print support: expand closed self-checks during print and restore afterward.
+    window.addEventListener('beforeprint', () => {
+      for (const el of document.querySelectorAll('details:not(.contents)')) {
+        if (!el.open) {
+          el.dataset.printOpened = 'true';
+          el.open = true;
+        }
+      }
+    });
+    window.addEventListener('afterprint', () => {
+      for (const el of document.querySelectorAll('details[data-print-opened="true"]')) {
+        el.open = false;
+        delete el.dataset.printOpened;
+      }
+    });
 
     // 2. Light / Dark theme toggle.
     const themeBtn = document.querySelector('#reader-theme-btn');
@@ -150,6 +167,12 @@
       el.classList.add('jump-highlight');
     };
 
+    const popoverFocusable = () => {
+      if (!popover) return [];
+      return Array.from(popover.querySelectorAll('button:not([hidden]), a[href]:not([hidden])'))
+        .filter(el => !el.hidden && el.offsetParent !== null);
+    };
+
     const positionPopover = trigger => {
       if (!popover || !trigger) return;
       const tr = trigger.getBoundingClientRect();
@@ -227,6 +250,32 @@
         flashElement(target);
       });
 
+      // Keep logical focus order (WCAG 2.4.3): Tab past popover bounds closes and restores trigger focus.
+      popover.addEventListener('keydown', event => {
+        if (event.key !== 'Tab' || popover.hidden) return;
+        const focusables = popoverFocusable();
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          closePopover(true);
+        } else if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          closePopover(true);
+        }
+      });
+
+      popover.addEventListener('focusout', event => {
+        if (popover.hidden) return;
+        const next = event.relatedTarget;
+        // Interior non-focusable clicks (e.g., selecting citation title text) yield relatedTarget === null;
+        // outside clicks are handled cleanly by the document click listener below.
+        if (!next) return;
+        if (popover.contains(next) || activeCiteTrigger?.contains(next)) return;
+        closePopover(false);
+      });
+
       document.addEventListener('click', event => {
         if (popover.hidden) return;
         if (popover.contains(event.target) || activeCiteTrigger?.contains(event.target)) return;
@@ -243,18 +292,57 @@
       window.addEventListener('resize', () => {
         if (!popover.hidden && activeCiteTrigger) positionPopover(activeCiteTrigger);
       }, { passive: true });
+
+      window.addEventListener('scroll', () => {
+        if (popover.hidden || !activeCiteTrigger) return;
+        const tr = activeCiteTrigger.getBoundingClientRect();
+        if (tr.bottom < 0 || tr.top > window.innerHeight) {
+          closePopover(false);
+        } else {
+          positionPopover(activeCiteTrigger);
+        }
+      }, { passive: true });
     }
 
-    // 6. Instant Offline Search & Concept Jump (/ key + toolbar button).
+    // 6. Instant Offline Search & Concept Jump (Ctrl/Cmd+K + optional WCAG 2.1.4 toggleable / key).
     const searchDialog = document.querySelector('#search-dialog');
     const searchBtn = document.querySelector('#reader-search-btn');
     const searchClose = document.querySelector('#reader-search-close');
     const searchInput = document.querySelector('#reader-search-input');
     const searchResults = document.querySelector('#reader-search-results');
     const searchStatus = document.querySelector('#reader-search-status');
+    const shortcutToggle = document.querySelector('#reader-shortcut-toggle');
     let searchOpener = null;
     let searchIndex = null;
     let searchJumped = false;
+
+    let slashEnabled = true;
+    try {
+      const savedSlash = window.localStorage.getItem(SLASH_KEY);
+      if (savedSlash === 'off') slashEnabled = false;
+    } catch (_) {}
+    if (shortcutToggle) {
+      shortcutToggle.checked = slashEnabled;
+      shortcutToggle.addEventListener('change', () => {
+        slashEnabled = shortcutToggle.checked;
+        try { window.localStorage.setItem(SLASH_KEY, slashEnabled ? 'on' : 'off'); } catch (_) {}
+      });
+    }
+
+    const visibleSearchText = el => {
+      const clone = el.cloneNode(true);
+      const disclosures = [];
+      if (clone.tagName === 'DETAILS') disclosures.push(clone);
+      disclosures.push(...clone.querySelectorAll('details'));
+      for (const details of disclosures) {
+        for (const child of Array.from(details.childNodes)) {
+          if (!(child.nodeType === 1 && child.tagName === 'SUMMARY')) {
+            child.remove();
+          }
+        }
+      }
+      return clone.textContent.replace(/\s+/g, ' ').trim();
+    };
 
     const buildSearchIndex = () => {
       const main = document.querySelector('#reading');
@@ -265,54 +353,121 @@
       const walk = rootNode => {
         for (const el of rootNode.children) {
           if (el.classList.contains('reading-tools')) continue;
-          const tag = el.tagName;
-          if (/^H[234]$/.test(tag)) {
-            const text = el.textContent.trim();
+          const tag = (el.tagName || '').toUpperCase();
+          if (/^H[23456]$/.test(tag)) {
+            const text = visibleSearchText(el);
             if (text) {
-              currentSection = text;
+              if (/^H[234]$/.test(tag)) currentSection = text;
               entries.push({ el, kind: 'Section', section: '', text, lower: text.toLowerCase(), boost: 3 });
             }
           } else if (el.classList.contains('epistemic-note')) {
             const label = el.querySelector('.epistemic-label')?.textContent.trim() || 'Note';
-            const body = Array.from(el.children)
-              .filter(c => !c.classList.contains('epistemic-label'))
-              .map(c => c.textContent.trim())
-              .join(' ')
-              .trim();
+            const clone = el.cloneNode(true);
+            clone.querySelectorAll('.epistemic-label').forEach(n => n.remove());
+            const body = visibleSearchText(clone);
             if (body) {
               entries.push({ el, kind: label, section: currentSection, text: body, lower: body.toLowerCase(), boost: 2 });
             }
           } else if (tag === 'FIGURE') {
-            const cap = el.querySelector('figcaption')?.textContent.trim() || '';
-            const alt = el.querySelector('img')?.getAttribute('alt') || '';
-            const combined = [cap, alt].filter(Boolean).join(' — ');
+            const capEl = Array.from(el.querySelectorAll('figcaption')).find(c => !c.closest('details:not(.contents)'));
+            const cap = capEl ? visibleSearchText(capEl) : '';
+            const visibleAlts = Array.from(el.querySelectorAll('img'))
+              .filter(img => !img.closest('details:not(.contents)'))
+              .map(img => (img.getAttribute('alt') || '').trim())
+              .filter(Boolean);
+            const combined = [cap, ...visibleAlts].filter(Boolean).join(' — ');
             if (combined) {
               entries.push({ el, kind: 'Figure', section: currentSection, text: combined, lower: combined.toLowerCase(), boost: 2 });
             }
+            for (const det of el.querySelectorAll('details:not(.contents)')) {
+              if (det.parentElement?.closest('details:not(.contents)')) continue;
+              const summary = det.querySelector(':scope > summary');
+              const stext = summary ? summary.textContent.replace(/\s+/g, ' ').trim() : '';
+              if (stext) {
+                entries.push({ el: summary, kind: 'Check', section: currentSection, text: stext, lower: stext.toLowerCase(), boost: 1.2 });
+              }
+            }
           } else if (el.classList.contains('table-scroll')) {
-            const text = el.textContent.replace(/\s+/g, ' ').trim();
+            const text = visibleSearchText(el);
             if (text) {
               entries.push({ el, kind: 'Table', section: currentSection, text, lower: text.toLowerCase(), boost: 1.5 });
             }
           } else if (tag === 'P' || tag === 'BLOCKQUOTE' || tag === 'PRE') {
-            const text = el.textContent.replace(/\s+/g, ' ').trim();
+            const text = visibleSearchText(el);
             if (text) {
               entries.push({ el, kind: 'Passage', section: currentSection, text, lower: text.toLowerCase(), boost: 1 });
             }
+          } else if (tag === 'MATH') {
+            const text = visibleSearchText(el);
+            if (text) {
+              entries.push({ el, kind: 'Formula', section: currentSection, text, lower: text.toLowerCase(), boost: 1.4 });
+            }
           } else if (tag === 'UL' || tag === 'OL') {
             for (const li of el.children) {
-              const text = li.textContent.replace(/\s+/g, ' ').trim();
+              const text = visibleSearchText(li);
               if (text) {
                 const kind = li.hasAttribute('data-source-num') ? 'Reference' : 'List item';
                 entries.push({ el: li, kind, section: currentSection, text, lower: text.toLowerCase(), boost: 1 });
               }
             }
+          } else if (tag === 'DL') {
+            let termText = '';
+            for (const child of el.children) {
+              if (child.tagName === 'DT') {
+                termText = visibleSearchText(child);
+                if (termText) {
+                  entries.push({ el: child, kind: 'Term', section: currentSection, text: termText, lower: termText.toLowerCase(), boost: 1.8 });
+                }
+              } else if (child.tagName === 'DD') {
+                const defText = visibleSearchText(child);
+                const combined = termText ? `${termText}: ${defText}` : defText;
+                if (combined) {
+                  entries.push({ el: child, kind: 'Definition', section: currentSection, text: combined, lower: combined.toLowerCase(), boost: 1.2 });
+                }
+              }
+            }
           } else if (tag === 'DETAILS') {
-            const text = el.textContent.replace(/\s+/g, ' ').trim();
+            // Index only the <summary> prompt so hidden self-check answers are never spoiled in search snippets.
+            const summary = el.querySelector(':scope > summary');
+            const text = summary ? summary.textContent.replace(/\s+/g, ' ').trim() : '';
             if (text) {
-              entries.push({ el, kind: 'Check', section: currentSection, text, lower: text.toLowerCase(), boost: 1.2 });
+              entries.push({ el: summary, kind: 'Check', section: currentSection, text, lower: text.toLowerCase(), boost: 1.2 });
+            }
+          } else if (
+            (tag === 'DIV' || tag === 'SECTION' || tag === 'ARTICLE' || tag === 'ASIDE')
+            && !el.querySelector('h1,h2,h3,h4,h5,h6,p,blockquote,pre,ul,ol,dl,figure,table,details,div,section,article,aside,math')
+          ) {
+            const text = visibleSearchText(el);
+            if (text) {
+              entries.push({ el, kind: 'Passage', section: currentSection, text, lower: text.toLowerCase(), boost: 1 });
             }
           } else if (el.children.length) {
+            if (tag === 'DIV' || tag === 'SECTION' || tag === 'ARTICLE' || tag === 'ASIDE') {
+              // Index direct text nodes AND direct inline elements (e.g. <strong>, <em>, <code>, <a>)
+              // inside mixed-content wrappers while delegating block children to walk(el) and staying spoiler-safe.
+              const blockTags = new Set([
+                'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'P', 'BLOCKQUOTE', 'PRE',
+                'UL', 'OL', 'DL', 'FIGURE', 'TABLE', 'DETAILS', 'DIV', 'SECTION',
+                'ARTICLE', 'ASIDE', 'MATH', 'HR',
+              ]);
+              const inlineParts = [];
+              for (const child of el.childNodes) {
+                if (child.nodeType === 3) {
+                  const t = child.textContent.replace(/\s+/g, ' ').trim();
+                  if (t) inlineParts.push(t);
+                } else if (child.nodeType === 1) {
+                  const ctag = (child.tagName || '').toUpperCase();
+                  if (!blockTags.has(ctag) && !child.classList.contains('table-scroll') && !child.classList.contains('reading-tools')) {
+                    const t = visibleSearchText(child);
+                    if (t) inlineParts.push(t);
+                  }
+                }
+              }
+              const inlineText = inlineParts.join(' ').replace(/\s+/g, ' ').trim();
+              if (inlineText) {
+                entries.push({ el, kind: 'Passage', section: currentSection, text: inlineText, lower: inlineText.toLowerCase(), boost: 1 });
+              }
+            }
             walk(el);
           }
         }
@@ -325,15 +480,38 @@
       const frag = document.createDocumentFragment();
       const lower = text.toLowerCase();
       let firstPos = -1;
+      let firstLen = 0;
       for (const tok of tokens) {
         const idx = lower.indexOf(tok);
-        if (idx !== -1 && (firstPos === -1 || idx < firstPos)) firstPos = idx;
+        if (idx !== -1 && (firstPos === -1 || idx < firstPos)) {
+          firstPos = idx;
+          firstLen = tok.length;
+        }
       }
+      if (firstPos === -1) firstPos = 0;
       const start = Math.max(0, firstPos - 44);
-      const end = Math.min(text.length, start + 150);
+      const end = Math.min(text.length, Math.max(start + 150, firstPos + firstLen + 24));
       let slice = text.slice(start, end);
-      if (start > 0) slice = '…' + slice.replace(/^\S*\s/, '');
-      if (end < text.length) slice = slice.replace(/\s\S*$/, '') + '…';
+      const relMatchStart = firstPos - start;
+      const relMatchEnd = relMatchStart + firstLen;
+
+      if (start > 0) {
+        const firstSpace = slice.indexOf(' ');
+        if (firstSpace !== -1 && firstSpace < relMatchStart) {
+          slice = '…' + slice.slice(firstSpace + 1);
+        } else {
+          slice = '…' + slice;
+        }
+      }
+      if (end < text.length) {
+        const lastSpace = slice.lastIndexOf(' ');
+        const shiftedMatchEnd = relMatchEnd + 1;
+        if (lastSpace !== -1 && lastSpace > shiftedMatchEnd) {
+          slice = slice.slice(0, lastSpace) + '…';
+        } else {
+          slice = slice + '…';
+        }
+      }
 
       const escaped = tokens
         .slice()
@@ -357,12 +535,9 @@
     const jumpToEntry = entry => {
       searchJumped = true;
       searchDialog.close();
-      let parentDetails = entry.el.closest('details');
-      while (parentDetails) {
-        parentDetails.open = true;
-        parentDetails = parentDetails.parentElement?.closest('details') || null;
+      if (!entry.el.hasAttribute('tabindex') && entry.el.tagName !== 'SUMMARY') {
+        entry.el.setAttribute('tabindex', '-1');
       }
-      if (!entry.el.hasAttribute('tabindex')) entry.el.setAttribute('tabindex', '-1');
       scrollToEl(entry.el);
       entry.el.focus({ preventScroll: true });
       flashElement(entry.el);
@@ -504,9 +679,11 @@
       });
 
       document.addEventListener('keydown', event => {
-        if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+        const isModK = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k';
+        const isSlash = slashEnabled && event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey;
+        if (!isModK && !isSlash) return;
         const active = document.activeElement;
-        if (active && (active.matches('input, textarea, select') || active.isContentEditable)) return;
+        if (isSlash && active && (active.matches('input, textarea, select') || active.isContentEditable)) return;
         if (figureDialog?.open || searchDialog.open) return;
         event.preventDefault();
         openSearch(active || searchBtn);

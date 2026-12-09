@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -81,6 +82,82 @@ class VideoScoutingAndSlicingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             slice_media(self.media, self.root / 'too-small-budget.mp4', start=0, duration=2, max_bytes=100)
         self.assertFalse((self.root / 'too-small-budget.mp4').exists())
+
+    def test_scout_manifest_collision_leaves_no_orphan_and_handles_audio_tail(self):
+        # Existing manifest must fail before creating the contact-sheet image.
+        orphan_img = self.root / 'should-not-exist.jpg'
+        existing_manifest = self.root / 'existing-manifest.json'
+        existing_manifest.write_text('{"keep":true}', encoding='utf-8')
+        proc = subprocess.run(
+            [sys.executable, '-B', str(Path(__file__).with_name('scout_video.py')),
+             str(self.media), '--output', str(orphan_img), '--manifest', str(existing_manifest)],
+            capture_output=True, text=True, encoding='utf-8', timeout=40,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(orphan_img.exists())
+        self.assertEqual(existing_manifest.read_text(encoding='utf-8'), '{"keep":true}')
+
+        # Audio extending past the final video frame must not fail scouting.
+        tail = self.root / 'audio-tail.mkv'
+        subprocess.run([
+            'ffmpeg', '-v', 'error', '-nostdin',
+            '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=10:duration=1.2',
+            '-f', 'lavfi', '-i', 'sine=duration=4.0',
+            '-metadata', 'title=हिंदी — Scout',
+            '-c:v', 'libx264', '-c:a', 'pcm_s16le', '-y', str(tail),
+        ], check=True, timeout=30)
+        out_tail = self.root / 'tail-sheet.jpg'
+        res = scout(tail, out_tail, count=4, cols=2, tile_width=160)
+        self.assertEqual(res['status'], 'scout_sheet_ready')
+        self.assertEqual(res['tile_count'], 4)
+        self.assertLessEqual(res['source_duration_seconds'], 1.3)
+
+        # Late-starting video [5, 7] inside 7s container accepts --start 5.2 and defaults cleanly to [5, 7].
+        late_vid = self.root / 'late-video.mp4'
+        subprocess.run([
+            'ffmpeg', '-v', 'error', '-nostdin',
+            '-itsoffset', '5.0', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=10:duration=2.0',
+            '-f', 'lavfi', '-i', 'sine=duration=7.0',
+            '-map', '0:v:0', '-map', '1:a:0',
+            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-y', str(late_vid),
+        ], check=True, timeout=30)
+        res_default = scout(late_vid, self.root / 'late-default.jpg', count=4, cols=2, tile_width=160)
+        self.assertEqual(res_default['status'], 'scout_sheet_ready')
+        self.assertGreaterEqual(res_default['window_seconds'][0], 4.9)
+        self.assertGreaterEqual(res_default['window_seconds'][1], 6.8)
+        res_sub = scout(late_vid, self.root / 'late-sub.jpg', start=5.2, count=3, cols=3, tile_width=160)
+        self.assertEqual(res_sub['status'], 'scout_sheet_ready')
+        self.assertEqual(res_sub['tile_count'], 3)
+        self.assertGreaterEqual(res_sub['sampled_local_seconds'][0], 5.2)
+
+        # Delayed-video MPEG-TS extracts every tile on the container clock with 0 missing tiles.
+        late_ts = self.root / 'late-video.ts'
+        subprocess.run([
+            'ffmpeg', '-v', 'error', '-nostdin',
+            '-itsoffset', '3.0', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=10:duration=4.0',
+            '-f', 'lavfi', '-i', 'sine=duration=7.0',
+            '-map', '0:v:0', '-map', '1:a:0',
+            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+            '-output_ts_offset', '50', '-f', 'mpegts', '-y', str(late_ts),
+        ], check=True, timeout=30)
+        res_ts = scout(late_ts, self.root / 'late-ts.jpg', count=4, cols=2, tile_width=160)
+        self.assertEqual(res_ts['status'], 'scout_sheet_ready')
+        self.assertEqual(res_ts['tile_count'], 4)
+        self.assertEqual(res_ts['missing_local_seconds'], [])
+
+        # 1fps MPEG-TS retains held final frames near EOF (no missing tiles on --count 12).
+        ts_1fps = self.root / 'one-fps.ts'
+        subprocess.run([
+            'ffmpeg', '-v', 'error', '-nostdin',
+            '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=1:duration=5.0',
+            '-f', 'lavfi', '-i', 'sine=duration=5.0',
+            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+            '-f', 'mpegts', '-y', str(ts_1fps),
+        ], check=True, timeout=30)
+        res_1fps = scout(ts_1fps, self.root / 'one-fps.jpg', count=12, cols=4, tile_width=160)
+        self.assertEqual(res_1fps['status'], 'scout_sheet_ready')
+        self.assertEqual(res_1fps['tile_count'], 12)
+        self.assertEqual(res_1fps['missing_local_seconds'], [])
 
 
 if __name__ == '__main__':
