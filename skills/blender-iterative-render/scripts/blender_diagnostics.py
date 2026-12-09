@@ -195,39 +195,67 @@ def collect_dependency_closure(bpy_mod: Any, roots: list[Any]) -> set[str]:
 
 @contextmanager
 def isolate_objects_view_layer(bpy_mod: Any, keep_objects: list[Any]):
-    """Safely isolate `keep_objects` (plus their transitive dependencies) in a temporary ViewLayer without touching animated hide_viewport F-curves."""
+    """Safely isolate `keep_objects` (plus their transitive dependencies) in-place on the active ViewLayer.
+
+    Avoids creating a second ViewLayer (which forces `scene.frame_set` to evaluate BOTH ViewLayers!) and
+    temporarily stashes root `scene.collection.objects` outside `keep_names` into an excluded child collection,
+    restoring every collection exclusion flag and root object link cleanly in `finally:`.
+    """
     scene = bpy_mod.context.scene
     keep_names = collect_dependency_closure(bpy_mod, keep_objects)
-    orig_vl = bpy_mod.context.window.view_layer if bpy_mod.context.window else scene.view_layers[0]
+    vl = bpy_mod.context.window.view_layer if bpy_mod.context.window else scene.view_layers[0]
+    saved_excludes: list[tuple[Any, bool]] = [(lc, bool(lc.exclude)) for lc in vl.layer_collection.children]
+    stash_objs: list[Any] = [o for o in list(scene.collection.objects) if o.name not in keep_names]
+    stash_col = None
     tmp_col = None
-    tmp_vl = None
     try:
+        if stash_objs:
+            stash_col = bpy_mod.data.collections.new("__BVH_RootStash__")
+            scene.collection.children.link(stash_col)
+            for ob in stash_objs:
+                stash_col.objects.link(ob)
+                scene.collection.objects.unlink(ob)
         tmp_col = bpy_mod.data.collections.new("__BVH_Isolate_Tmp__")
         scene.collection.children.link(tmp_col)
+        root_names = {o.name for o in scene.collection.objects}
         for nm in sorted(keep_names):
             ob = bpy_mod.data.objects.get(nm)
-            if ob is not None:
+            if ob is not None and ob.name not in root_names:
                 tmp_col.objects.link(ob)
 
-        tmp_vl = scene.view_layers.new("__BVH_Isolate_VL__")
-        for lc in tmp_vl.layer_collection.children:
+        for lc in vl.layer_collection.children:
             lc.exclude = (lc.collection != tmp_col)
-        if bpy_mod.context.window:
-            bpy_mod.context.window.view_layer = tmp_vl
-        yield tmp_vl, keep_names
+        yield vl, keep_names
     finally:
-        if bpy_mod.context.window:
+        for lc, was_excl in saved_excludes:
             try:
-                bpy_mod.context.window.view_layer = orig_vl
+                lc.exclude = was_excl
             except Exception:
                 pass
-        if tmp_vl is not None and tmp_vl.name in scene.view_layers:
-            scene.view_layers.remove(tmp_vl)
+        if stash_col is not None:
+            for ob in stash_objs:
+                try:
+                    if ob.name not in scene.collection.objects:
+                        scene.collection.objects.link(ob)
+                    if ob.name in stash_col.objects:
+                        stash_col.objects.unlink(ob)
+                except Exception:
+                    pass
+            try:
+                if stash_col.name in scene.collection.children:
+                    scene.collection.children.unlink(stash_col)
+                if stash_col.name in bpy_mod.data.collections:
+                    bpy_mod.data.collections.remove(stash_col, do_unlink=True)
+            except Exception:
+                pass
         if tmp_col is not None:
-            if tmp_col.name in scene.collection.children:
-                scene.collection.children.unlink(tmp_col)
-            if tmp_col.name in bpy_mod.data.collections:
-                bpy_mod.data.collections.remove(tmp_col, do_unlink=True)
+            try:
+                if tmp_col.name in scene.collection.children:
+                    scene.collection.children.unlink(tmp_col)
+                if tmp_col.name in bpy_mod.data.collections:
+                    bpy_mod.data.collections.remove(tmp_col, do_unlink=True)
+            except Exception:
+                pass
 
 
 # ---------------------------------------------------------------------------
@@ -394,21 +422,26 @@ class WorldBVHProxy:
                 tris = tris.reshape((nt, 3))
                 return BVHTree.FromPolygons(w.tolist(), tris.tolist())
 
-            # Full exact C-speed topology hash (loop vertex indices + polygon loop boundaries) — zero sampling collisions!
+            # Full exact zero-copy C-speed topology hash (reuses pre-allocated buffers when sizes match!)
+            rec = self._proxies.get(obj.name)
             h_topo = hashlib.blake2b(digest_size=8)
             if nl > 0:
-                lvi = np.empty(nl, dtype=np.int32)
+                lvi = rec["lvi"] if (rec is not None and len(rec["lvi"]) == nl) else np.empty(nl, dtype=np.int32)
                 me_e.loops.foreach_get("vertex_index", lvi)
-                h_topo.update(lvi.tobytes())
+                h_topo.update(memoryview(lvi))
+            else:
+                lvi = np.empty(0, dtype=np.int32)
             if np_ > 0:
-                p_st = np.empty(np_, dtype=np.int32)
-                p_tot = np.empty(np_, dtype=np.int32)
+                p_st = rec["p_st"] if (rec is not None and len(rec["p_st"]) == np_) else np.empty(np_, dtype=np.int32)
+                p_tot = rec["p_tot"] if (rec is not None and len(rec["p_tot"]) == np_) else np.empty(np_, dtype=np.int32)
                 me_e.polygons.foreach_get("loop_start", p_st)
                 me_e.polygons.foreach_get("loop_total", p_tot)
-                h_topo.update(p_st.tobytes())
-                h_topo.update(p_tot.tobytes())
+                h_topo.update(memoryview(p_st))
+                h_topo.update(memoryview(p_tot))
+            else:
+                p_st = np.empty(0, dtype=np.int32)
+                p_tot = np.empty(0, dtype=np.int32)
             sig = (nv, np_, nl, h_topo.digest())
-            rec = self._proxies.get(obj.name)
             if rec is None or rec["sig"] != sig:
                 # Rebuild proxy mesh from evaluated topology
                 if rec is not None:
@@ -424,7 +457,7 @@ class WorldBVHProxy:
                 proxy_ob.hide_viewport = False
                 self._bpy.context.scene.collection.objects.link(proxy_ob)
                 buf = np.empty(nv * 3, dtype=np.float32)
-                rec = {"obj": proxy_ob, "mesh": proxy_me, "sig": sig, "buf": buf}
+                rec = {"obj": proxy_ob, "mesh": proxy_me, "sig": sig, "buf": buf, "lvi": lvi, "p_st": p_st, "p_tot": p_tot}
                 self._proxies[obj.name] = rec
 
             buf = rec["buf"]
