@@ -13,7 +13,7 @@ Universal preferences across hosts.
 - Never leave orphaned worktrees, temp clones, or untracked artifacts inside checked-out repositories.
 
 ## Clean-Codebase Discipline (All Projects)
-- Treat **every** project—including Blender/3D pipelines, media generators, and scripts—like a clean production codebase built for fast, low-friction edits: split growing monoliths into small single-responsibility modules with one source of truth per config/curve/parameter, delete dead code promptly, and maintain a concise architecture/ownership map so agents locate the exact edit point without guessing.
+- Treat **every** project—including Blender/3D pipelines, media generators, and scripts—like a clean production codebase built for fast, low-friction edits: split growing monoliths into small single-responsibility modules with one source of truth per config/curve/parameter (and automated full-vs-patch parity checks whenever fast-patch paths exist), run a `< 10 s` isolated diagnostic probe before slow full rebuilds, delete dead code promptly, and maintain a concise architecture/ownership map so agents locate the exact edit point without guessing.
 - **Golden-Zone Regression Locks:** Whenever a visual, behavioral, or functional subsystem is verified good, encode non-regression checks (automated tests, invariants, or shader/geometry assertions) right alongside the pipeline so editing one subsystem cannot silently mutate an already-approved one.
 - **Spec-Aligned Reviews (Anti-Drift):** Always ground reviewers/judges in the project's cumulative spec as binding authority—distinguishing objective defects and quoted spec violations (blocking) from subjective personal preferences outside the spec (non-blocking) to prevent direction drift and reviewer tug-of-war.
 

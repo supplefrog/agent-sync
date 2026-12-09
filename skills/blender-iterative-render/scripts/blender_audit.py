@@ -15,6 +15,7 @@ import blender_contract_v2 as contract_v2
 
 KEY_SHADER_NODE_TYPES = {
     "BSDF_PRINCIPLED",
+    "BSDF_GLOSSY",
     "EMISSION",
     "MIX_SHADER",
     "SUBSURFACE_SCATTERING",
@@ -27,6 +28,11 @@ KEY_SHADER_NODE_TYPES = {
     "BRIGHTCONTRAST",
     "GAMMA",
     "MAPPING",
+    "MAP_RANGE",
+    "MATH",
+    "MIX",
+    "MIX_RGB",
+    "VALUE",
     "BUMP",
     "NORMAL_MAP",
     "TEX_IMAGE",
@@ -320,23 +326,81 @@ def _summarize_node_tree(nt: Any, key_types: set[str]) -> dict[str, Any]:
     return out
 
 
+def _full_node_tree_digest(nt: Any, seen: set[int] | None = None) -> str:
+    """Recursive exact digest of ALL nodes (every type, socket default, mute, ColorRamp, enum props) and ALL links."""
+    if nt is None:
+        return ""
+    anc = seen if seen is not None else set()
+    if id(nt) in anc:
+        return f"cycle:{nt.name}"
+    child_anc = anc | {id(nt)}
+    h = hashlib.blake2b(digest_size=12)
+    h.update(f"tree:{getattr(nt, 'type', '')}:{len(nt.nodes)}:{len(nt.links)}|".encode("utf-8"))
+    for nd in sorted(nt.nodes, key=lambda n: n.name):
+        h.update(f"N:{nd.name}:{nd.bl_idname}:{bool(nd.mute)}|".encode("utf-8"))
+        for prop in ("operation", "blend_type", "interpolation_type", "data_type", "noise_type", "noise_dimensions", "attribute_name", "attribute_type", "invert", "clamp", "use_clamp", "clamp_result", "distribution", "subsurface_method"):
+            if hasattr(nd, prop):
+                h.update(f"{prop}={getattr(nd, prop)}|".encode("utf-8"))
+        if nd.type == "VALTORGB" and getattr(nd, "color_ramp", None):
+            cr = nd.color_ramp
+            h.update(f"CR:{cr.color_mode}:{cr.interpolation}:".encode("utf-8"))
+            for el in cr.elements:
+                h.update(f"{round(float(el.position), 4)}:{tuple(round(float(c), 4) for c in el.color)};".encode("utf-8"))
+        elif nd.type == "GROUP" and getattr(nd, "node_tree", None):
+            h.update(f"GRP:{nd.node_tree.name}:{_full_node_tree_digest(nd.node_tree, child_anc)}|".encode("utf-8"))
+        for idx, inp in enumerate(nd.inputs):
+            if not inp.is_linked and hasattr(inp, "default_value"):
+                val = _safe_val(inp.default_value, 4)
+                h.update(f"I{idx}:{inp.name}={json.dumps(val, sort_keys=True, default=str)}|".encode("utf-8"))
+    links_sorted = sorted(
+        f"{lk.from_node.name}:{lk.from_socket.name}->{lk.to_node.name}:{lk.to_socket.name}:{bool(lk.is_muted)}"
+        for lk in nt.links
+    )
+    h.update(("L:" + "|".join(links_sorted)).encode("utf-8"))
+    return h.hexdigest()
+
+
 def _summarize_animation(anim_data: Any) -> dict[str, Any] | None:
     if anim_data is None or anim_data.action is None:
         return None
     action = anim_data.action
     slot = getattr(anim_data, "action_slot", None)
-    fcurves = _iter_action_fcurves(action, slot)
+    fcurves = sorted(_iter_action_fcurves(action, slot), key=lambda fc: (fc.data_path, int(fc.array_index)))
     fc_digests: list[dict[str, Any]] = []
-    for fc in fcurves[:60]:
+    for fc in fcurves:
         kps = list(fc.keyframe_points)
         if not kps:
             continue
         frames = [float(kp.co[0]) for kp in kps]
         vals = [float(kp.co[1]) for kp in kps]
+        interps = sorted({str(kp.interpolation) for kp in kps})
+        kh = hashlib.blake2b(digest_size=8)
+        for kp in kps:
+            hl = getattr(kp, "handle_left", (0.0, 0.0))
+            hr = getattr(kp, "handle_right", (0.0, 0.0))
+            kh.update(
+                f"{round(float(kp.co[0]), 3)}:{round(float(kp.co[1]), 4)}:{kp.interpolation}:{getattr(kp, 'easing', '')}"
+                f":{getattr(kp, 'handle_left_type', '')}:{round(float(hl[0]), 3)},{round(float(hl[1]), 4)}"
+                f":{getattr(kp, 'handle_right_type', '')}:{round(float(hr[0]), 3)},{round(float(hr[1]), 4)};".encode("ascii")
+            )
+        fmods = list(getattr(fc, "modifiers", []) or [])
+        for fm in fmods:
+            m_bits = [str(getattr(fm, "type", "")), str(bool(getattr(fm, "mute", False))), str(bool(getattr(fm, "active", False)))]
+            for attr_m in (
+                "use_restricted_range", "frame_start", "frame_end", "blend_in", "blend_out",
+                "strength", "scale", "phase", "offset", "depth", "blend_type", "mode",
+                "poly_order", "coefficients", "additive",
+            ):
+                if hasattr(fm, attr_m):
+                    m_bits.append(f"{attr_m}={_safe_val(getattr(fm, attr_m), 4)}")
+            kh.update(("M:" + "|".join(m_bits) + ";").encode("utf-8"))
         fc_digests.append({
             "data_path": fc.data_path,
             "index": int(fc.array_index),
             "keys": len(kps),
+            "modifiers": len(fmods),
+            "interps": interps,
+            "keys_sha1": kh.hexdigest(),
             "frame_range": [_round_num(min(frames), 2), _round_num(max(frames), 2)],
             "val_range": [_round_num(min(vals), 4), _round_num(max(vals), 4)],
             "start_val": _round_num(vals[0], 4),
@@ -378,12 +442,13 @@ def _collect_all_drivers(bpy_mod: Any) -> list[dict[str, Any]]:
                 "variables": vars_info,
             })
 
-    for coll_name in ("objects", "meshes", "materials", "lights", "cameras", "node_groups", "scenes", "worlds"):
+    for coll_name in ("objects", "meshes", "shape_keys", "materials", "lights", "cameras", "node_groups", "scenes", "worlds"):
         for item in getattr(bpy_mod.data, coll_name, []):
             _extract(coll_name, item.name, getattr(item, "animation_data", None))
             nt = getattr(item, "node_tree", None)
             if nt is not None:
                 _extract(f"{coll_name}.node_tree", item.name, getattr(nt, "animation_data", None))
+    drivers_out.sort(key=lambda d: (d["owner_type"], d["owner"], d["data_path"], d["index"]))
     return drivers_out
 
 
@@ -428,8 +493,22 @@ def collect_deep_inspect(
 ) -> dict[str, Any]:
     """Build complete zero-ambiguity scene blueprint metadata in one Blender invocation."""
     scene = bpy_mod.context.scene
-    if frame is not None:
-        scene.frame_set(int(frame))
+    orig_frame = int(scene.frame_current)
+    try:
+        if frame is not None:
+            scene.frame_set(int(frame))
+        return _collect_deep_inspect_body(bpy_mod, scene, object_filter, max_objects)
+    finally:
+        if frame is not None:
+            scene.frame_set(orig_frame)
+
+
+def _collect_deep_inspect_body(
+    bpy_mod: Any,
+    scene: Any,
+    object_filter: str | None = None,
+    max_objects: int = 200,
+) -> dict[str, Any]:
     depsgraph = bpy_mod.context.evaluated_depsgraph_get()
     ver = tuple(int(x) for x in bpy_mod.app.version)
     fp = Path(bpy_mod.data.filepath) if bpy_mod.data.filepath else None
@@ -698,6 +777,25 @@ def _mesh_numpy_metrics(mesh: Any, world_matrix: Any, prev_sub_world: Any = None
     metrics["world_size"] = [_round_num(float(x), 5) for x in wsz]
     metrics["world_center"] = [_round_num(float(x), 5) for x in wctr]
     metrics["world_diag"] = _round_num(wdiag, 5)
+    # Fast C-speed quantized vertex + polygon material_index + face-connectivity digests catch interior/topology/slot edits!
+    metrics["verts_sha1"] = hashlib.blake2b(np.rint(world_co * 1000.0).astype(np.int32).tobytes(), digest_size=8).hexdigest()
+    if n_polys > 0:
+        mi = np.empty(n_polys, dtype=np.int32)
+        mesh.polygons.foreach_get("material_index", mi)
+        metrics["mat_idx_sha1"] = hashlib.blake2b(mi.tobytes(), digest_size=8).hexdigest()
+        nl = len(mesh.loops)
+        th = hashlib.blake2b(digest_size=8)
+        if nl > 0:
+            lvi = np.empty(nl, dtype=np.int32)
+            mesh.loops.foreach_get("vertex_index", lvi)
+            th.update(lvi.tobytes())
+        ls = np.empty(n_polys, dtype=np.int32)
+        lt = np.empty(n_polys, dtype=np.int32)
+        mesh.polygons.foreach_get("loop_start", ls)
+        mesh.polygons.foreach_get("loop_total", lt)
+        th.update(ls.tobytes())
+        th.update(lt.tobytes())
+        metrics["topo_sha1"] = th.hexdigest()
 
     # Degenerate faces (only meaningful when object is not collapsed to a point on an inactive frame)
     if n_polys > 0 and wdiag > 1e-4:
@@ -827,7 +925,10 @@ def _evaluate_custom_contract_in_blender(bpy_mod: Any, contract: dict[str, Any])
                     results[name] = {"error": f"No values for column {col!r}"}
                 else:
                     val = min(vals) if agg == "min" else (sum(vals) / len(vals) if agg == "mean" else (vals[-1] if agg == "last" else max(vals)))
-                    results[name] = {"value": _round_num(val, 6)}
+                    if not math.isfinite(float(val)):
+                        results[name] = {"error": "non-finite"}
+                    else:
+                        results[name] = {"value": _round_num(val, 6)}
             elif kind == "object_bbox":
                 obj = scene.objects.get(spec["object"])
                 if obj is None:
@@ -840,7 +941,10 @@ def _evaluate_custom_contract_in_blender(bpy_mod: Any, contract: dict[str, Any])
                 field = spec.get("field", "diag")
                 idx = spec.get("index")
                 raw_v = bb[field][idx] if idx is not None else bb[field]
-                results[name] = {"value": _round_num(float(raw_v), 6)}
+                if not math.isfinite(float(raw_v)):
+                    results[name] = {"error": "non-finite"}
+                else:
+                    results[name] = {"value": _round_num(float(raw_v), 6)}
             elif kind == "expr":
                 # User-supplied local Blender expression (restricted namespace to bpy/scene/math/depsgraph)
                 if "frame" in spec:
@@ -848,7 +952,11 @@ def _evaluate_custom_contract_in_blender(bpy_mod: Any, contract: dict[str, Any])
                     depsgraph = bpy_mod.context.evaluated_depsgraph_get()
                 ns = {"bpy": bpy_mod, "scene": scene, "depsgraph": depsgraph, "math": math, "abs": abs, "min": min, "max": max, "len": len, "sum": sum}
                 val = eval(spec["expr"], {"__builtins__": {}}, ns)  # noqa: S307
-                results[name] = {"value": _round_num(float(val), 6)}
+                fval = float(val)
+                if not math.isfinite(fval):
+                    results[name] = {"error": "non-finite"}
+                else:
+                    results[name] = {"value": _round_num(fval, 6)}
         except Exception as exc:
             results[name] = {"error": repr(exc)}
     return results
@@ -874,18 +982,95 @@ def collect_snapshot(
     # Static scene & datablock inventory
     modifiers_static: dict[str, list[dict[str, Any]]] = {}
     objects_static: dict[str, dict[str, Any]] = {}
+    lights_static: dict[str, dict[str, Any]] = {}
+    fcurve_signatures: dict[str, list[dict[str, Any]]] = {}
     used_mats: dict[str, Any] = {}
 
+    def _ll_members(col: Any) -> list[list[str]] | None:
+        if col is None:
+            return None
+        rows: list[list[str]] = []
+        for co_o, co_l in zip(col.objects, getattr(col, "collection_objects", [])):
+            st = getattr(getattr(co_l, "light_linking", None), "link_state", "INCLUDE")
+            rows.append(["obj", co_o.name, str(st)])
+        for ch_c, ch_l in zip(col.children, getattr(col, "collection_children", [])):
+            st = getattr(getattr(ch_l, "light_linking", None), "link_state", "INCLUDE")
+            rows.append(["col", ch_c.name, str(st)])
+        rows.sort()
+        return rows
+
+    import numpy as _np_a
+
     for obj in sorted(scene.objects, key=lambda o: o.name):
+        base_mat_idx_sha = None
+        base_verts_sha = None
+        base_topo_sha = None
+        if obj.type == "MESH" and obj.data:
+            if len(obj.data.polygons) > 0:
+                _mi = _np_a.empty(len(obj.data.polygons), dtype=_np_a.int32)
+                obj.data.polygons.foreach_get("material_index", _mi)
+                base_mat_idx_sha = hashlib.blake2b(_mi.tobytes(), digest_size=8).hexdigest()
+                _th = hashlib.blake2b(digest_size=8)
+                _nl = len(obj.data.loops)
+                if _nl > 0:
+                    _lvi = _np_a.empty(_nl, dtype=_np_a.int32)
+                    obj.data.loops.foreach_get("vertex_index", _lvi)
+                    _th.update(_lvi.tobytes())
+                _ls = _np_a.empty(len(obj.data.polygons), dtype=_np_a.int32)
+                _lt = _np_a.empty(len(obj.data.polygons), dtype=_np_a.int32)
+                obj.data.polygons.foreach_get("loop_start", _ls)
+                obj.data.polygons.foreach_get("loop_total", _lt)
+                _th.update(_ls.tobytes())
+                _th.update(_lt.tobytes())
+                base_topo_sha = _th.hexdigest()
+            if len(obj.data.vertices) > 0:
+                _bv = _np_a.empty(len(obj.data.vertices) * 3, dtype=_np_a.float32)
+                obj.data.vertices.foreach_get("co", _bv)
+                _bv_q = _np_a.round(_bv.astype(_np_a.float64) * 1e4).astype(_np_a.int64)
+                base_verts_sha = hashlib.blake2b(_bv_q.tobytes(), digest_size=8).hexdigest()
         objects_static[obj.name] = {
             "type": obj.type,
             "parent": obj.parent.name if obj.parent else None,
+            "collections": sorted(c.name for c in getattr(obj, "users_collection", [])),
             "hide_render": bool(obj.hide_render),
             "hide_viewport": bool(obj.hide_viewport),
+            "visible_camera": bool(getattr(obj, "visible_camera", True)),
+            "visible_diffuse": bool(getattr(obj, "visible_diffuse", True)),
+            "visible_glossy": bool(getattr(obj, "visible_glossy", True)),
+            "visible_transmission": bool(getattr(obj, "visible_transmission", True)),
+            "visible_shadow": bool(getattr(obj, "visible_shadow", True)),
+            "lightgroup": str(getattr(obj, "lightgroup", "")),
             "materials": [s.material.name for s in obj.material_slots if s.material] if hasattr(obj, "material_slots") else [],
+            "material_slot_links": [str(s.link) for s in obj.material_slots] if hasattr(obj, "material_slots") else [],
             "base_verts": len(obj.data.vertices) if obj.type == "MESH" and obj.data else None,
             "base_polys": len(obj.data.polygons) if obj.type == "MESH" and obj.data else None,
+            "base_verts_sha1": base_verts_sha,
+            "base_topo_sha1": base_topo_sha,
+            "base_mat_idx_sha1": base_mat_idx_sha,
         }
+        if obj.type == "LIGHT" and obj.data is not None:
+            ll = getattr(obj, "light_linking", None)
+            lights_static[obj.name] = {
+                "light_type": obj.data.type,
+                "use_shadow": bool(obj.data.use_shadow),
+                "receiver_collection": ll.receiver_collection.name if (ll and ll.receiver_collection) else None,
+                "receiver_members": _ll_members(ll.receiver_collection) if (ll and ll.receiver_collection) else None,
+                "blocker_collection": ll.blocker_collection.name if (ll and ll.blocker_collection) else None,
+                "blocker_members": _ll_members(ll.blocker_collection) if (ll and ll.blocker_collection) else None,
+                "lightgroup": str(getattr(obj, "lightgroup", "")),
+            }
+        anim_o = _summarize_animation(obj.animation_data)
+        if anim_o and anim_o.get("fcurves"):
+            fcurve_signatures[f"obj:{obj.name}"] = anim_o["fcurves"]
+        if obj.data is not None:
+            anim_d = _summarize_animation(getattr(obj.data, "animation_data", None))
+            if anim_d and anim_d.get("fcurves"):
+                fcurve_signatures[f"data:{obj.name}"] = anim_d["fcurves"]
+            sk = getattr(obj.data, "shape_keys", None)
+            if sk is not None:
+                anim_sk = _summarize_animation(getattr(sk, "animation_data", None))
+                if anim_sk and anim_sk.get("fcurves"):
+                    fcurve_signatures[f"shape_keys:{obj.name}"] = anim_sk["fcurves"]
         if obj.modifiers:
             modifiers_static[obj.name] = [_summarize_modifier(m, i, ver) for i, m in enumerate(obj.modifiers)]
         if hasattr(obj, "material_slots"):
@@ -893,14 +1078,66 @@ def collect_snapshot(
                 if s.material:
                     used_mats[s.material.name] = s.material
 
+    anim_sc = _summarize_animation(scene.animation_data)
+    if anim_sc and anim_sc.get("fcurves"):
+        fcurve_signatures["scene"] = anim_sc["fcurves"]
+    for mname, mat in sorted(used_mats.items()):
+        if getattr(mat, "node_tree", None) is not None:
+            am = _summarize_animation(getattr(mat.node_tree, "animation_data", None))
+            if am and am.get("fcurves"):
+                fcurve_signatures[f"mat:{mname}"] = am["fcurves"]
+    for ng in sorted(bpy_mod.data.node_groups, key=lambda g: g.name):
+        if getattr(ng, "users", 0) > 0:
+            ang = _summarize_animation(getattr(ng, "animation_data", None))
+            if ang and ang.get("fcurves"):
+                fcurve_signatures[f"node_group:{ng.name}"] = ang["fcurves"]
+
+    world_static: dict[str, Any] | None = None
+    if scene.world is not None:
+        w = scene.world
+        w_nt = getattr(w, "node_tree", None) if getattr(w, "use_nodes", False) else None
+        world_static = {
+            "name": w.name,
+            "lightgroup": str(getattr(w, "lightgroup", "")),
+            "color": _safe_val(w.color, 4),
+            "use_nodes": bool(getattr(w, "use_nodes", False)),
+            "node_tree": _summarize_node_tree(w_nt, KEY_SHADER_NODE_TYPES) if w_nt else None,
+            "full_graph_sha1": _full_node_tree_digest(w_nt) if w_nt else "",
+        }
+        aw = _summarize_animation(getattr(w, "animation_data", None))
+        if aw and aw.get("fcurves"):
+            fcurve_signatures[f"world:{w.name}"] = aw["fcurves"]
+        if w_nt is not None:
+            awnt = _summarize_animation(getattr(w_nt, "animation_data", None))
+            if awnt and awnt.get("fcurves"):
+                fcurve_signatures[f"world_nt:{w.name}"] = awnt["fcurves"]
+
     materials_static = {
-        name: (_summarize_node_tree(mat.node_tree, KEY_SHADER_NODE_TYPES) if getattr(mat, "node_tree", None) else {"use_nodes": False})
+        name: (
+            {**_summarize_node_tree(mat.node_tree, KEY_SHADER_NODE_TYPES), "full_graph_sha1": _full_node_tree_digest(mat.node_tree)}
+            if getattr(mat, "node_tree", None)
+            else {"use_nodes": False}
+        )
         for name, mat in sorted(used_mats.items())
     }
+    geonodes_used: dict[str, Any] = {}
+    for obj in scene.objects:
+        for m in getattr(obj, "modifiers", []):
+            if getattr(m, "type", "") == "NODES" and getattr(m, "node_group", None) is not None:
+                geonodes_used[m.node_group.name] = m.node_group
+    geonodes_static = {
+        gname: {"full_graph_sha1": _full_node_tree_digest(ng), "node_count": len(ng.nodes)}
+        for gname, ng in sorted(geonodes_used.items())
+    }
     compositor_static = [
-        {"name": cname, **_summarize_node_tree(ctree, KEY_COMP_NODE_TYPES)}
+        {"name": cname, **_summarize_node_tree(ctree, KEY_COMP_NODE_TYPES), "full_graph_sha1": _full_node_tree_digest(ctree)}
         for cname, ctree in _get_compositor_trees(scene)
     ]
+    scene_custom_props = {
+        str(k): _safe_val(scene[k], 5)
+        for k in sorted(scene.keys())
+        if not str(k).startswith("_") and isinstance(scene[k], (int, float, bool, str))
+    }
 
     # Per-frame sampled trajectory capture
     obj_series: dict[str, list[dict[str, Any]]] = {}
@@ -909,69 +1146,84 @@ def collect_snapshot(
     light_series: dict[str, list[dict[str, Any]]] = {}
     exposure_series: list[dict[str, Any]] = []
 
-    for f in sampled:
-        scene.frame_set(f)
-        depsgraph = bpy_mod.context.evaluated_depsgraph_get()
-        exposure_series.append({
-            "frame": f,
-            "exposure": _round_num(scene.view_settings.exposure, 5),
-            "gamma": _round_num(scene.view_settings.gamma, 5),
-        })
-
-        if scene.camera is not None:
-            cam_eval = scene.camera.evaluated_get(depsgraph)
-            cam_d = cam_eval.data
-            camera_series.append({
+    try:
+        for f in sampled:
+            scene.frame_set(f)
+            depsgraph = bpy_mod.context.evaluated_depsgraph_get()
+            exposure_series.append({
                 "frame": f,
-                "name": scene.camera.name,
-                "location": _safe_val(cam_eval.matrix_world.translation, 5),
-                "rotation_deg": [_round_num(math.degrees(a), 3) for a in cam_eval.matrix_world.to_euler()],
-                "lens": _round_num(cam_d.lens, 3),
-                "use_dof": bool(cam_d.dof.use_dof),
-                "focus_distance": _round_num(cam_d.dof.focus_distance, 4),
-                "aperture_fstop": _round_num(cam_d.dof.aperture_fstop, 3),
+                "exposure": _round_num(scene.view_settings.exposure, 5),
+                "gamma": _round_num(scene.view_settings.gamma, 5),
             })
 
-        for obj in scene.objects:
-            if obj.type == "LIGHT" and not obj.hide_render:
-                lt_eval = obj.evaluated_get(depsgraph)
-                lt_d = lt_eval.data
-                light_series.setdefault(obj.name, []).append({
+            if scene.camera is not None:
+                cam_eval = scene.camera.evaluated_get(depsgraph)
+                cam_d = cam_eval.data
+                camera_series.append({
                     "frame": f,
-                    "light_type": lt_d.type,
-                    "energy": _round_num(lt_d.energy, 4),
-                    "color": _safe_val(lt_d.color, 4),
-                    "location": _safe_val(lt_eval.matrix_world.translation, 5),
+                    "name": scene.camera.name,
+                    "location": _safe_val(cam_eval.matrix_world.translation, 5),
+                    "rotation_deg": [_round_num(math.degrees(a), 3) for a in cam_eval.matrix_world.to_euler()],
+                    "lens": _round_num(cam_d.lens, 3),
+                    "use_dof": bool(cam_d.dof.use_dof),
+                    "focus_distance": _round_num(cam_d.dof.focus_distance, 4),
+                    "aperture_fstop": _round_num(cam_d.dof.aperture_fstop, 3),
                 })
 
-            if obj.hide_render:
-                continue
+            for obj in scene.objects:
+                if obj.type == "LIGHT" and not obj.hide_render:
+                    lt_eval = obj.evaluated_get(depsgraph)
+                    lt_d = lt_eval.data
+                    light_series.setdefault(obj.name, []).append({
+                        "frame": f,
+                        "light_type": lt_d.type,
+                        "energy": _round_num(lt_d.energy, 4),
+                        "color": _safe_val(lt_d.color, 4),
+                        "location": _safe_val(lt_eval.matrix_world.translation, 5),
+                    })
 
-            obj_eval = obj.evaluated_get(depsgraph)
-            bb = _world_bbox_from_object(obj_eval)
-            rec: dict[str, Any] = {
-                "frame": f,
-                "bbox_size": bb["size"],
-                "bbox_center": bb["center"],
-                "bbox_diag": bb["diag"],
-                "scale": _safe_val(obj_eval.scale, 5),
-                "rotation_deg": [_round_num(math.degrees(a), 3) for a in obj_eval.matrix_world.to_euler()],
-            }
-            if obj.type == "MESH":
-                eval_mesh = None
-                try:
-                    eval_mesh = obj_eval.to_mesh()
-                    prev_f, prev_sub = prev_sub_cache.get(obj.name, (f, None))
-                    m_stats, sub = _mesh_numpy_metrics(eval_mesh, obj_eval.matrix_world, prev_sub, dt_frames=max(1, f - prev_f))
-                    rec["mesh"] = m_stats
-                    if sub is not None:
-                        prev_sub_cache[obj.name] = (f, sub)
-                except Exception as exc:
-                    rec["mesh_error"] = repr(exc)
-                finally:
-                    if eval_mesh is not None:
-                        obj_eval.to_mesh_clear()
-            obj_series.setdefault(obj.name, []).append(rec)
+                if obj.hide_render:
+                    continue
+
+                obj_eval = obj.evaluated_get(depsgraph)
+                bb = _world_bbox_from_object(obj_eval)
+                rec: dict[str, Any] = {
+                    "frame": f,
+                    "bbox_size": bb["size"],
+                    "bbox_center": bb["center"],
+                    "bbox_diag": bb["diag"],
+                    "scale": _safe_val(obj_eval.scale, 5),
+                    "rotation_deg": [_round_num(math.degrees(a), 3) for a in obj_eval.matrix_world.to_euler()],
+                }
+                if obj.type == "MESH":
+                    eval_mesh = None
+                    try:
+                        eval_mesh = obj_eval.to_mesh()
+                        prev_f, prev_sub = prev_sub_cache.get(obj.name, (f, None))
+                        m_stats, sub = _mesh_numpy_metrics(eval_mesh, obj_eval.matrix_world, prev_sub, dt_frames=max(1, f - prev_f))
+                        m_stats["eval_materials"] = [m.name if m else None for m in getattr(eval_mesh, "materials", [])]
+                        rec["mesh"] = m_stats
+                        if sub is not None:
+                            prev_sub_cache[obj.name] = (f, sub)
+                    except Exception as exc:
+                        rec["mesh_error"] = repr(exc)
+                    finally:
+                        if eval_mesh is not None:
+                            obj_eval.to_mesh_clear()
+                obj_series.setdefault(obj.name, []).append(rec)
+
+        # Custom contract metrics (v1 metrics + v2 hard_user_rules / soft_assumptions)
+        custom_metrics: dict[str, Any] = {}
+        contract_v2_results: dict[str, Any] = {}
+        if contract_path:
+            c_file = Path(contract_path)
+            if c_file.is_file():
+                contract_data = json.loads(c_file.read_text(encoding="utf-8"))
+                custom_metrics = _evaluate_custom_contract_in_blender(bpy_mod, contract_data)
+                if contract_data.get("hard_user_rules") or contract_data.get("soft_assumptions"):
+                    contract_v2_results = contract_v2.evaluate_v2_contract_in_blender(bpy_mod, contract_data, orig_snap=orig_snap)
+    finally:
+        scene.frame_set(orig_frame)
 
     # Aggregate envelopes & per-window (opening/middle/closing) motion digests per object
     objects_envelope: dict[str, dict[str, Any]] = {}
@@ -1056,26 +1308,17 @@ def collect_snapshot(
                 "aniso": r.get("mesh", {}).get("radial_anisotropy"),
                 "bend_deg": r.get("mesh", {}).get("axis_bend_deg"),
                 "jump_max": r.get("mesh", {}).get("vert_jump_max_per_frame"),
+                "verts_sha1": r.get("mesh", {}).get("verts_sha1"),
+                "topo_sha1": r.get("mesh", {}).get("topo_sha1"),
+                "mat_idx_sha1": r.get("mesh", {}).get("mat_idx_sha1"),
+                "eval_materials": r.get("mesh", {}).get("eval_materials"),
             }
             for r in recs
         ]
         objects_envelope[name] = env
 
-    # Custom contract metrics (v1 metrics + v2 hard_user_rules / soft_assumptions)
-    custom_metrics: dict[str, Any] = {}
-    contract_v2_results: dict[str, Any] = {}
-    if contract_path:
-        c_file = Path(contract_path)
-        if c_file.is_file():
-            contract_data = json.loads(c_file.read_text(encoding="utf-8"))
-            custom_metrics = _evaluate_custom_contract_in_blender(bpy_mod, contract_data)
-            if contract_data.get("hard_user_rules") or contract_data.get("soft_assumptions"):
-                contract_v2_results = contract_v2.evaluate_v2_contract_in_blender(bpy_mod, contract_data, orig_snap=orig_snap)
-
-    scene.frame_set(orig_frame)
-
     return {
-        "schema": "blender-audit-snapshot/v2",
+        "schema": "blender-audit-snapshot/v3",
         "blender_version": bpy_mod.app.version_string,
         "file": _file_fingerprint(fp, full_hash=full_hash),
         "sampled_frames": sampled,
@@ -1091,7 +1334,12 @@ def collect_snapshot(
             "active_camera": scene.camera.name if scene.camera else None,
         },
         "objects_static": objects_static,
+        "lights_static": lights_static,
+        "world_static": world_static,
+        "fcurve_signatures": fcurve_signatures,
+        "scene_custom_props": scene_custom_props,
         "modifiers": modifiers_static,
+        "geonodes": geonodes_static,
         "materials": materials_static,
         "compositor": compositor_static,
         "drivers": _collect_all_drivers(bpy_mod),
@@ -1123,6 +1371,7 @@ def diff_snapshots(
     pos_tol: float = 0.02,
     motion_flatten_pct: float = 40.0,
     contract: dict[str, Any] | None = None,
+    contract_base_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Compare working snapshot against prev and/or immutable orig baseline; emit Side-Effects Report."""
     allowed_objs = {s.strip().lower() for s in (allowed_objects or set()) if s.strip()}
@@ -1426,9 +1675,17 @@ def diff_snapshots(
                 continue
             wn = {n["name"]: n for n in w_mats[mname].get("key_nodes", [])}
             rn = {n["name"]: n for n in r_mats[mname].get("key_nodes", [])}
+            # Backwards-compat when comparing v3 snapshot against legacy v2 orig-snap.json (fewer node types)
+            same_schema = (working.get("schema") == ref.get("schema"))
+            r_types = {n.get("type") for n in rn.values()} if not same_schema else None
             sock_diffs = []
             for nname in sorted(set(wn) | set(rn)):
-                if nname not in rn or nname not in wn:
+                if nname not in rn:
+                    if r_types is not None and wn[nname].get("type") not in r_types:
+                        continue
+                    sock_diffs.append(f"node:{nname}")
+                    continue
+                if nname not in wn:
                     sock_diffs.append(f"node:{nname}")
                     continue
                 wi, ri = wn[nname].get("inputs", {}), rn[nname].get("inputs", {})
@@ -1509,13 +1766,14 @@ def diff_snapshots(
                     _add("WARNING", "CONTRACT_MISSING_USER_REF", "contract", "contract",
                          f"Hard rule {rid!r} is missing verbatim `user_ref` (do not promote agent assumptions to hard)",
                          force_unintended=True)
-                ev = w_v2.get(tier, {}).get(rid)
-                if ev is None:
-                    # Pure-Python file-based rules can evaluate directly here
-                    if rule.get("type") in ("color_id_coverage", "json_metric", "csv"):
-                        ev = contract_v2.evaluate_pure_python_rule(rule)
-                    else:
+                if rule.get("type") in ("color_id_coverage", "json_metric", "csv"):
+                    ev = contract_v2.evaluate_pure_python_rule(rule, base_dir=contract_base_dir)
+                else:
+                    ev = w_v2.get(tier, {}).get(rid)
+                    if ev is None:
                         ev = {"passed": False, "error": "Observer skipped / not evaluated in Blender snapshot"}
+                    elif ev.get("_rule_hash") != contract_v2.rule_spec_hash(rule):
+                        ev = {"passed": False, "error": "Cached contract_v2 result is unhashed or stale (rule parameters/thresholds changed since snapshot)"}
                 passed = bool(ev.get("passed", False))
                 reasons_v2 = list(ev.get("reasons", []))
                 if ev.get("error"):
@@ -1635,3 +1893,163 @@ def format_diff_markdown(report: dict[str, Any]) -> str:
     if not crit and not warn and not exp:
         lines.append("\nNo structural, geometric, animation, lighting, or material drift detected.")
     return "\n".join(lines) + "\n"
+
+
+def _values_equal_tol(a: Any, b: Any, tol: float) -> bool:
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        fa, fb = float(a), float(b)
+        if math.isnan(fa) or math.isnan(fb):
+            return False
+        if math.isinf(fa) or math.isinf(fb):
+            return fa == fb
+        return abs(fa - fb) <= tol
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, list):
+        return len(a) == len(b) and all(_values_equal_tol(x, y, tol) for x, y in zip(a, b))
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_values_equal_tol(a[k], b[k], tol) for k in a)
+    return a == b
+
+
+def _diff_recursive(a: Any, b: Any, tol: float, prefix: str = "", out: list[str] | None = None, limit: int = 200) -> list[str]:
+    if out is None:
+        out = []
+    if len(out) >= limit:
+        return out
+    if isinstance(a, bool) or isinstance(b, bool):
+        if type(a) is not type(b) or a != b:
+            out.append(f"~ {prefix}: {a!r} -> {b!r}")
+        return out
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        fa, fb = float(a), float(b)
+        if math.isnan(fa) or math.isnan(fb):
+            out.append(f"~ {prefix}: NaN detected ({a!r} -> {b!r})")
+        elif (math.isinf(fa) or math.isinf(fb)) and fa != fb:
+            out.append(f"~ {prefix}: {a!r} -> {b!r}")
+        elif abs(fa - fb) > tol:
+            out.append(f"~ {prefix}: {a!r} -> {b!r}")
+        return out
+    if type(a) is not type(b):
+        out.append(f"~ {prefix}: {a!r} -> {b!r}")
+        return out
+    if isinstance(a, dict):
+        for k in sorted(set(a.keys()) | set(b.keys())):
+            if len(out) >= limit:
+                break
+            p = f"{prefix}.{k}" if prefix else str(k)
+            if k not in a:
+                out.append(f"+ {p}: {b[k]!r}")
+            elif k not in b:
+                out.append(f"- {p}: {a[k]!r}")
+            else:
+                _diff_recursive(a[k], b[k], tol, p, out, limit)
+    elif isinstance(a, list):
+        if len(a) != len(b):
+            out.append(f"~ {prefix}: len {len(a)} -> {len(b)}")
+        else:
+            for i, (x, y) in enumerate(zip(a, b)):
+                if len(out) >= limit:
+                    break
+                _diff_recursive(x, y, tol, f"{prefix}[{i}]", out, limit)
+    elif a != b:
+        out.append(f"~ {prefix}: {a!r} -> {b!r}")
+    return out
+
+
+def diff_parity(snap_full: dict[str, Any], snap_patched: dict[str, Any], float_tol: float = 1e-4) -> dict[str, Any]:
+    """Verify full-build vs fast-patch structural, graph, F-curve, vertex-digest, & numeric parity."""
+    diffs: list[str] = []
+    if (not snap_full.get("objects_static")) or (not snap_patched.get("objects_static")):
+        diffs.append("INVALID_EMPTY_SNAPSHOT: one or both snapshots contain zero objects")
+    for req_sec in ("scene", "objects_static", "objects_envelope", "materials"):
+        if (req_sec not in snap_full) or (req_sec not in snap_patched):
+            diffs.append(f"INCOMPLETE_SNAPSHOT: missing required section {req_sec!r}")
+    sections = (
+        "scene",
+        "scene_custom_props",
+        "world_static",
+        "objects_static",
+        "lights_static",
+        "modifiers",
+        "geonodes",
+        "materials",
+        "compositor",
+        "drivers",
+        "fcurve_signatures",
+        "camera_series",
+        "light_series",
+        "exposure_series",
+    )
+    for sec in sections:
+        _diff_recursive(snap_full.get(sec), snap_patched.get(sec), float_tol, prefix=sec, out=diffs, limit=200)
+    # Check full per-frame samples (reading exact keys emitted by collect_snapshot!)
+    def _env_view(snap: dict[str, Any]) -> dict[str, Any]:
+        out_e: dict[str, Any] = {}
+        for k, v in (snap.get("objects_envelope") or {}).items():
+            samples_v = []
+            for s in v.get("samples", []):
+                m = s.get("mesh") or {}
+                samples_v.append({
+                    "frame": s.get("frame"),
+                    "diag": s.get("diag") if "diag" in s else s.get("bbox_diag"),
+                    "size": s.get("size") if "size" in s else s.get("bbox_size"),
+                    "center": s.get("center") if "center" in s else s.get("bbox_center"),
+                    "scale": s.get("scale"),
+                    "verts_sha1": s.get("verts_sha1") if s.get("verts_sha1") is not None else m.get("verts_sha1"),
+                    "topo_sha1": s.get("topo_sha1") if s.get("topo_sha1") is not None else m.get("topo_sha1"),
+                    "mat_idx_sha1": s.get("mat_idx_sha1") if s.get("mat_idx_sha1") is not None else m.get("mat_idx_sha1"),
+                    "eval_materials": s.get("eval_materials") if s.get("eval_materials") is not None else m.get("eval_materials"),
+                })
+            out_e[k] = {
+                "diag_max": v.get("diag_max"),
+                "centroid_mean": v.get("centroid_mean"),
+                "size_max": v.get("size_max"),
+                "samples": samples_v,
+            }
+        return out_e
+
+    _diff_recursive(_env_view(snap_full), _env_view(snap_patched), max(float_tol, 1e-3), prefix="objects_envelope", out=diffs, limit=200)
+    return {
+        "schema": "blender-parity-audit/v2",
+        "mode": "diff-parity",
+        "passed": len(diffs) == 0,
+        "float_tol": float_tol,
+        "diff_count": len(diffs),
+        "full_file": snap_full.get("file", {}),
+        "patched_file": snap_patched.get("file", {}),
+        "diffs": diffs,
+    }
+
+
+def compute_dirty_scope(prev_snap: dict[str, Any], cur_snap: dict[str, Any], float_tol: float = 1e-4) -> dict[str, Any]:
+    """Conservatively derive which objects/global scopes changed between two snapshots."""
+    global_reasons: list[str] = []
+    for sec in ("scene", "world_static", "lights_static", "light_series", "exposure_series", "camera_series", "compositor"):
+        if not _values_equal_tol(prev_snap.get(sec), cur_snap.get(sec), float_tol):
+            global_reasons.append(sec)
+    changed_mats: list[str] = []
+    pm, cm = prev_snap.get("materials", {}), cur_snap.get("materials", {})
+    for mn in sorted(set(pm) | set(cm)):
+        if not _values_equal_tol(pm.get(mn), cm.get(mn), float_tol):
+            changed_mats.append(mn)
+
+    changed_objs: set[str] = set()
+    po, co = prev_snap.get("objects_static", {}), cur_snap.get("objects_static", {})
+    pmo, cmo = prev_snap.get("modifiers", {}), cur_snap.get("modifiers", {})
+    pe, ce = prev_snap.get("objects_envelope", {}), cur_snap.get("objects_envelope", {})
+    for on in sorted(set(po) | set(co)):
+        if not _values_equal_tol(po.get(on), co.get(on), float_tol) or not _values_equal_tol(pmo.get(on), cmo.get(on), float_tol):
+            changed_objs.add(on)
+        elif not _values_equal_tol(pe.get(on), ce.get(on), max(float_tol, 1e-3)):
+            changed_objs.add(on)
+        elif any(m in changed_mats for m in (co.get(on, {}).get("materials") or [])):
+            changed_objs.add(on)
+    return {
+        "all_frames_dirty": bool(global_reasons),
+        "global_reasons": global_reasons,
+        "changed_materials": changed_mats,
+        "changed_objects": sorted(changed_objs),
+    }

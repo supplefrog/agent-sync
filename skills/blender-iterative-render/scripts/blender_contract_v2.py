@@ -69,24 +69,33 @@ def _eval_world_mesh(bpy_mod: Any, obj: Any, depsgraph: Any):
         eo.to_mesh_clear()
 
 
+_VALID_ZONE_KEYS = frozenset({"axis", "vertex_group", "world_band", "axis_band", "ring_range", "spokes"})
+
+
 def _select_zone_mask(w: Any, obj: Any, zone: dict[str, Any] | None):
     import numpy as np  # type: ignore
 
     n = len(w)
     if n == 0 or not zone:
         return np.ones(n, dtype=bool)
+    unknown_keys = sorted(set(zone.keys()) - _VALID_ZONE_KEYS)
+    if unknown_keys:
+        raise ValueError(f"Unknown zone selector key(s): {unknown_keys}; valid keys: {sorted(_VALID_ZONE_KEYS)}")
     mask = np.ones(n, dtype=bool)
     vg_name = zone.get("vertex_group")
-    if vg_name and hasattr(obj, "vertex_groups") and vg_name in obj.vertex_groups:
+    if vg_name is not None:
+        if not hasattr(obj, "vertex_groups") or vg_name not in obj.vertex_groups:
+            raise ValueError(f"Zone vertex_group {vg_name!r} not found on object {obj.name!r}")
+        if len(obj.data.vertices) != n:
+            raise ValueError(f"Zone vertex_group {vg_name!r} on {obj.name!r}: evaluated vertex count ({n}) != base mesh ({len(obj.data.vertices)})")
         vg_idx = obj.vertex_groups[vg_name].index
         v_mask = np.zeros(n, dtype=bool)
-        if len(obj.data.vertices) == n:
-            for v in obj.data.vertices:
-                for g in v.groups:
-                    if g.group == vg_idx and g.weight > 0.25:
-                        v_mask[v.index] = True
-                        break
-            mask &= v_mask
+        for v in obj.data.vertices:
+            for g in v.groups:
+                if g.group == vg_idx and g.weight > 0.25:
+                    v_mask[v.index] = True
+                    break
+        mask &= v_mask
     if "world_band" in zone:
         ax = _axis_idx(zone.get("axis", "Y"))
         lo, hi = float(zone["world_band"][0]), float(zone["world_band"][1])
@@ -99,12 +108,59 @@ def _select_zone_mask(w: Any, obj: Any, zone: dict[str, Any] | None):
         lo = vmin + float(zone["axis_band"][0]) * span
         hi = vmin + float(zone["axis_band"][1]) * span
         mask &= (vals >= lo) & (vals <= hi)
-    if "ring_range" in zone and "spokes" in zone:
+    if "ring_range" in zone:
+        if "spokes" not in zone or int(zone["spokes"]) <= 0:
+            raise ValueError("Zone 'ring_range' requires a positive integer 'spokes'")
         spokes = int(zone["spokes"])
         r0, r1 = int(zone["ring_range"][0]), int(zone["ring_range"][1])
         r_idx = np.arange(n) // spokes
         mask &= (r_idx >= r0) & (r_idx <= r1)
     return mask
+
+
+def _min_edge_edge_distance(p0: Any, p1: Any, q0: Any, q1: Any) -> float:
+    """Exact minimum 3D Euclidean distance between two sets of line segments (N,3) and (M,3)."""
+    import numpy as np  # type: ignore
+
+    if len(p0) == 0 or len(q0) == 0:
+        return 1e9
+    u = p1 - p0  # (N, 3)
+    v = q1 - q0  # (M, 3)
+    w = p0[:, None, :] - q0[None, :, :]  # (N, M, 3)
+    a = np.einsum("ni,ni->n", u, u)[:, None]  # (N, 1)
+    b = np.einsum("ni,mi->nm", u, v)          # (N, M)
+    c = np.einsum("mi,mi->m", v, v)[None, :]  # (1, M)
+    d = np.einsum("ni,nmi->nm", u, w)         # (N, M)
+    e = np.einsum("mi,nmi->nm", v, w)         # (N, M)
+    denom = a * c - b * b
+
+    # Compute unconstrained closest parameters (s, t) clamped to [0, 1]^2
+    s_num = b * e - c * d
+    t_num = a * e - b * d
+    parallel = denom < 1e-12
+    safe_denom = np.where(parallel, 1.0, denom)
+    s = np.where(parallel, 0.0, s_num / safe_denom)
+    t = np.where(parallel, np.where(c > 1e-12, e / np.where(c > 1e-12, c, 1.0), 0.0), t_num / safe_denom)
+
+    # Project out-of-range (s, t) onto all 4 boundary edges of [0, 1]^2 and pick minimum distance!
+    s_c = np.clip(s, 0.0, 1.0)
+    t_c = np.clip(t, 0.0, 1.0)
+    # Also evaluate exact optimal projection along each clamped boundary (s=0, s=1, t=0, t=1)
+    safe_c = np.where(c > 1e-12, c, 1.0)
+    safe_a = np.where(a > 1e-12, a, 1.0)
+    candidates = [
+        (s_c, t_c),
+        (np.zeros_like(s_c), np.clip(e / safe_c, 0.0, 1.0)),
+        (np.ones_like(s_c), np.clip((b + e) / safe_c, 0.0, 1.0)),
+        (np.clip(-d / safe_a, 0.0, 1.0), np.zeros_like(t_c)),
+        (np.clip((b - d) / safe_a, 0.0, 1.0), np.ones_like(t_c)),
+    ]
+    best_sq = np.full(s_c.shape, np.inf, dtype=np.float64)
+    for sc, tc in candidates:
+        diff = w + sc[:, :, None] * u[:, None, :] - tc[:, :, None] * v[None, :, :]
+        sq = np.einsum("nmi,nmi->nm", diff, diff)
+        best_sq = np.minimum(best_sq, sq)
+    return float(np.sqrt(max(0.0, float(best_sq.min()))))
 
 
 # ---------------------------------------------------------------------------
@@ -414,25 +470,31 @@ def _eval_v2_rule_in_blender(bpy_mod: Any, rule: dict[str, Any], orig_snap: dict
     rtype = rule.get("type", "")
     try:
         if rtype == "visibility_presence":
+            from blender_diagnostics import build_render_visibility_map, eval_active_world_verts, render_visible
+
             patterns = rule.get("objects", [])
             matched = [o for o in scene.objects if any(fnmatch.fnmatch(o.name, pat) for pat in patterns)]
             if not matched:
                 return {"passed": False, "error": f"No objects matched patterns {patterns}"}
             min_verts = int(rule.get("min_verts", 1))
             frames = [int(f) for f in rule.get("require_in_frustum_frames", [int(scene.frame_current)])]
-            cam = scene.camera
+
+            if not frames:
+                return {"passed": False, "error": "visibility_presence has empty frame list"}
+            vl = bpy_mod.context.view_layer
             failures: list[str] = []
             details: list[dict[str, Any]] = []
             for f in frames:
                 scene.frame_set(f)
                 dg = bpy_mod.context.evaluated_depsgraph_get()
+                cam = scene.camera
+                vis_map = build_render_visibility_map(vl)
                 frame_ok = False
                 for o in matched:
-                    eo = o.evaluated_get(dg)
-                    in_view_layer = o.name in bpy_mod.context.view_layer.objects
-                    if eo.hide_render or not in_view_layer:
+                    if not render_visible(o, vl, vis_map, ray_type="camera"):
                         continue
-                    w, _, _ = _eval_world_mesh(bpy_mod, o, dg)
+                    vinfo = eval_active_world_verts(o, dg)
+                    w = vinfo["active_verts"]
                     if len(w) < min_verts:
                         continue
                     in_frustum = 0
@@ -444,11 +506,11 @@ def _eval_v2_rule_in_blender(bpy_mod: Any, rule: dict[str, Any], orig_snap: dict
                                 in_frustum += 1
                     else:
                         in_frustum = len(w)
-                    details.append({"frame": f, "object": o.name, "verts": int(len(w)), "in_frustum_samples": in_frustum})
+                    details.append({"frame": f, "object": o.name, "active_verts": int(len(w)), "collapsed_verts": int(vinfo["collapsed_count"]), "in_frustum_samples": in_frustum})
                     if in_frustum > 0:
                         frame_ok = True
                 if not frame_ok:
-                    failures.append(f"f{f}: zero visible in-frustum geometry across {patterns}")
+                    failures.append(f"f{f}: zero active render-visible in-frustum geometry across {patterns}")
             return {"passed": not failures, "reasons": failures, "details": details[:12]}
 
         if rtype == "profile_correlation":
@@ -590,54 +652,134 @@ def _eval_v2_rule_in_blender(bpy_mod: Any, rule: dict[str, Any], orig_snap: dict
             return {"passed": not failures, "reasons": failures, **km}
 
         if rtype == "pairwise_clearance":
+            from blender_diagnostics import WorldBVHProxy, aabb_disjoint, eval_world_aabb
+
             ob_a = scene.objects.get(rule["object_a"])
             ob_b = scene.objects.get(rule["object_b"])
             if ob_a is None or ob_b is None:
                 return {"passed": False, "error": f"Missing objects: {rule.get('object_a')} / {rule.get('object_b')}"}
             mode = rule.get("mode", "no_intersection")
+            if mode not in ("no_intersection", "exclusion_zone"):
+                return {"passed": False, "error": f"Unknown pairwise_clearance mode: {mode!r}"}
             if "frames" in rule:
                 frames = [int(f) for f in rule["frames"]]
             else:
                 f0, f1 = int(rule.get("frame_range", [scene.frame_start, scene.frame_end])[0]), int(rule.get("frame_range", [scene.frame_start, scene.frame_end])[1])
                 step = max(1, int(rule.get("step", 1)))
                 frames = list(range(f0, f1 + 1, step))
+            if not frames:
+                return {"passed": False, "error": "pairwise_clearance has empty frame list"}
             failures = []
             worst_overlaps = 0
             min_dist = 1e9
             hit_frames = []
-            for f in frames:
-                scene.frame_set(f)
-                dg = bpy_mod.context.evaluated_depsgraph_get()
-                wa, ta, _ = _eval_world_mesh(bpy_mod, ob_a, dg)
-                wb, tb, _ = _eval_world_mesh(bpy_mod, ob_b, dg)
-                if len(wa) == 0 or len(wb) == 0:
-                    continue
-                if mode == "no_intersection":
-                    # Fast AABB pre-cull
-                    if np.any(wa.max(axis=0) < wb.min(axis=0)) or np.any(wb.max(axis=0) < wa.min(axis=0)):
-                        continue
-                    bvh_a = BVHTree.FromPolygons([tuple(p) for p in wa], [tuple(t) for t in ta])
-                    bvh_b = BVHTree.FromPolygons([tuple(p) for p in wb], [tuple(t) for t in tb])
-                    ov = len(bvh_a.overlap(bvh_b))
-                    if ov > worst_overlaps:
-                        worst_overlaps = ov
-                    if ov > int(rule.get("max_overlap_tris", 0)):
-                        hit_frames.append((f, ov))
-                elif mode == "exclusion_zone":
-                    mb = _select_zone_mask(wb, ob_b, rule.get("zone_b"))
-                    zone_pts = wb[mb]
-                    if len(zone_pts) == 0:
-                        continue
-                    kd = KDTree(len(zone_pts))
-                    for i, pt in enumerate(zone_pts):
-                        kd.insert(Vector(pt), i)
-                    kd.balance()
-                    frame_min = min(kd.find(Vector(p))[2] for p in wa)
-                    min_dist = min(min_dist, float(frame_min))
-                    if frame_min < float(rule.get("min_distance", 0.05)):
-                        failures.append(f"f{f}: min_distance={frame_min:.4f} < {rule['min_distance']}")
+            max_ov_tris = int(rule.get("max_overlap_tris", 0))
+            with WorldBVHProxy(bpy_mod, name_prefix="__ContractBVH__") as bvh_proxy:
+                for f in frames:
+                    scene.frame_set(f)
+                    dg = bpy_mod.context.evaluated_depsgraph_get()
+                    if mode == "no_intersection":
+                        # Conservative evaluated world AABB pre-cull BEFORE touching mesh data
+                        a_min, a_max = eval_world_aabb(ob_a, dg)
+                        b_min, b_max = eval_world_aabb(ob_b, dg)
+                        if aabb_disjoint(a_min, a_max, b_min, b_max):
+                            continue
+                        # C++ surface-primitive BVH overlap via exact topology-hashed proxy mesh.
+                        # Note: checks surface intersection (use check_containment=true for closed-solid containment).
+                        bvh_a = bvh_proxy.build(ob_a, dg, use_triangles=False)
+                        bvh_b = bvh_proxy.build(ob_b, dg, use_triangles=False)
+                        ov = len(bvh_a.overlap(bvh_b))
+                        if ov > 0 and max_ov_tris > 0:
+                            bvh_at = bvh_proxy.build(ob_a, dg, use_triangles=True)
+                            bvh_bt = bvh_proxy.build(ob_b, dg, use_triangles=True)
+                            ov = len(bvh_at.overlap(bvh_bt))
+                        if ov > worst_overlaps:
+                            worst_overlaps = ov
+                        if ov > max_ov_tris:
+                            hit_frames.append((f, ov))
+                    elif mode == "exclusion_zone":
+                        req_d = float(rule.get("min_distance", 0.05))
+                        wa, ta, ea = _eval_world_mesh(bpy_mod, ob_a, dg)
+                        wb, tb, eb = _eval_world_mesh(bpy_mod, ob_b, dg)
+                        if len(wa) == 0 or len(wb) == 0:
+                            failures.append(f"f{f}: empty evaluated mesh ({ob_a.name}={len(wa)}v, {ob_b.name}={len(wb)}v)")
+                            continue
+                        mb = _select_zone_mask(wb, ob_b, rule.get("zone_b"))
+                        zone_pts = wb[mb]
+                        if len(zone_pts) == 0:
+                            failures.append(f"f{f}: exclusion zone selection on {ob_b.name!r} matched 0 vertices")
+                            continue
+                        z_min, z_max = zone_pts.min(axis=0), zone_pts.max(axis=0)
+                        a_min, a_max = wa.min(axis=0), wa.max(axis=0)
+                        if aabb_disjoint(a_min, a_max, z_min, z_max, pad=req_d):
+                            gap_v = np.maximum(0.0, np.maximum(a_min - z_max, z_min - a_max))
+                            min_dist = min(min_dist, float(np.linalg.norm(gap_v)))
+                            continue
+                        # Build surface BVHs for A and selected zone_b: check true surface overlap FIRST,
+                        # then symmetric vertex-to-surface AND exact segment-to-segment edge clearance!
+                        bvh_a = bvh_proxy.build(ob_a, dg, use_triangles=False) if len(ta) > 0 else None
+                        if rule.get("zone_b") is None:
+                            bvh_b = bvh_proxy.build(ob_b, dg, use_triangles=False) if len(tb) > 0 else None
+                            zone_edges_b = eb
+                        else:
+                            z_tris = tb[mb[tb].any(axis=1)] if len(tb) > 0 else tb
+                            bvh_b = BVHTree.FromPolygons(wb.tolist(), z_tris.tolist()) if len(z_tris) > 0 else None
+                            zone_edges_b = eb[mb[eb].any(axis=1)] if len(eb) > 0 else eb
+                        if bvh_a is not None and bvh_b is not None and bvh_a.overlap(bvh_b):
+                            frame_min = 0.0
+                        else:
+                            frame_min = 1e9
+                            if bvh_b is not None:
+                                near_a = np.all((wa >= z_min - req_d) & (wa <= z_max + req_d), axis=1)
+                                cand_a = wa[near_a] if np.any(near_a) else wa
+                                for p in cand_a:
+                                    hit_d = bvh_b.find_nearest(Vector(p))[3]
+                                    if hit_d is not None and hit_d < frame_min:
+                                        frame_min = hit_d
+                            if bvh_a is not None:
+                                near_b = np.all((zone_pts >= a_min - req_d) & (zone_pts <= a_max + req_d), axis=1)
+                                cand_b = zone_pts[near_b] if np.any(near_b) else zone_pts
+                                for p in cand_b:
+                                    hit_d = bvh_a.find_nearest(Vector(p))[3]
+                                    if hit_d is not None and hit_d < frame_min:
+                                        frame_min = hit_d
+                            # Exact edge-to-edge clearance inside overlap AABB (catches crossing non-intersecting strips!)
+                            if frame_min >= req_d and len(ea) > 0 and len(zone_edges_b) > 0:
+                                ov_lo = np.maximum(a_min, z_min) - req_d
+                                ov_hi = np.minimum(a_max, z_max) + req_d
+                                ea_p0, ea_p1 = wa[ea[:, 0]], wa[ea[:, 1]]
+                                eb_q0, eb_q1 = wb[zone_edges_b[:, 0]], wb[zone_edges_b[:, 1]]
+                                ea_lo, ea_hi = np.minimum(ea_p0, ea_p1), np.maximum(ea_p0, ea_p1)
+                                eb_lo, eb_hi = np.minimum(eb_q0, eb_q1), np.maximum(eb_q0, eb_q1)
+                                m_ea = np.all((ea_hi >= ov_lo) & (ea_lo <= ov_hi), axis=1)
+                                m_eb = np.all((eb_hi >= ov_lo) & (eb_lo <= ov_hi), axis=1)
+                                c_p0, c_p1 = ea_p0[m_ea], ea_p1[m_ea]
+                                c_q0, c_q1 = eb_q0[m_eb], eb_q1[m_eb]
+                                if len(c_p0) > 0 and len(c_q0) > 0:
+                                    # Chunk large meshes to cap peak RAM while remaining exact
+                                    chunk = 512
+                                    for i0 in range(0, len(c_p0), chunk):
+                                        for j0 in range(0, len(c_q0), chunk):
+                                            ed_d = _min_edge_edge_distance(c_p0[i0 : i0 + chunk], c_p1[i0 : i0 + chunk], c_q0[j0 : j0 + chunk], c_q1[j0 : j0 + chunk])
+                                            if ed_d < frame_min:
+                                                frame_min = ed_d
+                                                if frame_min < req_d:
+                                                    break
+                                        if frame_min < req_d:
+                                            break
+                            if bvh_a is None and bvh_b is None:
+                                kd = KDTree(len(zone_pts))
+                                for i, pt in enumerate(zone_pts):
+                                    kd.insert(Vector(pt), i)
+                                kd.balance()
+                                frame_min = min(kd.find(Vector(p))[2] for p in wa)
+                        min_dist = min(min_dist, float(frame_min))
+                        if frame_min < req_d:
+                            failures.append(f"f{f}: min_distance={frame_min:.4f} < {req_d}")
             if mode == "no_intersection" and hit_frames:
                 failures.append(f"{len(hit_frames)} intersecting frame(s), worst={worst_overlaps} tris, sample={hit_frames[:8]}")
+            if mode == "exclusion_zone" and min_dist >= 1e8 and not failures:
+                failures.append("exclusion_zone evaluated 0 valid frames (min_distance unavailable)")
             return {
                 "passed": not failures,
                 "reasons": failures,
@@ -726,10 +868,22 @@ def evaluate_pure_python_rule(rule: dict[str, Any], base_dir: Path | None = None
                     obj = obj[part]
                 else:
                     return {"passed": False, "error": f"Key {rule['key']!r} not found in {jp}"}
+            # Support string/bool provenance checks (eq, ne, in) as well as numeric min/max/eq!
+            if isinstance(obj, (str, bool)) or isinstance(rule.get("eq"), (str, bool)) or "eq_str" in rule or "in" in rule:
+                reasons: list[str] = []
+                if "eq_str" in rule and str(obj) != str(rule["eq_str"]):
+                    reasons.append(f"{obj!r} != {rule['eq_str']!r}")
+                if "eq" in rule and obj != rule["eq"]:
+                    reasons.append(f"{obj!r} != {rule['eq']!r}")
+                if "ne" in rule and obj == rule["ne"]:
+                    reasons.append(f"{obj!r} == forbidden {rule['ne']!r}")
+                if "in" in rule and obj not in rule["in"]:
+                    reasons.append(f"{obj!r} not in {rule['in']!r}")
+                return {"passed": not reasons, "value": obj, "reasons": reasons}
             val = float(obj)
             if not math.isfinite(val):
                 return {"passed": False, "error": f"Non-finite value for {rule['key']!r}"}
-            reasons: list[str] = []
+            reasons = []
             if "min" in rule and val < float(rule["min"]):
                 reasons.append(f"{val} < min {rule['min']}")
             if "max" in rule and val > float(rule["max"]):
@@ -777,6 +931,11 @@ def evaluate_pure_python_rule(rule: dict[str, Any], base_dir: Path | None = None
         return {"passed": False, "error": repr(exc)}
 
 
+def rule_spec_hash(rule: dict[str, Any]) -> str:
+    """Stable hash of a contract rule's thresholds/parameters so cached results invalidate whenever a rule changes."""
+    return hashlib.sha1(json.dumps(rule, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
+
+
 def evaluate_v2_contract_in_blender(
     bpy_mod: Any,
     contract: dict[str, Any],
@@ -789,5 +948,11 @@ def evaluate_v2_contract_in_blender(
             rid = rule.get("id") or rule.get("name")
             if not rid:
                 continue
-            out[tier][rid] = _eval_v2_rule_in_blender(bpy_mod, rule, orig_snap=orig_snap)
+            # Defer pure-Python sidecar rules (color_id_coverage, json_metric, csv) to Phase 3 diff-audit
+            # so they read freshly generated audit/color-id JSONs from Phases 1-2!
+            if rule.get("type") in ("color_id_coverage", "json_metric", "csv"):
+                continue
+            res = _eval_v2_rule_in_blender(bpy_mod, rule, orig_snap=orig_snap)
+            res["_rule_hash"] = rule_spec_hash(rule)
+            out[tier][rid] = res
     return out
