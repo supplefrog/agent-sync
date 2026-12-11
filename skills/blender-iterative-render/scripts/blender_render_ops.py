@@ -1365,11 +1365,25 @@ def _hstack_labelled_videos(
             cmd += ["-t", f"{audio_dur_sec:.4f}"]
         cmd += ["-i", str(audio_path)]
     filt_parts, labels = [], []
+    target_h: int | None = None
+    if len(clips) > 1:
+        heights = []
+        for _, p in clips:
+            pr_h = subprocess.run(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=height", "-of", "csv=p=0", str(p)],
+                capture_output=True, text=True, check=False,
+            )
+            if pr_h.returncode == 0 and pr_h.stdout.strip().isdigit():
+                heights.append(int(pr_h.stdout.strip()))
+        if heights and len(set(heights)) > 1:
+            target_h = max(heights)
+            target_h += target_h % 2
     for i, (lbl, _) in enumerate(clips):
         safe_lbl = lbl.replace(":", " ").replace("'", "").replace("\\", "")[:48]
         color = "0x88ff88" if i == len(clips) - 1 and len(clips) == 2 else "white"
+        scale_f = f"scale=-2:{target_h}," if target_h else ""
         filt_parts.append(
-            f"[{i}:v]pad=ceil(iw/2)*2:ceil(ih/2)*2,"
+            f"[{i}:v]{scale_f}pad=ceil(iw/2)*2:ceil(ih/2)*2,"
             f"drawbox=x=0:y=0:w=iw:h=40:color=black@0.68:t=fill,"
             f"drawtext=text='{safe_lbl}':fontcolor={color}:fontsize=22:x=14:y=9[v{i}]"
         )
@@ -1386,7 +1400,8 @@ def _hstack_labelled_videos(
     res = subprocess.run(cmd + ["-filter_complex", ";".join(filt_parts)] + enc, capture_output=True, text=True, check=False)
     if res.returncode != 0:
         # Fallback without drawtext (in case fontconfig is missing on headless Linux)
-        fb = [f"[{i}:v]pad=ceil(iw/2)*2:ceil(ih/2)*2[v{i}]" for i in range(len(clips))]
+        scale_f = f"scale=-2:{target_h}," if target_h else ""
+        fb = [f"[{i}:v]{scale_f}pad=ceil(iw/2)*2:ceil(ih/2)*2[v{i}]" for i in range(len(clips))]
         if len(clips) > 1:
             fb.append("".join(f"[v{i}]" for i in range(len(clips))) + f"hstack=inputs={len(clips)}[outv]")
         subprocess.run(cmd + ["-filter_complex", ";".join(fb)] + enc, check=True)
@@ -1425,9 +1440,14 @@ def _render_fast_engine_clip(
             "            sc.render.engine = cand; break\n"
             "        except Exception:\n"
             "            pass\n"
-            "    if hasattr(sc, 'eevee') and hasattr(sc.eevee, 'taa_render_samples'):\n"
-            "        sc.eevee.taa_render_samples = int(cfg.get('eevee_samples', 8))\n"
+            "    if hasattr(sc, 'eevee'):\n"
+            "        if hasattr(sc.eevee, 'taa_render_samples'):\n"
+            "            sc.eevee.taa_render_samples = int(cfg.get('eevee_samples', 8))\n"
+            "        if hasattr(sc.eevee, 'use_raytracing'):\n"
+            "            sc.eevee.use_raytracing = True\n"
             "sc.render.resolution_percentage = int(cfg['scale'])\n"
+            "if hasattr(sc.render.image_settings, 'media_type'):\n"
+            "    sc.render.image_settings.media_type = 'IMAGE'\n"
             "sc.render.image_settings.file_format = 'PNG'\n"
             "sc.render.image_settings.color_mode = 'RGB'\n"
             "fps = float(sc.render.fps) / max(float(sc.render.fps_base), 1e-6)\n"
@@ -1449,8 +1469,8 @@ def _render_fast_engine_clip(
             "out_dir": str(tdir),
         }
         res = subprocess.run(
-            [blender_bin, "--factory-startup", "-b", str(blend_path), "--python", str(worker_py), "--", json.dumps(cfg)],
-            capture_output=True, text=True, check=False,
+            [blender_bin, "--factory-startup", "-b", "--python-exit-code", "7", str(blend_path), "--python", str(worker_py), "--", json.dumps(cfg)],
+            capture_output=True, text=True, check=False, env=bp._worker_env(), timeout=300,
         )
         if res.returncode != 0:
             raise RuntimeError(f"Fast {engine} render failed (rc={res.returncode}):\n{(res.stderr or res.stdout)[-1200:]}")

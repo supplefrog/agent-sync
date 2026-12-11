@@ -24,7 +24,7 @@ Maximize quality per wall-clock minute and token spent: probe coordinates/physic
    - **Audio:** run acoustic pre-flight (crest, spectral centroid, cutoff count) + 3 s isolated stem audition before muxing.
 4. **Single-owner edit & fast targeted patch:** Edit the single owning module; patch ONLY the changed subsystem / dirty frame range (never invalidate unrelated heavy caches).
 5. **Fast motion/look verification before Cycles:**
-   - **Motion-only complaints:** run `ab-clip --engine eevee` (`~15–25 s` at native FPS, full silhouette + textures; or `--engine workbench` for `~10 s` clay) with cached `--prev` first. Stills already verify lookdev/materials!
+   - **Motion-only complaints:** run `ab-clip --engine eevee` (`~15–45 s` at native FPS, full silhouette + textures; or `--engine workbench` for `~10 s` clay) with cached `--prev` first, and explicitly note any expected fast-render artifacts (e.g., EEVEE planar reflections or low-sample noise) when presenting the clip. Stills already verify lookdev/materials!
    - **Lookdev / final-truth evidence:** run `ab-clip --engine cycles --scale 100 --step 1` (reusing cached `--prev` so only the new side renders) or `style-preview` for stills.
 6. **One commit per complaint (`old -> new` ledger) & immediate cleanup:** Record every parameter as `old -> new`, report `user's sentence | what changed | old -> new | clip hyperlink`, treat uncriticized items on review as settled without asking, and delete superseded/settled comparison clips and temp scratch promptly.
 

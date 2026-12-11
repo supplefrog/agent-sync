@@ -2098,18 +2098,22 @@ def run_track(bpy_mod: Any, args: argparse.Namespace) -> dict[str, Any]:
                 max_jump, max_jump_f = jump, fr
             in_frame = bool((max(us) >= 0.0) and (min(us) <= 1.0) and (max(vs) >= 0.0) and (min(vs) <= 1.0) and zc > 0.0)
 
-            # Raycast visibility sample (up to 32 points)
+            # Raycast visibility sample (up to 32 points) — requires not hidden, inside camera frustum & unoccluded
             vis_hits = 0
             ray_pts = pts_w[::max(1, len(pts_w) // 32)]
             orig = cam.matrix_world.translation
-            for rp in ray_pts:
-                dv = Vector(rp) - orig
-                dlen = dv.length
-                if dlen < 1e-6:
-                    continue
-                hit, _, _, _, hit_ob, _ = scene.ray_cast(dg, orig, dv.normalized(), distance=dlen + 0.05)
-                if (not hit) or (hit_ob == obj):
-                    vis_hits += 1
+            if not obj.hide_render:
+                for rp in ray_pts:
+                    ru, rv, rz = project_world_point_uv(scene, cam, rp)
+                    if not (0.0 <= ru <= 1.0 and 0.0 <= rv <= 1.0 and rz > 0.0):
+                        continue
+                    dv = Vector(rp) - orig
+                    dlen = dv.length
+                    if dlen < 1e-6:
+                        continue
+                    hit, _, _, _, hit_ob, _ = scene.ray_cast(dg, orig, dv.normalized(), distance=dlen + 0.05)
+                    if (not hit) or (hit_ob == obj):
+                        vis_hits += 1
 
             row: dict[str, Any] = {
                 "frame": fr,
