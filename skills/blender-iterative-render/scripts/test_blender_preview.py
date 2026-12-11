@@ -889,10 +889,69 @@ def test_5_clip_behavioral() -> None:
     print("[PASS] 5. clip behavioral tests (callback propagates + kills/reaps worker + ffprobe audio_truncated fails gate) OK")
 
 
+def test_6_scene_index_track_and_clean() -> None:
+    """Verify new 1-shot complaint tools: CLI registration, cmd_clean orphan/venv sweep, and synthetic camera +X->+u sign proof."""
+    p = blender_preview.build_parser()
+    a_si = p.parse_args(["scene-index", "--blend", "x.blend", "--frame", "10", "--out", "idx.json"])
+    a_tr = p.parse_args(["track", "--blend", "x.blend", "--object", "*Knot*", "--dist-to", "*Wall*", "--range", "10-20"])
+    a_ab = p.parse_args(["ab-clip", "--prev", "old.mp4", "--new", "new.blend", "--range", "10-20", "--engine", "eevee", "--out", "cmp.mp4"])
+    assert a_si.func is blender_preview.cmd_scene_index and a_tr.func is blender_preview.cmd_track and a_ab.func is blender_preview.cmd_ab_clip
+
+    with tempfile.TemporaryDirectory(prefix="bp_clean_test_") as td:
+        root = Path(td)
+        orphan = root / "preview" / ".clip_frames_999_123"
+        orphan.mkdir(parents=True)
+        (orphan / "1.png").write_bytes(b"PNG")
+        venv = root / "work" / "bad-venv"
+        venv.mkdir(parents=True)
+        (venv / "pyvenv.cfg").write_text("home = C:\\Python\n", encoding="utf-8")
+
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            blender_preview.cmd_clean(SimpleNamespace(root=str(root), apply=False, prune_preview=False))
+        rep_chk = json.loads(buf.getvalue())
+        assert rep_chk["clip_orphan_dirs"] and rep_chk["venv_dirs"], f"clean check missed orphan/venv: {rep_chk}"
+
+        buf2 = io.StringIO()
+        with contextlib.redirect_stdout(buf2):
+            blender_preview.cmd_clean(SimpleNamespace(root=str(root), apply=True, prune_preview=False))
+        assert not orphan.exists(), "clean --apply failed to sweep .clip_frames_* orphan dir!"
+
+    # Synthetic camera sign-convention proof in real Blender: moving +X must increase screen u (+RIGHT), -Z must decrease v (-DOWN)!
+    blender_bin = blender_preview.find_blender_executable()
+    script = (
+        "import bpy, json, math, sys; "
+        f"sys.path.insert(0, {str(SCRIPT_DIR)!r}); "
+        "import blender_diagnostics as bd; "
+        "sc = bpy.context.scene; sc.frame_start=1; sc.frame_end=3; "
+        "cam_d = bpy.data.cameras.new('C'); cam = bpy.data.objects.new('C', cam_d); sc.collection.objects.link(cam); "
+        "cam.location = (0.0, -5.0, 0.0); cam.rotation_euler = (math.radians(90.0), 0.0, 0.0); sc.camera = cam; "
+        "bpy.ops.mesh.primitive_cube_add(size=0.4, location=(0.0, 0.0, 0.0)); cube = bpy.context.active_object; cube.name = 'Probe • Box'; "
+        "cube.keyframe_insert('location', frame=1); "
+        "cube.location = (1.0, 0.0, -0.8); cube.keyframe_insert('location', frame=3); "
+        "from types import SimpleNamespace; "
+        "idx = bd.run_scene_index(bpy, SimpleNamespace(frame=1, visible_only=False, out=None)); "
+        "tr = bd.run_track(bpy, SimpleNamespace(object='*Probe*', dist_to=None, frames=None, range='1-3', step=1)); "
+        "print('__TEST6__:' + json.dumps({'sign': idx['camera_sign_card'], 'dir': tr['net_screen_dir'], 'dpx': tr['net_screen_dpx']}))"
+    )
+    res = subprocess.run([blender_bin, "--factory-startup", "-b", "--python-expr", script], capture_output=True, text=True, check=False)
+    assert res.returncode == 0, f"Synthetic camera test failed:\n{res.stderr}\n{res.stdout}"
+    payload = None
+    for ln in res.stdout.splitlines():
+        if ln.startswith("__TEST6__:"):
+            payload = json.loads(ln.split(":", 1)[1])
+    assert payload is not None, f"Missing __TEST6__ payload:\n{res.stdout}"
+    assert payload["sign"]["screen_right"] == "+X" and payload["sign"]["screen_up"] == "+Z", f"Wrong sign card: {payload}"
+    assert payload["dir"] == "DOWN-RIGHT" and payload["dpx"][0] > 50 and payload["dpx"][1] < -50, f"Wrong track direction: {payload}"
+    print("[PASS] 6. scene-index + track (+X->RIGHT, -Z->DOWN synthetic camera proof) + clean orphan/venv sweep OK")
+
+
 if __name__ == "__main__":
     test_1_py_compile()
     test_2_golden_flip_manifest_oom_and_qa_brief()
     test_3_relight_curve_and_dom()
     test_4_blender_in_memory_adversarial()
     test_5_clip_behavioral()
-    print("\n=== ALL 5 GOLDEN-ZONE ADVERSARIAL REGRESSION SUITES PASSED 100% ===")
+    test_6_scene_index_track_and_clean()
+    print("\n=== ALL 6 GOLDEN-ZONE ADVERSARIAL REGRESSION SUITES PASSED 100% ===")

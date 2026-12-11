@@ -36,14 +36,33 @@ _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
-import blender_assets  # noqa: E402
-import blender_audit  # noqa: E402
-import blender_diagnostics  # noqa: E402
-import blender_golden_flip  # noqa: E402
-import blender_lightgroup_relight  # noqa: E402
-import blender_qa_brief  # noqa: E402
-import blender_render_ops  # noqa: E402
-import blender_review_html  # noqa: E402
+import importlib  # noqa: E402
+
+
+class _LazyMod:
+    """Defer heavy sibling imports until first attribute access (keeps fast CLI subcommands <30 ms)."""
+
+    def __init__(self, mod_name: str) -> None:
+        self._name = mod_name
+        self._mod: Any = None
+
+    def _load(self) -> Any:
+        if self._mod is None:
+            self._mod = importlib.import_module(self._name)
+        return self._mod
+
+    def __getattr__(self, item: str) -> Any:
+        return getattr(self._load(), item)
+
+
+blender_assets = _LazyMod("blender_assets")
+blender_audit = _LazyMod("blender_audit")
+blender_diagnostics = _LazyMod("blender_diagnostics")
+blender_golden_flip = _LazyMod("blender_golden_flip")
+blender_lightgroup_relight = _LazyMod("blender_lightgroup_relight")
+blender_qa_brief = _LazyMod("blender_qa_brief")
+blender_render_ops = _LazyMod("blender_render_ops")
+blender_review_html = _LazyMod("blender_review_html")
 
 
 RESULT_SENTINEL = "__BP_RESULT__:"
@@ -1641,6 +1660,52 @@ def cmd_compare_html(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_scene_index(args: argparse.Namespace) -> int:
+    rc = _relaunch_if_outside_blender(args, "scene-index")
+    if rc is not None:
+        return rc
+    bpy_mod = _require_bpy()
+    rep = blender_diagnostics.run_scene_index(bpy_mod, args)
+    sc = rep.get("camera_sign_card") or {}
+    summary = (
+        f"SCENE-INDEX OK ({rep['elapsed_sec']}s) | objs={rep['object_count']} "
+        f"frames={rep['frame_range'][0]}..{rep['frame_range'][1]}@{rep['fps']}fps "
+        f"cam={sc.get('camera')} right={sc.get('screen_right')} up={sc.get('screen_up')} fwd={sc.get('look_forward')}"
+    )
+    if getattr(args, "out", None):
+        summary += f" -> {args.out}"
+    _emit_result(rep, json_full=bool(getattr(args, "json_out", False)), compact_summary=summary)
+    return 0
+
+
+def cmd_track(args: argparse.Namespace) -> int:
+    rc = _relaunch_if_outside_blender(args, "track")
+    if rc is not None:
+        return rc
+    bpy_mod = _require_bpy()
+    rep = blender_diagnostics.run_track(bpy_mod, args)
+    sc = rep.get("camera_sign_card") or {}
+    lines = [
+        f"TRACK {rep['object']!r} ({rep['frames']}f, {rep['elapsed_sec']}s) | "
+        f"dir={rep['net_screen_dir']} dpx={rep['net_screen_dpx']} max_jump={rep['max_jump']}@f{rep['max_jump_frame']} "
+        f"(cam right={sc.get('screen_right')} up={sc.get('screen_up')})"
+        + (f" min_dist={rep['min_dist_to']}" if rep.get("min_dist_to") is not None else "")
+    ]
+    for r in rep["rows"]:
+        d_s = f" d={r['dist_to']:.3f}" if "dist_to" in r else ""
+        lines.append(
+            f"  f{r['frame']:4d}: hide={int(r['hide'])} uv=({r['uv'][0]:.2f},{r['uv'][1]:.2f}) "
+            f"u=[{r['u_range'][0]:.2f},{r['u_range'][1]:.2f}] v=[{r['v_range'][0]:.2f},{r['v_range'][1]:.2f}] "
+            f"dpx=({r['dpx'][0]:+.0f},{r['dpx'][1]:+.0f}) j={r['jump']:.2f} vis={r['vis_ray']}{d_s}"
+        )
+    _emit_result(rep, json_full=bool(getattr(args, "json_out", False)), compact_summary="\n".join(lines))
+    return 0
+
+
+def cmd_ab_clip(args: argparse.Namespace) -> int:
+    return int(blender_render_ops.cmd_ab_clip(sys.modules[__name__], args))
+
+
 def _dir_size_bytes(path: Path) -> int:
     return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
 
@@ -1657,6 +1722,8 @@ def cmd_clean(args: argparse.Namespace) -> int:
     backup_blends = [p for p in files if re.fullmatch(r"\.blend\d+", p.suffix.lower()) and not _is_env_path(p.relative_to(root))]
     optix_files = [p for p in files if p.name.lower().startswith("optix7cache.db")]
     pycache_dirs = [p for p in root.rglob("__pycache__") if p.is_dir() and not _is_env_path(p.relative_to(root))]
+    clip_orphan_dirs = [p for p in root.rglob(".clip_frames_*") if p.is_dir() and not _is_env_path(p.relative_to(root))]
+    venv_dirs = sorted({p.parent for p in root.rglob("pyvenv.cfg") if p.is_file()})
     preview_dirs = [p for p in root.rglob("preview") if p.is_dir() and not _is_env_path(p.relative_to(root))]
 
     removed: list[str] = []
@@ -1664,7 +1731,7 @@ def cmd_clean(args: argparse.Namespace) -> int:
         for p in backup_blends + optix_files:
             if p.exists():
                 p.unlink(); removed.append(str(p.relative_to(root)))
-        for d in pycache_dirs:
+        for d in pycache_dirs + clip_orphan_dirs:
             if d.exists():
                 shutil.rmtree(d); removed.append(str(d.relative_to(root)))
         if args.prune_preview:
@@ -1679,13 +1746,19 @@ def cmd_clean(args: argparse.Namespace) -> int:
         warnings.append(f"{len(backup_blends)} .blendN backup file(s) found")
     if optix_files and not args.apply:
         warnings.append(f"{len(optix_files)} optix7cache.db* file(s) found inside project")
+    if clip_orphan_dirs and not args.apply:
+        warnings.append(f"{len(clip_orphan_dirs)} orphaned .clip_frames_* temp dir(s) found")
+    if venv_dirs:
+        warnings.append(f"{len(venv_dirs)} in-repo Python venv(s) found: {[str(v.relative_to(root)) for v in venv_dirs]}")
 
     report = {
         "root": str(root), "mode": "apply" if args.apply else "check",
-        "total_mb": round(sum(p.stat().st_size for p in files) / 1_048_576, 2),
+        "total_mb": round(sum(p.stat().st_size for p in files if p.exists()) / 1_048_576, 2),
         "working_blend_count": len(working_blends), "blend_files": blend_files,
         "backup_blends": [str(p.relative_to(root)) for p in backup_blends],
         "optix_cache_files": [str(p.relative_to(root)) for p in optix_files],
+        "clip_orphan_dirs": [str(d.relative_to(root)) for d in clip_orphan_dirs],
+        "venv_dirs": [str(d.relative_to(root)) for d in venv_dirs],
         "pycache_dirs": [str(p.relative_to(root)) for p in pycache_dirs],
         "removed": removed, "warnings": warnings,
     }
@@ -1969,6 +2042,41 @@ def build_parser() -> argparse.ArgumentParser:
     p_html.add_argument("--out")
     p_html.add_argument("--title", default="Blender Preview Review")
     p_html.set_defaults(func=cmd_compare_html)
+
+    p_si = sub.add_parser("scene-index", help="Emit compact (<3 KB) scene object registry + camera axis sign card")
+    _add_blender_host_flags(p_si)
+    p_si.add_argument("--frame", type=int)
+    p_si.add_argument("--visible-only", action="store_true")
+    p_si.add_argument("--out", help="Optional JSON output path")
+    p_si.set_defaults(func=cmd_scene_index)
+
+    p_tr = sub.add_parser("track", help="Fast depsgraph screen-space trajectory, visibility & surface-gap probe")
+    _add_blender_host_flags(p_tr)
+    p_tr.add_argument("--object", required=True, help="Exact name or glob/substring pattern")
+    p_tr.add_argument("--dist-to", help="Optional second object pattern for min surface-to-surface gap")
+    p_tr.add_argument("--range", help="Frame range START-END")
+    p_tr.add_argument("--frames", help="Comma-separated frame list")
+    p_tr.add_argument("--step", type=int, default=1)
+    p_tr.set_defaults(func=cmd_track)
+
+    p_ab = sub.add_parser("ab-clip", help="Side-by-side labelled comparison clip (eevee | workbench | cycles) with cached prev")
+    p_ab.add_argument("--prev", help="Previous build (.mp4 cached or .blend)")
+    p_ab.add_argument("--new", required=True, help="New build (.blend or .mp4)")
+    p_ab.add_argument("--range", required=True, help="Frame range START-END")
+    p_ab.add_argument("--step", type=int, default=1)
+    p_ab.add_argument("--engine", default="eevee", choices=("eevee", "workbench", "cycles"))
+    p_ab.add_argument("--scale", type=int, default=100)
+    p_ab.add_argument("--samples", type=int, default=4)
+    p_ab.add_argument("--device", default="cuda")
+    p_ab.add_argument("--batch-frames", type=int, default=12)
+    p_ab.add_argument("--fps", type=float, default=24.0)
+    p_ab.add_argument("--audio", help="Optional full-film audio track (auto-sliced to --range)")
+    p_ab.add_argument("--prev-label", default="BEFORE")
+    p_ab.add_argument("--new-label", default="AFTER")
+    p_ab.add_argument("--save-new", help="Optional cache path to save rendered new side .mp4 for future compares")
+    p_ab.add_argument("--out", required=True, help="Output side-by-side .mp4 path")
+    p_ab.add_argument("--blender")
+    p_ab.set_defaults(func=cmd_ab_clip)
 
     p_clean = sub.add_parser("clean", help="Audit or prune Blender backup/cache clutter")
     p_clean.add_argument("--root", required=True)

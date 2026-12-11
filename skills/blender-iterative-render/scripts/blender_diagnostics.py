@@ -1917,3 +1917,250 @@ def run_surface_profile(bpy_mod: Any, args: argparse.Namespace) -> dict[str, Any
         scene.frame_set(saved_frame, subframe=saved_subframe)
     out["elapsed_sec"] = round(time.perf_counter() - t0, 3)
     return out
+
+
+def _dominant_axis_label(vec: Any) -> str:
+    axes = ("X", "Y", "Z")
+    vals = [float(vec[0]), float(vec[1]), float(vec[2])]
+    idx = max(range(3), key=lambda i: abs(vals[i]))
+    sgn = "+" if vals[idx] >= 0.0 else "-"
+    if abs(vals[idx]) >= 0.85:
+        return f"{sgn}{axes[idx]}"
+    return f"{sgn}{axes[idx]}({vals[0]:+.2f},{vals[1]:+.2f},{vals[2]:+.2f})"
+
+
+def compute_camera_sign_card(cam: Any) -> dict[str, Any]:
+    """Derive exact camera-relative world axis signs so agents never invert left/right or up/down."""
+    from mathutils import Vector  # type: ignore
+
+    mw = cam.matrix_world
+    rot = mw.to_3x3()
+    right = (rot @ Vector((1.0, 0.0, 0.0))).normalized()
+    up = (rot @ Vector((0.0, 1.0, 0.0))).normalized()
+    fwd = (rot @ Vector((0.0, 0.0, -1.0))).normalized()
+    lens = round(float(getattr(cam.data, "lens", 0.0)), 2) if getattr(cam, "data", None) else None
+    return {
+        "camera": cam.name,
+        "pos": [round(float(c), 4) for c in mw.translation],
+        "lens_mm": lens,
+        "screen_right": _dominant_axis_label(right),
+        "screen_up": _dominant_axis_label(up),
+        "look_forward": _dominant_axis_label(fwd),
+        "screen_right_vec": [round(float(c), 4) for c in right],
+        "screen_up_vec": [round(float(c), 4) for c in up],
+        "look_forward_vec": [round(float(c), 4) for c in fwd],
+    }
+
+
+def _match_objects_glob(bpy_mod: Any, pattern: str) -> list[Any]:
+    exact = bpy_mod.data.objects.get(pattern)
+    if exact is not None:
+        return [exact]
+    pat_l = pattern.lower()
+    hits = [o for o in bpy_mod.data.objects if fnmatch.fnmatch(o.name.lower(), pat_l)]
+    if not hits:
+        hits = [o for o in bpy_mod.data.objects if pat_l in o.name.lower()]
+    return sorted(hits, key=lambda o: o.name)
+
+
+def run_scene_index(bpy_mod: Any, args: argparse.Namespace) -> dict[str, Any]:
+    """Emit a compact (<3 KB) canonical scene object registry + camera axis sign card."""
+    t0 = time.perf_counter()
+    scene = bpy_mod.context.scene
+    saved_frame, saved_sub = scene.frame_current, scene.frame_subframe
+    frame = int(args.frame) if getattr(args, "frame", None) is not None else int(scene.frame_start)
+    try:
+        scene.frame_set(frame)
+        bpy_mod.context.evaluated_depsgraph_get()
+        cam = scene.camera
+        sign_card = compute_camera_sign_card(cam) if cam is not None else None
+        objs = []
+        for ob in sorted(bpy_mod.data.objects, key=lambda o: (o.type, o.name)):
+            if getattr(args, "visible_only", False) and ob.hide_render:
+                continue
+            cols = [c.name for c in ob.users_collection]
+            rec: dict[str, Any] = {
+                "name": ob.name,
+                "type": ob.type,
+                "collections": cols,
+                "hide_render": bool(ob.hide_render),
+            }
+            if ob.type == "MESH" and ob.data:
+                rec["verts"] = len(ob.data.vertices)
+                if ob.data.materials:
+                    rec["mats"] = [m.name for m in ob.data.materials if m is not None]
+                if ob.data.shape_keys and ob.data.shape_keys.key_blocks:
+                    rec["shape_keys"] = len(ob.data.shape_keys.key_blocks)
+            if ob.modifiers:
+                rec["mods"] = [m.name for m in ob.modifiers]
+            objs.append(rec)
+        out = {
+            "mode": "scene-index",
+            "blend": str(bpy_mod.data.filepath),
+            "frame_sampled": frame,
+            "frame_range": [int(scene.frame_start), int(scene.frame_end)],
+            "fps": round(float(scene.render.fps) / max(float(scene.render.fps_base), 1e-6), 3),
+            "resolution": [int(scene.render.resolution_x), int(scene.render.resolution_y)],
+            "view_layers": [vl.name for vl in scene.view_layers],
+            "camera_sign_card": sign_card,
+            "object_count": len(objs),
+            "objects": objs,
+            "elapsed_sec": round(time.perf_counter() - t0, 3),
+        }
+    finally:
+        scene.frame_set(saved_frame, subframe=saved_sub)
+    if getattr(args, "out", None):
+        out_p = Path(args.out).resolve()
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    return out
+
+
+def project_world_point_uv(scene: Any, cam: Any, world_pt: Any) -> tuple[float, float, float]:
+    """Project a 3D world point to Blender normalized camera UV (u: 0=left..1=right, v: 0=bottom..1=top, z=depth)."""
+    from bpy_extras.object_utils import world_to_camera_view  # type: ignore
+    from mathutils import Vector  # type: ignore
+
+    uv = world_to_camera_view(scene, cam, Vector(world_pt))
+    return float(uv.x), float(uv.y), float(uv.z)
+
+
+def run_track(bpy_mod: Any, args: argparse.Namespace) -> dict[str, Any]:
+    """Fast depsgraph motion, screen-space trajectory, visibility & optional surface-gap probe."""
+    import numpy as np  # type: ignore
+    from mathutils import Vector  # type: ignore
+
+    t0 = time.perf_counter()
+    scene = bpy_mod.context.scene
+    cam = scene.camera
+    if cam is None:
+        raise RuntimeError("Scene has no active camera")
+    matches = _match_objects_glob(bpy_mod, args.object)
+    if not matches:
+        raise KeyError(f"No object matched pattern {args.object!r}")
+    obj = matches[0]
+    dist_obj = None
+    if getattr(args, "dist_to", None):
+        dm = _match_objects_glob(bpy_mod, args.dist_to)
+        if not dm:
+            raise KeyError(f"No --dist-to object matched pattern {args.dist_to!r}")
+        dist_obj = dm[0]
+
+    if getattr(args, "frames", None):
+        frames = [int(x.strip()) for x in str(args.frames).split(",") if x.strip()]
+    elif getattr(args, "range", None):
+        lo_s, hi_s = str(args.range).split("-", 1)
+        frames = list(range(int(lo_s), int(hi_s) + 1, max(1, int(getattr(args, "step", 1) or 1))))
+    else:
+        frames = [int(scene.frame_current)]
+
+    res_x = int(scene.render.resolution_x)
+    res_y = int(scene.render.resolution_y)
+    saved_frame, saved_sub = scene.frame_current, scene.frame_subframe
+    rows: list[dict[str, Any]] = []
+    prev_c: np.ndarray | None = None
+    prev_px: tuple[float, float] | None = None
+    max_jump = 0.0
+    max_jump_f = frames[0]
+    min_gap_overall: float | None = None
+    sign_card = None
+    try:
+        for fr in frames:
+            scene.frame_set(fr)
+            dg = bpy_mod.context.evaluated_depsgraph_get()
+            if sign_card is None:
+                sign_card = compute_camera_sign_card(cam)
+            eo = obj.evaluated_get(dg)
+            if obj.type == "MESH":
+                me = eo.to_mesh()
+                nv = len(me.vertices)
+                co = np.empty(nv * 3, dtype=np.float32)
+                me.vertices.foreach_get("co", co)
+                eo.to_mesh_clear()
+                pts_loc = co.reshape((-1, 3)).astype(np.float64)
+                step_v = max(1, len(pts_loc) // 256)
+                pts_s = pts_loc[::step_v]
+                mw = np.array(eo.matrix_world, dtype=np.float64)
+                pts_w = pts_s @ mw[:3, :3].T + mw[:3, 3]
+            else:
+                pts_w = np.array([list(eo.matrix_world.translation)], dtype=np.float64)
+
+            c = pts_w.mean(axis=0)
+            uvs = [project_world_point_uv(scene, cam, p) for p in pts_w]
+            us = [u[0] for u in uvs]
+            vs = [u[1] for u in uvs]
+            uc, vc, zc = project_world_point_uv(scene, cam, c)
+            px, py = uc * res_x, vc * res_y
+            du_px = (px - prev_px[0]) if prev_px is not None else 0.0
+            dv_px = (py - prev_px[1]) if prev_px is not None else 0.0
+            jump = float(np.linalg.norm(c - prev_c)) if prev_c is not None else 0.0
+            if jump > max_jump:
+                max_jump, max_jump_f = jump, fr
+            in_frame = bool((max(us) >= 0.0) and (min(us) <= 1.0) and (max(vs) >= 0.0) and (min(vs) <= 1.0) and zc > 0.0)
+
+            # Raycast visibility sample (up to 32 points)
+            vis_hits = 0
+            ray_pts = pts_w[::max(1, len(pts_w) // 32)]
+            orig = cam.matrix_world.translation
+            for rp in ray_pts:
+                dv = Vector(rp) - orig
+                dlen = dv.length
+                if dlen < 1e-6:
+                    continue
+                hit, _, _, _, hit_ob, _ = scene.ray_cast(dg, orig, dv.normalized(), distance=dlen + 0.05)
+                if (not hit) or (hit_ob == obj):
+                    vis_hits += 1
+
+            row: dict[str, Any] = {
+                "frame": fr,
+                "hide": bool(obj.hide_render),
+                "world_xyz": [round(float(x), 3) for x in c],
+                "uv": [round(uc, 3), round(vc, 3)],
+                "u_range": [round(min(us), 3), round(max(us), 3)],
+                "v_range": [round(min(vs), 3), round(max(vs), 3)],
+                "dpx": [round(du_px, 1), round(dv_px, 1)],
+                "jump": round(jump, 4),
+                "in_frame": in_frame,
+                "vis_ray": f"{vis_hits}/{len(ray_pts)}",
+            }
+
+            if dist_obj is not None and dist_obj.type == "MESH":
+                ed = dist_obj.evaluated_get(dg)
+                md = ed.to_mesh()
+                nvd = len(md.vertices)
+                cod = np.empty(nvd * 3, dtype=np.float32)
+                md.vertices.foreach_get("co", cod)
+                ed.to_mesh_clear()
+                pd_loc = cod.reshape((-1, 3)).astype(np.float64)
+                pd_s = pd_loc[::max(1, len(pd_loc) // 512)]
+                mwd = np.array(ed.matrix_world, dtype=np.float64)
+                pd_w = pd_s @ mwd[:3, :3].T + mwd[:3, 3]
+                p_sub = pts_w[::max(1, len(pts_w) // 64)]
+                d_min = float(np.sqrt(np.sum((pd_w[:, None, :] - p_sub[None, :, :]) ** 2, axis=2).min()))
+                row["dist_to"] = round(d_min, 4)
+                min_gap_overall = d_min if min_gap_overall is None else min(min_gap_overall, d_min)
+
+            rows.append(row)
+            prev_c = c
+            prev_px = (px, py)
+    finally:
+        scene.frame_set(saved_frame, subframe=saved_sub)
+
+    total_du = round((rows[-1]["uv"][0] - rows[0]["uv"][0]) * res_x, 1) if len(rows) >= 2 else 0.0
+    total_dv = round((rows[-1]["uv"][1] - rows[0]["uv"][1]) * res_y, 1) if len(rows) >= 2 else 0.0
+    dir_h = "RIGHT" if total_du > 4.0 else ("LEFT" if total_du < -4.0 else "CENTER")
+    dir_v = "UP" if total_dv > 4.0 else ("DOWN" if total_dv < -4.0 else "LEVEL")
+    return {
+        "mode": "track",
+        "object": obj.name,
+        "dist_to_object": dist_obj.name if dist_obj else None,
+        "camera_sign_card": sign_card,
+        "frames": len(rows),
+        "net_screen_dpx": [total_du, total_dv],
+        "net_screen_dir": f"{dir_v}-{dir_h}",
+        "max_jump": round(max_jump, 4),
+        "max_jump_frame": max_jump_f,
+        "min_dist_to": round(min_gap_overall, 4) if min_gap_overall is not None else None,
+        "rows": rows,
+        "elapsed_sec": round(time.perf_counter() - t0, 3),
+    }

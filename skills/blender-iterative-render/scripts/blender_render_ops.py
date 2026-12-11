@@ -846,63 +846,63 @@ def _run_batched_clip_coordinator(bp: Any, args: argparse.Namespace, blender_bin
             _maybe_flush(force_final=False)
 
         pending = list(frames)
-        while pending:
-            batch = pending[:batch_size]
-            pending = pending[batch_size:]
-            batches_run += 1
-            missing, gpu_fault, reason = _run_recycled_worker_batch(
-                bp, blender_bin, blend_path, batch, png_dir, args,
-                frame_timeout=args.frame_timeout, on_frame_ready=_on_ready, on_worker_started=_on_worker_started,
-            )
-            _maybe_flush(force_final=False)
-            if missing:
-                if not args.recover_oom:
-                    raise RuntimeError(f"Render worker failed on frames {missing[:5]} ({reason})")
-                gpu_recoveries += 1
-                bad_frame, rest_missing = missing[0], missing[1:]
-                print(json.dumps({"event": "worker_fault_recovery", "frame": bad_frame, "reason": reason}), flush=True)
-                # Retry on CUDA + --safe-bvh first (never blindly escalate a cuda fault to optix!)
-                alt_device = "cuda" if args.device != "cpu" else "cpu"
-                still_missing, _, alt_reason = _run_recycled_worker_batch(
-                    bp, blender_bin, blend_path, [bad_frame], png_dir, args,
-                    device_override=alt_device,
-                    safe_bvh_override=True, frame_timeout=args.frame_timeout, on_frame_ready=_on_ready,
-                )
-                if still_missing and args.cpu_fallback and args.device != "cpu":
-                    still_missing, _, cpu_reason = _run_recycled_worker_batch(
-                        bp, blender_bin, blend_path, [bad_frame], png_dir, args,
-                        device_override="cpu", safe_bvh_override=True, frame_timeout=max(args.frame_timeout, 300), on_frame_ready=_on_ready,
-                    )
-                    if still_missing:
-                        raise RuntimeError(f"Frame {bad_frame} failed on GPU ({reason}/{alt_reason}) and CPU ({cpu_reason})")
-                    cpu_fallback_frames.append(bad_frame)
-                elif still_missing:
-                    raise RuntimeError(f"Frame {bad_frame} failed GPU recovery ({reason}/{alt_reason})")
-                if rest_missing:
-                    pending = rest_missing + pending
-                _maybe_flush(force_final=False)
-        _maybe_flush(force_final=True)
-        if published_idx != len(frames) or not final_out.is_file():
-            raise RuntimeError(f"Clip incomplete: published {published_idx}/{len(frames)} frames, output={final_out}")
-        # Verify final video frame count when audio -shortest was used (catches silent video truncation!)
+        keep_recovery = bool(getattr(args, "keep_recovery_frames", False))
+        aborted = True
         audio_truncated = False
         ffprobe_error: str | None = None
-        if args.audio:
-            pr = subprocess.run(
-                ["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(final_out)],
-                capture_output=True, text=True, check=False,
-            )
-            if pr.returncode != 0 or not pr.stdout.strip().isdigit():
-                ffprobe_error = f"ffprobe verification failed (rc={pr.returncode}, out={pr.stdout.strip()!r})"
-            else:
-                nb_pkts = int(pr.stdout.strip())
-                if nb_pkts < len(frames):
-                    audio_truncated = True
-        # Delete source PNG frames ONLY AFTER final publish & verification succeed!
-        if args.delete_frames and (not audio_truncated) and (ffprobe_error is None):
-            for p_del in ready_frame_paths.values():
-                p_del.unlink(missing_ok=True)
-            if recovery_png_dir is not None and recovery_png_dir.is_dir():
+        try:
+            while pending:
+                batch = pending[:batch_size]
+                pending = pending[batch_size:]
+                batches_run += 1
+                missing, gpu_fault, reason = _run_recycled_worker_batch(
+                    bp, blender_bin, blend_path, batch, png_dir, args,
+                    frame_timeout=args.frame_timeout, on_frame_ready=_on_ready, on_worker_started=_on_worker_started,
+                )
+                _maybe_flush(force_final=False)
+                if missing:
+                    if not args.recover_oom:
+                        raise RuntimeError(f"Render worker failed on frames {missing[:5]} ({reason})")
+                    gpu_recoveries += 1
+                    bad_frame, rest_missing = missing[0], missing[1:]
+                    print(json.dumps({"event": "worker_fault_recovery", "frame": bad_frame, "reason": reason}), flush=True)
+                    alt_device = "cuda" if args.device != "cpu" else "cpu"
+                    still_missing, _, alt_reason = _run_recycled_worker_batch(
+                        bp, blender_bin, blend_path, [bad_frame], png_dir, args,
+                        device_override=alt_device,
+                        safe_bvh_override=True, frame_timeout=args.frame_timeout, on_frame_ready=_on_ready,
+                    )
+                    if still_missing and args.cpu_fallback and args.device != "cpu":
+                        still_missing, _, cpu_reason = _run_recycled_worker_batch(
+                            bp, blender_bin, blend_path, [bad_frame], png_dir, args,
+                            device_override="cpu", safe_bvh_override=True, frame_timeout=max(args.frame_timeout, 300), on_frame_ready=_on_ready,
+                        )
+                        if still_missing:
+                            raise RuntimeError(f"Frame {bad_frame} failed on GPU ({reason}/{alt_reason}) and CPU ({cpu_reason})")
+                        cpu_fallback_frames.append(bad_frame)
+                    elif still_missing:
+                        raise RuntimeError(f"Frame {bad_frame} failed GPU recovery ({reason}/{alt_reason})")
+                    if rest_missing:
+                        pending = rest_missing + pending
+                    _maybe_flush(force_final=False)
+            _maybe_flush(force_final=True)
+            if published_idx != len(frames) or not final_out.is_file():
+                raise RuntimeError(f"Clip incomplete: published {published_idx}/{len(frames)} frames, output={final_out}")
+            if args.audio:
+                pr = subprocess.run(
+                    ["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(final_out)],
+                    capture_output=True, text=True, check=False,
+                )
+                if pr.returncode != 0 or not pr.stdout.strip().isdigit():
+                    ffprobe_error = f"ffprobe verification failed (rc={pr.returncode}, out={pr.stdout.strip()!r})"
+                else:
+                    nb_pkts = int(pr.stdout.strip())
+                    if nb_pkts < len(frames):
+                        audio_truncated = True
+            aborted = False
+        finally:
+            should_clean = args.delete_frames and (not keep_recovery) and (aborted or ((not audio_truncated) and (ffprobe_error is None)))
+            if should_clean and recovery_png_dir is not None and recovery_png_dir.is_dir():
                 shutil.rmtree(recovery_png_dir, ignore_errors=True)
                 recovery_png_dir = None
 
@@ -1345,23 +1345,198 @@ def _apply_choice_variant(bpy_mod: Any, variant: dict[str, Any]):
     return lambda: [fn() for fn in reversed(undos)]
 
 
-def _hstack_labelled_videos(clips: list[tuple[str, Path]], out_mp4: Path) -> None:
+def _hstack_labelled_videos(
+    clips: list[tuple[str, Path]],
+    out_mp4: Path,
+    audio_path: Path | None = None,
+    audio_start_sec: float = 0.0,
+    audio_dur_sec: float | None = None,
+) -> None:
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    if len(clips) == 1:
-        shutil.copy2(clips[0][1], out_mp4)
-        return
     cmd = ["ffmpeg", "-v", "error", "-y"]
     for _, p in clips:
         cmd += ["-i", str(p)]
+    audio_idx: int | None = None
+    if audio_path is not None and audio_path.is_file():
+        audio_idx = len(clips)
+        if audio_start_sec > 0.0:
+            cmd += ["-ss", f"{audio_start_sec:.4f}"]
+        if audio_dur_sec is not None and audio_dur_sec > 0.0:
+            cmd += ["-t", f"{audio_dur_sec:.4f}"]
+        cmd += ["-i", str(audio_path)]
     filt_parts, labels = [], []
     for i, (lbl, _) in enumerate(clips):
-        safe_lbl = lbl.replace(":", " ").replace("'", "").replace("\\", "")[:32]
-        filt_parts.append(f"[{i}:v]pad=ceil(iw/2)*2:ceil(ih/2)*2,drawbox=x=0:y=0:w=iw:h=26:color=black@0.72:t=fill,drawtext=text='{safe_lbl}':fontcolor=white:fontsize=16:x=8:y=5[v{i}]")
+        safe_lbl = lbl.replace(":", " ").replace("'", "").replace("\\", "")[:48]
+        color = "0x88ff88" if i == len(clips) - 1 and len(clips) == 2 else "white"
+        filt_parts.append(
+            f"[{i}:v]pad=ceil(iw/2)*2:ceil(ih/2)*2,"
+            f"drawbox=x=0:y=0:w=iw:h=40:color=black@0.68:t=fill,"
+            f"drawtext=text='{safe_lbl}':fontcolor={color}:fontsize=22:x=14:y=9[v{i}]"
+        )
         labels.append(f"[v{i}]")
-    filt_parts.append("".join(labels) + f"hstack=inputs={len(clips)}[outv]")
-    res = subprocess.run(cmd + ["-filter_complex", ";".join(filt_parts), "-map", "[outv]", "-c:v", "libx264", "-crf", "20", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4)], capture_output=True, text=True, check=False)
+    if len(clips) == 1:
+        v_map = "[v0]"
+    else:
+        filt_parts.append("".join(labels) + f"hstack=inputs={len(clips)}[outv]")
+        v_map = "[outv]"
+    enc = ["-map", v_map]
+    if audio_idx is not None:
+        enc += ["-map", f"{audio_idx}:a", "-c:a", "aac", "-b:a", "160k", "-shortest"]
+    enc += ["-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4)]
+    res = subprocess.run(cmd + ["-filter_complex", ";".join(filt_parts)] + enc, capture_output=True, text=True, check=False)
     if res.returncode != 0:
-        subprocess.run(cmd + ["-filter_complex", f"hstack=inputs={len(clips)}", "-c:v", "libx264", "-crf", "20", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4)], check=True)
+        # Fallback without drawtext (in case fontconfig is missing on headless Linux)
+        fb = [f"[{i}:v]pad=ceil(iw/2)*2:ceil(ih/2)*2[v{i}]" for i in range(len(clips))]
+        if len(clips) > 1:
+            fb.append("".join(f"[v{i}]" for i in range(len(clips))) + f"hstack=inputs={len(clips)}[outv]")
+        subprocess.run(cmd + ["-filter_complex", ";".join(fb)] + enc, check=True)
+
+
+def _render_fast_engine_clip(
+    bp: Any,
+    blender_bin: str,
+    blend_path: Path,
+    start_f: int,
+    end_f: int,
+    step: int,
+    scale: int,
+    engine: str,
+    out_mp4: Path,
+    fps_override: float | None = None,
+) -> float:
+    """Fast single-process Workbench or EEVEE motion-check render (10-25 s for 60 frames)."""
+    with tempfile.TemporaryDirectory(prefix=f"ab_{engine}_") as td:
+        tdir = Path(td)
+        worker_py = tdir / "fast_worker.py"
+        worker_py.write_text(
+            "import bpy, json, sys\n"
+            "from pathlib import Path\n"
+            "cfg = json.loads(sys.argv[sys.argv.index('--') + 1])\n"
+            "sc = bpy.context.scene\n"
+            "eng = cfg['engine']\n"
+            "if eng == 'workbench':\n"
+            "    sc.render.engine = 'BLENDER_WORKBENCH'\n"
+            "    sc.display.shading.light = 'MATCAP'\n"
+            "    sc.display.shading.color_type = 'MATERIAL'\n"
+            "    sc.display.shading.show_cavity = True\n"
+            "else:\n"
+            "    for cand in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT'):\n"
+            "        try:\n"
+            "            sc.render.engine = cand; break\n"
+            "        except Exception:\n"
+            "            pass\n"
+            "    if hasattr(sc, 'eevee') and hasattr(sc.eevee, 'taa_render_samples'):\n"
+            "        sc.eevee.taa_render_samples = int(cfg.get('eevee_samples', 8))\n"
+            "sc.render.resolution_percentage = int(cfg['scale'])\n"
+            "sc.render.image_settings.file_format = 'PNG'\n"
+            "sc.render.image_settings.color_mode = 'RGB'\n"
+            "fps = float(sc.render.fps) / max(float(sc.render.fps_base), 1e-6)\n"
+            "out_d = Path(cfg['out_dir'])\n"
+            "for fr in range(int(cfg['start']), int(cfg['end']) + 1, int(cfg['step'])):\n"
+            "    sc.frame_set(fr)\n"
+            "    sc.render.filepath = str(out_d / f'{fr:05d}.png')\n"
+            "    bpy.ops.render.render(write_still=True)\n"
+            "print('__AB_FPS__:' + str(fps), flush=True)\n",
+            encoding="utf-8",
+        )
+        cfg = {
+            "engine": engine,
+            "start": int(start_f),
+            "end": int(end_f),
+            "step": max(1, int(step)),
+            "scale": int(scale),
+            "eevee_samples": 8,
+            "out_dir": str(tdir),
+        }
+        res = subprocess.run(
+            [blender_bin, "--factory-startup", "-b", str(blend_path), "--python", str(worker_py), "--", json.dumps(cfg)],
+            capture_output=True, text=True, check=False,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"Fast {engine} render failed (rc={res.returncode}):\n{(res.stderr or res.stdout)[-1200:]}")
+        fps = float(fps_override or 24.0)
+        for ln in res.stdout.splitlines():
+            if ln.startswith("__AB_FPS__:"):
+                try:
+                    fps = float(ln.split(":", 1)[1].strip())
+                except ValueError:
+                    pass
+        pngs = sorted(tdir.glob("*.png"))
+        if not pngs:
+            raise RuntimeError(f"Fast {engine} render produced 0 PNGs")
+        _encode_video_chunk([str(p) for p in pngs], out_mp4, fps / max(1, int(step)), fast=False)
+        return fps
+
+
+def cmd_ab_clip(bp: Any, args: argparse.Namespace) -> int:
+    """One-command labelled side-by-side comparison clip (--engine eevee|workbench|cycles) with cached prev support."""
+    t0 = time.perf_counter()
+    if not args.range or "-" not in str(args.range):
+        raise ValueError("ab-clip requires --range START-END")
+    lo_s, hi_s = str(args.range).split("-", 1)
+    start_f, end_f = int(lo_s), int(hi_s)
+    step = max(1, int(getattr(args, "step", 1) or 1))
+    engine = str(getattr(args, "engine", "eevee") or "eevee").lower()
+    scale = int(getattr(args, "scale", 100 if engine == "cycles" else 70) or 100)
+    blender_bin = bp.find_blender_executable(getattr(args, "blender", None))
+    out_mp4 = Path(args.out).resolve()
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    audio_p = Path(args.audio).resolve() if getattr(args, "audio", None) else None
+    fps_eff = float(getattr(args, "fps", 24.0) or 24.0)
+
+    def _obtain_side(src_str: str, dest_mp4: Path, save_cache_str: str | None = None) -> Path:
+        p = Path(src_str).resolve()
+        if not p.is_file():
+            raise FileNotFoundError(f"ab-clip input not found: {p}")
+        if p.suffix.lower() in (".mp4", ".mov", ".mkv", ".webm"):
+            return p
+        if engine in ("eevee", "workbench"):
+            nonlocal fps_eff
+            fps_eff = _render_fast_engine_clip(bp, blender_bin, p, start_f, end_f, step, scale, engine, dest_mp4, fps_eff)
+        else:
+            clip_args = argparse.Namespace(
+                blend=str(p), blender=blender_bin, range=f"{start_f}-{end_f}", step=step,
+                fps=fps_eff, scale=scale, samples=int(getattr(args, "samples", 4) or 4),
+                fast=True, device=str(getattr(args, "device", "cuda") or "cuda"),
+                safe_bvh=True, batch_frames=int(getattr(args, "batch_frames", 12) or 12),
+                delete_frames=True, keep_recovery_frames=False, recover_oom=True, cpu_fallback=True,
+                frame_timeout=180, clip_out=str(dest_mp4), out=None, audio=None,
+                flush_every=12, verbose=False, json_out=False,
+            )
+            rc = cmd_clip(bp, clip_args)
+            if rc != 0:
+                raise RuntimeError(f"Cycles side render failed for {p} (rc={rc})")
+        if save_cache_str:
+            cp = Path(save_cache_str).resolve()
+            cp.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(dest_mp4, cp)
+        return dest_mp4
+
+    with tempfile.TemporaryDirectory(prefix="ab_clip_stack_") as td:
+        troot = Path(td)
+        clips: list[tuple[str, Path]] = []
+        if getattr(args, "prev", None):
+            prev_mp4 = _obtain_side(args.prev, troot / "prev.mp4")
+            clips.append((str(getattr(args, "prev_label", "BEFORE") or "BEFORE"), prev_mp4))
+        new_mp4 = _obtain_side(args.new, troot / "new.mp4", save_cache_str=getattr(args, "save_new", None))
+        clips.append((str(getattr(args, "new_label", "AFTER") or "AFTER"), new_mp4))
+
+        n_frames = len(range(start_f, end_f + 1, step))
+        aud_start = max(0.0, (start_f - 1) / fps_eff)
+        aud_dur = n_frames / (fps_eff / step)
+        _hstack_labelled_videos(clips, out_mp4, audio_path=audio_p, audio_start_sec=aud_start, audio_dur_sec=aud_dur)
+
+    bp._emit_result({
+        "mode": "ab-clip",
+        "engine": engine,
+        "range": f"{start_f}-{end_f}",
+        "step": step,
+        "scale": scale,
+        "sides": [lbl for lbl, _ in clips],
+        "out": str(out_mp4),
+        "elapsed_sec": round(time.perf_counter() - t0, 3),
+    })
+    return 0
 
 
 def cmd_choice_sheet(bp: Any, args: argparse.Namespace) -> int:
