@@ -13,14 +13,7 @@ tool requirements.
 
 ## Connection and scope
 
-The titstack default configuration starts the server with read and write roots
-set to its startup directory. Install the CLI, rerun the titstack installer to
-link this skill and refresh configuration, then restart Codex. No profile is
-needed for ordinary CLI or desktop sessions. The optional
-`codex --profile photocraft` makes a missing server a startup error. For another client,
-configure `photocraft-cli mcp --automation-read-root <artwork-directory>
---automation-write-root <artwork-directory>` using that client's MCP settings.
-Use paths within the granted roots; do not broaden them to bypass a denial.
+Configure `photocraft-cli mcp --automation-read-root <artwork-directory> --automation-write-root <artwork-directory>` in the client's MCP settings (by default the server uses its startup directory as the read/write root). Use paths within the granted roots; do not broaden them to bypass a denial.
 
 If the connection is unavailable, explain the missing setup before using an
 alternative. Do not silently replace the MCP workflow with shell image edits.
@@ -55,8 +48,6 @@ PhotoCraft for supported assembly, finishing, and export operations.
 
 ## Image constraints
 
-- For YouTube thumbnails, also use `youtube-thumbnail` for composition and
-  visual acceptance criteria.
 - Preserve supplied people as original pixels when identity preservation is
   required. Use separate generated backgrounds or objects and non-generative
   compositing; do not pass the person through generative edits.

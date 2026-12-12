@@ -14,9 +14,9 @@ Use this skill when standard search/fetch (`exa` / `parallel`) misses replies, f
 | :--- | :--- | :--- |
 | **YouTube** | `yt-dlp --skip-download --write-subs --write-auto-subs --sub-lang en` or `--dump-json` (installed). For study/learning goals, use `learn-from-video`. | `yt-dlp --write-comments --skip-download` for top comments. |
 | **Docs, articles & public forums (e.g. NTLite)** | Try shared `parallel` `web_fetch` (objective-filtered) or `exa` `web_fetch_exa` first. For full verbatim Markdown: `curl -sL "https://r.jina.ai/<URL>"`. | Install/run `defuddle` or `scrapling` on demand (see below), or `crawl4ai_cli.py scrape "<URL>"`. |
-| **X / Twitter** | Single post/quote JSON in ~0.4s: `curl -sL "https://api.fxtwitter.com/<user>/status/<id>"`. | Public replies/threads: `python -B <skill_dir>/scripts/crawl4ai_cli.py scrape "<URL>"` or `run-tool x-tweet-replies` (0.1–0.5 credits). Auth-walled timelines/feeds: signed-in Chrome via Codex `node_repl`. |
-| **Instagram** | `python -B <skill_dir>/scripts/crawl4ai_cli.py scrape "<URL>"` for public profile/post Markdown (0.05–0.1 credits); `gallery-dl` (installed) for media. | Login-walled pages or interactive browsing: signed-in local Chrome via Codex `node_repl`. |
-| **Reddit** | Anonymous endpoints/MCPs (`.json`, `.rss`, Exa, Jina, Parallel, Crawl4AI standard proxy) return 403/empty. Route ad-hoc reads directly to signed-in local Chrome via Codex `node_repl`. | Only use `crawl4ai_cli.py scrape "<URL>" --proxy extra` when the user explicitly wants headless residential-proxy scraping (4x credit cost). |
+| **X / Twitter** | Single post/quote JSON in ~0.4s: `curl -sL "https://api.fxtwitter.com/<user>/status/<id>"`. | Public replies/threads: `python -B <skill_dir>/scripts/crawl4ai_cli.py scrape "<URL>"` or `run-tool x-tweet-replies` (0.1–0.5 credits). Auth-walled timelines/feeds: signed-in local Chrome via `chrome-devtools` CLI. |
+| **Instagram** | `python -B <skill_dir>/scripts/crawl4ai_cli.py scrape "<URL>"` for public profile/post Markdown (0.05–0.1 credits); `gallery-dl` (installed) for media. | Login-walled pages or interactive browsing: signed-in local Chrome via `chrome-devtools` CLI. |
+| **Reddit** | Anonymous endpoints/MCPs (`.json`, `.rss`, Exa, Jina, Parallel, Crawl4AI standard proxy) return 403/empty. Route ad-hoc reads directly to signed-in local Chrome via `chrome-devtools` CLI. | Only use `crawl4ai_cli.py scrape "<URL>" --proxy extra` when the user explicitly wants headless residential-proxy scraping (4x credit cost). |
 
 ## Install-on-Demand Forum & Article CLIs
 

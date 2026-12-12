@@ -8,7 +8,7 @@ Lean personal skill and agent instruction repository, wired directly into local 
 - `skills/<name>/SKILL.md` — Reusable workflow skills shared across hosts.
 - `skills-codex/<name>/SKILL.md`, `skills-antigravity/<name>/SKILL.md` — Optional harness-exclusive skills (created only when needed).
 - `overrides/<harness>.md` — Harness-specific operational guardrails (`antigravity.md`, `codex.md`).
-- `mcps.json` & `tools/sync_codex_mcps.py` — Shared MCP server manifest (`exa`, `parallel`), safely synced into `~/.codex/config.toml` by `setup-links.ps1` while preserving Codex-only entries; mirror shared entries into T3 Code via `t3_mcp_server_update`.
+- `mcps.json` & `tools/sync_codex_mcps.py` — Shared MCP server manifest (`exa`, `parallel`, `learnharness`), safely synced into `~/.codex/config.toml` by `setup-links.ps1` while preserving Codex-only entries; mirror shared entries into T3 Code via `t3_mcp_server_update`.
 - `tools/codex_workspace_mcp.py` — Codex-only gap adapter for Codex Cloud environment creation/publication, ChatGPT project creation, durable cloud threads, and private cloud-file export; runs on system Python 3.12 + `~/.local/share/codex-workspace-mcp/deps` with auto-resolved `codex.exe` (no repo `.venv`).
 - `setup-links.ps1` — Idempotent Windows script that wires:
   - `~/.agents/skills` -> `skills/` (NTFS junction)

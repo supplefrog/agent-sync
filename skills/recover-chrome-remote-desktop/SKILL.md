@@ -1,6 +1,6 @@
 ---
 name: recover-chrome-remote-desktop
-description: Diagnose and restore an authorized Windows Chrome Remote Desktop host that disappeared, shows offline, or is stuck on Starting host. Use when Codex needs to inspect the local chromoting service, start it from an elevated shell when required, finish legitimate CRD host setup, and verify that the device is visible online.
+description: Diagnose and restore an authorized Windows Chrome Remote Desktop host that disappeared, shows offline, or is stuck on Starting host. Use when inspecting the local chromoting service, starting it from an elevated shell when required, finishing legitimate CRD host setup, and verifying that the device is visible online.
 ---
 
 # Recover Chrome Remote Desktop
@@ -24,7 +24,7 @@ Recover the installed CRD host through the Windows service first, then verify th
    }
    ```
 
-   Stop if `IsAdmin` is false. Ask the user to reopen Codex with **Run as administrator**. Never attempt a UAC bypass or automate a UAC consent prompt.
+   Stop if `IsAdmin` is false. Ask the user to reopen the agent or terminal with **Run as administrator**. Never attempt a UAC bypass or automate a UAC consent prompt.
 
 2. Inspect the installed host without printing the contents of `host.json`, which can contain sensitive host credentials:
 
@@ -65,7 +65,7 @@ Recover the installed CRD host through the Windows service first, then verify th
 
    Check that the binary reported by `sc.exe qc` and the host-config file exist. Do not delete, replace, or display the config. Do not reinstall CRD unless the service or binary is missing or event evidence identifies a broken installation; obtain confirmation before reinstalling because it may require enrolling the host again.
 
-5. Open `https://remotedesktop.google.com/access/` in the user's existing signed-in local Chrome profile (via Codex's `node_repl` browser-use plugin). Verify all of the following:
+5. Open `https://remotedesktop.google.com/access/` in the user's existing signed-in local Chrome profile (via the `chrome-devtools` CLI skill). Verify all of the following:
 
    - The expected Google account is active.
    - The local device appears under remote access.
@@ -80,8 +80,3 @@ Recover the installed CRD host through the Windows service first, then verify th
 ## Alternate path boundary
 
 If CRD remains unavailable, inspect already installed remote-access paths such as Tailscale or OpenSSH only when the user requests or approves that fallback investigation. Do not enable a new listener, change firewall exposure, or alter remote-access credentials without explicit user authorization. Never bypass Windows elevation or consent controls.
-
-## Validation cases
-
-- Trigger: `My PC disappeared from Chrome Remote Desktop. Codex is running as administrator; restore it and verify it is online.`
-- Near miss: `Diagnose why Microsoft Remote Desktop cannot connect to my office server.` This is not a Chrome Remote Desktop host-recovery task.

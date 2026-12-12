@@ -26,7 +26,7 @@ The commands below use POSIX shell syntax. On Windows, read [Windows commands](r
 - Batch independent probes when useful, with bounded output. Keep dependency checks, extraction and evidence-dependent follow-ups ordered.
 - Save raw command output with the input SHA-256, tool/version and command. Cite file:line, byte offset or symbol for observations, distinguish inference and unknowns, and preserve truncation/search boundaries. Static reading is not observed execution. Existing REA bundles remain historical evidence; direct tools do not create REA Evidence IDs.
 - If a tool is missing, use a suitable available fallback or provision only the task-required dependency on the selected host within authorization. Missing evidence remains unresolved; do not install the entire tool list.
-- Turns cost more than bytes. Aim for 2â€“4 tool calls: one batched recon call, one or two targeted slices, then answer. Stop when every item you were asked has evidence. Do not re-verify what you already saw.
+- Turns cost more than bytes. Aim for 2–4 tool calls: one batched recon call, one or two targeted slices, then answer. Stop when every item you were asked has evidence. Do not re-verify what you already saw.
 
 ## First move: one call each, paste and run
 Native (Mach-O):
@@ -74,4 +74,4 @@ Go: `go version -m T` alone usually answers the question.
 - Rebuilding: write the minimal reimplementation, then test it against the original (same inputs, same outputs).
 
 ## Dependencies (only as needed)
-`brew install jadx apktool radare2 binwalk wabt wireshark ghidra` Â· `npm i -g @electron/asar` Â· `dotnet tool install -g ilspycmd` Â· `cargo install cargo-audit`.
+`brew install jadx apktool radare2 binwalk wabt wireshark ghidra` · `npm i -g @electron/asar` · `dotnet tool install -g ilspycmd` · `cargo install cargo-audit`.
