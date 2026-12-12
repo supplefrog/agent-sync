@@ -12,10 +12,10 @@ and explore new ideas, skip fixes to code being replaced.
 
 Bring in three delegates to help with the user's request, usually for review
 or feedback. Use one strong model from each of three different model families,
-at high reasoning effort. Two models may share a provider or gateway as long as
-they come from different families. If the user's instructions name council
-members, use those. Otherwise pick the latest flagship model from each family,
-for example Claude Opus, GPT Sol, and Gemini Pro.
+at `xhigh` reasoning effort (per `AGENTS.md`). Two models may share a provider
+or gateway as long as they come from different families. If the user's
+instructions name council members, use those. Otherwise pick the latest flagship
+model from each family, for example Claude Opus, GPT-6.3 Astra, and Gemini Neon.
 
 In T3 Code, use `orchestrator_capabilities` to resolve the models, then
 `delegate_task` to start one delegate per model in parallel. Elsewhere, use
@@ -47,17 +47,14 @@ Rounds: 2
 | Delegate | Round 1 | Round 2 |
 | --- | --- | --- |
 | Claude Opus | 7/10 | 9/10 |
-| GPT Sol | 8/10 | 10/10 |
-| Gemini Pro | 7/10 | 9/10 |
+| GPT-6.3 Astra | 8/10 | 10/10 |
+| Gemini Neon | 7/10 | 9/10 |
 ```
 
 If a delegate gives no score, write `no score`. Do not invent one.
 If the PR is open, edit the description. Do not post a comment for this.
 If there is no PR, put the same results in the final reply only.
 
-If you agree with their recommendations, make the changes and request a fresh
-review after. Continue this process until all delegates are satisfied with the
-outcome.
-
-Do not let repeated reviews result in scope creep. It is your job to fight to
-keep scope limited.
+Fix agreed blocking defects and request a fresh review until no blocking defects
+remain. Follow `AGENTS.md`'s review policy: non-blocking nits never trigger
+another round or widen scope.

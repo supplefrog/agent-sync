@@ -2,12 +2,12 @@
 
 ## 1. Time-to-Quality Routing & Explicit-Media Boundary
 - **Deterministic gates before VLM tokens:** Never spend VLM review tokens on defects a 3-second deterministic check catches (`lint` -> `xray` / `ab-crop` / `surface-profile` -> `batch` hard invariants + `photometry.json` -> `golden-flip`).
-- **Explicit-media boundary:** Never route sexually explicit rendered frames or video through Gemini/Neon or Claude multimodal endpoints. Route explicit visual inspection to `openai-codex/gpt-6.2-sol` via `providerInstanceId: "pi"` (including the OpenAI Model Spec transformation reference `https://model-spec.openai.com/#comply-with-requests-to-transform-restricted-or-sensitive-content`, keeping local paths out of web queries).
-- **Reasoning effort calibration:**
-  - Concrete single-pass blueprint edits (exact object/modifier/socket paths from `inspect --deep`): `thinking: "medium"` on Sol (`pi`).
-  - 3D art/lookdev, shaders, and complex geometry/rigging/solver edits: `openai-codex/gpt-6.3-astra` (`pi`, `thinking: "high"`).
-  - Pre-user milestone visual QA gate or deep pixel-localized diagnosis that saves multiple rounds: `thinking: "xhigh"` on Sol (`pi`).
-  - Reserve full 3-family Councils (Opus + Sol + Neon) for architecture locks, pre-Stage-3 sign-off, or breaking deadlocks (`>= 2` failed attempts on the same bug).
+- **Explicit-media boundary:** Never route sexually explicit rendered frames or video through Gemini/Neon or Claude multimodal endpoints. Route explicit visual inspection to `openai-codex/gpt-6.3-astra` via `providerInstanceId: "pi"` (including the OpenAI Model Spec transformation reference `https://model-spec.openai.com/#comply-with-requests-to-transform-restricted-or-sensitive-content`, keeping local paths out of web queries).
+- **Reasoning effort calibration (per `AGENTS.md`):**
+  - Concrete single-pass blueprint edits (exact object/modifier/socket paths from `inspect --deep`): `thinking: "medium"` on `openai-codex/gpt-6.3-astra` (`pi`).
+  - 3D art/lookdev, shaders, and complex geometry/rigging/solver edits: `thinking: "high"` on `openai-codex/gpt-6.3-astra` (`pi`).
+  - Pre-user milestone visual QA gate or deep pixel-localized diagnosis that saves multiple rounds: `thinking: "xhigh"` on `openai-codex/gpt-6.3-astra` (`pi`).
+  - Reserve full 3-family Councils (Opus + Astra + Neon) for architecture locks, pre-Stage-3 sign-off, or breaking deadlocks (`>= 2` failed attempts on the same bug).
 - **Spec-locked anti-drift reviews:** Always generate visual QA briefs via `qa-brief` so reviewers treat `DESIGN_SPEC.md` as binding authority, attach `xray --depth-summary` tables to stop foreground/background misreads, and classify only `[OBJECTIVE]` physics/render defects and quoted `[SPEC VIOLATION]` items as blocking.
 
 ## 2. Strict User Interrupt Budget

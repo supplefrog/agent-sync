@@ -1,6 +1,6 @@
 # Codex Model Overrides
 
-Guardrails for OpenAI Codex models (`codex` / `Sol`):
+Guardrails for OpenAI Codex models (`codex` / `GPT-6.3 Astra`):
 
 - **Verification & rigor:** Verify every claim, fix, and build with actual command or test output before reporting completion; cite only observed paths, symbols, and outputs, and optimize for total system cost over local patches.
 - **Use Git, not backups:** Never create `.bak` copies or duplicate project folders before editing. Stage and commit cleanly to Git, and push personal repos without prompting per step or inventing sync blockers.
