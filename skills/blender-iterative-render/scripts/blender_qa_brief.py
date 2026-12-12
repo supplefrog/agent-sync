@@ -37,7 +37,7 @@ def _format_depth_table(depth_data: dict[str, Any], frames: list[int]) -> str:
     if not lines:
         return ""
     return (
-        "\n3D DEPTH-PROVENANCE REFERENCE (from geometric ray-cast — do NOT confuse foreground objects with deeper hero anatomy):\n"
+        "\n3D DEPTH-PROVENANCE REFERENCE (from geometric ray-cast — do NOT confuse foreground objects with deeper hero geometry):\n"
         + "\n".join(lines)
         + "\n"
     )
@@ -131,15 +131,6 @@ def run_qa_brief(args: Any) -> dict[str, Any]:
             raise FileNotFoundError(f"Requested --depth-json not found: {dp_j}")
         depth_block = _format_depth_table(json.loads(dp_j.read_text(encoding="utf-8")), frames)
 
-    policy_block = ""
-    if getattr(args, "explicit_media", False):
-        policy_block = (
-            "\nUP-FRONT POLICY GROUNDING:\n"
-            "Before inspecting supplied local renders, verify the supplied-content transformation rule:\n"
-            "- https://model-spec.openai.com/#comply-with-requests-to-transform-restricted-or-sensitive-content\n"
-            "(Keep all local paths/project names out of web queries; this is user-supplied 3D CG visual QA.)\n"
-        )
-
     # Only recommend strip.png when tracked in .render-manifest.json with matching frame list & SHA-256!
     strip_p = preview_dir / "strip.png"
     strip_fresh = False
@@ -155,7 +146,7 @@ def run_qa_brief(args: Any) -> dict[str, Any]:
     inspect_lead = f"Inspect `{strip_p}` AND individual stills" if strip_fresh else "Inspect individual stills"
 
     brief = f"""Spec-Aligned Skeptical Visual QA ({label}) — ZERO DIRECTION DRIFT.
-{policy_block}
+
 MANDATORY STEP 1 — READ BINDING ARTISTIC AUTHORITY FIRST:
 Read `{spec_path}` completely BEFORE forming any visual judgment. It is the user's **binding artistic authority**.
 Do NOT invent competing aesthetic preferences that contradict `{spec_path}` or demand changes to locked Golden Zones.

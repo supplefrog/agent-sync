@@ -21,8 +21,8 @@ Never burn a multi-minute rebuild guessing why a pixel looks wrong. Run `< 10 s`
    - Renders `base`, transmissive-safe `clay` (automatically skips transparent/alpha/transmissive films so they don't turn into opaque gray walls), plus any repeatable `--hide`, `--noshadow`, and `--nolight` toggles in **one** fixed-seed Cycles launch (`--compositor off` by default), muting matching F-curves cleanly during each variant.
    - Ranks variants by ROI mean/p95 RGB delta vs `base` and emits `top_suspect` + a labelled comparison strip:
      ```powershell
-     python "<skill>/scripts/blender_preview.py" ab-crop --blend staging.blend --frame 1051 --at 214,224 --pad 64 `
-       --noshadow "*External Laying*" --hide "*bubble film*" --nolight "Cave*" --strip preview/ab_f1051.png
+     python "<skill>/scripts/blender_preview.py" ab-crop --blend staging.blend --frame 120 --at 214,224 --pad 64 `
+       --noshadow "*OuterShell*" --hide "*GlassFilm*" --nolight "Fill*" --strip preview/ab_f120.png
      ```
 
 3. **`surface-profile` (~3 s) — Axial Slope, Crease & Collapsed-Vertex Probe:**

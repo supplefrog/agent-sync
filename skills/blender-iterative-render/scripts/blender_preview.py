@@ -2015,7 +2015,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_qa.add_argument("--audit-json", default="")
     p_qa.add_argument("--depth-json", default="")
     p_qa.add_argument("--notes", default="")
-    p_qa.add_argument("--explicit-media", action="store_true")
     p_qa.add_argument("--allow-stale", action="store_true")
     p_qa.add_argument("--allow-no-spec", action="store_true")
     p_qa.add_argument("--allow-no-blend", action="store_true")

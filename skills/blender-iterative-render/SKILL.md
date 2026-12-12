@@ -2,12 +2,9 @@
 name: blender-iterative-render
 description: >-
   Use whenever creating, editing, troubleshooting, auditing, or rendering
-  Blender (.blend) scenes—especially lighting, shader, camera, Geometry Nodes,
-  mesh, or animation tweaks, regression checks against prior or original
-  baselines, pixel-level diagnostic probes, lookdev parameter sweeps, interactive
-  light-group relighting, or full-film Cycles pipelines. Enforces a lean
-  workspace, probe-before-rebuilding diagnostics, modular single-owner patch
-  parity, phase-isolated single-session audits, and VRAM-safe GPU rendering.
+  Blender (.blend) scenes—lighting, shaders, cameras, Geometry Nodes, meshes,
+  animation tweaks, baseline regression checks, pixel diagnostics, lookdev
+  sweeps, light-group relighting, or Cycles pipelines.
 ---
 
 # Blender Iterative Render
@@ -50,7 +47,7 @@ Read sibling references only when needed:
 - **Milestone gates (`batch`, `diff-audit`, `golden-flip`, `relight`, `choice-sheet`, `qa-brief`):** [references/diagnostics-and-gates.md](references/diagnostics-and-gates.md)
 - **Modular pipelines, per-stage cache hashes & dirty-frame patching:** [references/architecture-template.md](references/architecture-template.md)
 - **Blender 5.x API & Cycles GPU traps:** [references/blender-5x-api.md](references/blender-5x-api.md)
-- **Model routing, explicit-media boundary & 4-phase film gate:** [references/production-phases.md](references/production-phases.md)
+- **Model routing & 4-phase film gate:** [references/production-phases.md](references/production-phases.md)
 
 ## 2. Non-Negotiable Invariants
 

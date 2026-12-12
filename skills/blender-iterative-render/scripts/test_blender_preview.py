@@ -146,7 +146,7 @@ def test_2_golden_flip_manifest_oom_and_qa_brief() -> None:
 
         qa_rep = blender_qa_brief.run_qa_brief(SimpleNamespace(
             spec=str(spec_p), preview_dir=str(pdir), blend=str(fake_blend), frames="15",
-            label="Test", audit_json="", depth_json="", notes="", explicit_media=False, allow_stale=False, out="",
+            label="Test", audit_json="", depth_json="", notes="", allow_stale=False, out="",
         ))
         assert not qa_rep["passed"], f"Replaced candidate PNG passed qa-brief: {qa_rep}"
 
@@ -188,26 +188,26 @@ def test_2_golden_flip_manifest_oom_and_qa_brief() -> None:
         _make_png(pdir / "strip.png", (1, 2, 3))
         qa_untracked = blender_qa_brief.run_qa_brief(SimpleNamespace(
             spec=str(spec_p), preview_dir=str(pdir), blend=str(fake_blend), frames="15,30",
-            label="Test", audit_json="", depth_json="", notes="", explicit_media=False, allow_stale=False, out="",
+            label="Test", audit_json="", depth_json="", notes="", allow_stale=False, out="",
         ))
         assert qa_untracked["passed"] and (not qa_untracked["strip_fresh"]), f"Untracked strip.png reported fresh: {qa_untracked}"
         blender_preview._record_strip_in_manifest(pdir, pdir / "strip.png", [15, 30])
         qa_tracked = blender_qa_brief.run_qa_brief(SimpleNamespace(
             spec=str(spec_p), preview_dir=str(pdir), blend=str(fake_blend), frames="15,30",
-            label="Test", audit_json="", depth_json="", notes="", explicit_media=False, allow_stale=False, out="",
+            label="Test", audit_json="", depth_json="", notes="", allow_stale=False, out="",
         ))
         assert qa_tracked["passed"] and qa_tracked["strip_fresh"], f"Tracked strip.png not reported fresh: {qa_tracked}"
 
         # 2g. qa-brief MUST fail on missing DESIGN_SPEC.md and missing live blend!
         qa_nospec = blender_qa_brief.run_qa_brief(SimpleNamespace(
             spec=str(root / "NO_SUCH_SPEC.md"), preview_dir=str(pdir), blend=str(fake_blend), frames="15",
-            label="Test", audit_json="", depth_json="", notes="", explicit_media=False, allow_stale=False, out="",
+            label="Test", audit_json="", depth_json="", notes="", allow_stale=False, out="",
         ))
         assert not qa_nospec["passed"], "qa-brief passed with missing DESIGN_SPEC.md"
 
         qa_ok = blender_qa_brief.run_qa_brief(SimpleNamespace(
             spec=str(spec_p), preview_dir=str(pdir), blend=str(fake_blend), frames="15,30",
-            label="Test", audit_json="", depth_json="", notes="", explicit_media=False, allow_stale=False, out="",
+            label="Test", audit_json="", depth_json="", notes="", allow_stale=False, out="",
         ))
         assert qa_ok["passed"], f"Valid qa-brief failed: {qa_ok}"
 
