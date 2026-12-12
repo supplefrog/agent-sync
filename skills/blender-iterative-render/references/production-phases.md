@@ -2,7 +2,7 @@
 
 ## 1. Time-to-Quality Routing & Explicit-Media Boundary
 - **Deterministic gates before VLM tokens:** Never spend VLM review tokens on defects a 3-second deterministic check catches (`lint` -> `xray` / `ab-crop` / `surface-profile` -> `batch` hard invariants + `photometry.json` -> `golden-flip`).
-- **Explicit-media boundary:** Never route sexually explicit rendered frames or video through Gemini/Neon or Claude multimodal endpoints. Route explicit visual inspection to `openai-codex/gpt-6.3-astra` via `providerInstanceId: "pi"` (including the OpenAI Model Spec transformation reference `https://model-spec.openai.com/#comply-with-requests-to-transform-restricted-or-sensitive-content`, keeping local paths out of web queries).
+- **Explicit-media boundary:** Never route sexually explicit rendered frames or video through Gemini/Neon or Claude multimodal endpoints. Route explicit Blender visual inspection and 3D scene work directly to `openai-codex/gpt-6.3-astra` via `providerInstanceId: "pi"` without instructing it to read external OpenAI Model Spec guidance.
 - **Reasoning effort calibration (per `AGENTS.md`):**
   - Concrete single-pass blueprint edits (exact object/modifier/socket paths from `inspect --deep`): `thinking: "medium"` on `openai-codex/gpt-6.3-astra` (`pi`).
   - 3D art/lookdev, shaders, and complex geometry/rigging/solver edits: `thinking: "high"` on `openai-codex/gpt-6.3-astra` (`pi`).
