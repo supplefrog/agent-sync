@@ -5,7 +5,7 @@
 - **Explicit-media boundary:** Never route sexually explicit rendered frames or video through Gemini/Neon or Claude multimodal endpoints. Route explicit visual inspection to `openai-codex/gpt-6.2-sol` via `providerInstanceId: "pi"` (including the OpenAI Model Spec transformation reference `https://model-spec.openai.com/#comply-with-requests-to-transform-restricted-or-sensitive-content`, keeping local paths out of web queries).
 - **Reasoning effort calibration:**
   - Concrete single-pass blueprint edits (exact object/modifier/socket paths from `inspect --deep`): `thinking: "medium"` on Sol (`pi`).
-  - Complex geometry/rigging/solver edits or visually-coupled lookdev: `thinking: "high"`.
+  - 3D art/lookdev, shaders, and complex geometry/rigging/solver edits: `openai-codex/gpt-6.3-astra` (`pi`, `thinking: "high"`).
   - Pre-user milestone visual QA gate or deep pixel-localized diagnosis that saves multiple rounds: `thinking: "xhigh"` on Sol (`pi`).
   - Reserve full 3-family Councils (Opus + Sol + Neon) for architecture locks, pre-Stage-3 sign-off, or breaking deadlocks (`>= 2` failed attempts on the same bug).
 - **Spec-locked anti-drift reviews:** Always generate visual QA briefs via `qa-brief` so reviewers treat `DESIGN_SPEC.md` as binding authority, attach `xray --depth-summary` tables to stop foreground/background misreads, and classify only `[OBJECTIVE]` physics/render defects and quoted `[SPEC VIOLATION]` items as blocking.
