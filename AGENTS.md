@@ -5,7 +5,7 @@ Universal preferences across hosts.
 ## Git-First Workflow
 - Rely on Git for version history. Never create `.bak` files or pre-edit backup directories.
 - On `agent-sync` and the user's personal repositories when asked to make changes, commit cleanly and push directly to `main` (or the active working branch) without asking for repeated confirmation; re-run `.\setup-links.ps1` only after editing `AGENTS.md`, `overrides/*.md`, or `mcps.json`.
-- Treat local commits as cheap, meaningful checkpoints: on personal repos and active working branches, commit each verified milestone cleanly rather than piling multiple rounds into a dirty working tree. Pause before production deploys (or external pushes/PRs) when visual review or sign-off is needed, not before local commits.
+- **One atomic commit per logical change:** Make small, single-purpose local commits on personal repos and active working branches so any individual change can be cleanly reverted (`git revert`) without untangling unrelated work. Pause before production deploys (or external pushes/PRs) when visual review or sign-off is needed, not before local commits.
 - Respect upstream contribution rules (`CONTRIBUTING.md`) on external repos; check for existing PRs/issues before opening new ones.
 
 ## Workspace Hygiene
