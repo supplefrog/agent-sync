@@ -12,6 +12,8 @@ Combine unmistakable artistic judgment with rock-solid frontend engineering: a t
 
 ## 1. Mode Router (Load Only the Matching Track)
 
+**Opt-in: [Against the grain](references/against-the-grain.md).** When the user asks for a radical alternative in Mode A, use this track instead of the usual Mode A reading list for that variant. Start from the brief, not the first design's code. Compare both openings, first meaningful actions and phone layouts side by side. Keep the engineering and accessibility requirements below.
+
 | Surface Job | Track & Required Reading | Explicit Focus |
 |---|---|---|
 | **Mode A — Expressive Worlds, Landings & New Identities** (campaigns, product launches, showcases, multi-concept explorations) | Read [references/expressive-worlds.md](references/expressive-worlds.md) + [references/physical-craft.md](references/physical-craft.md) **first**. Run [references/engineering-craft.md](references/engineering-craft.md) as a post-render audit pass only. | Suspend workbench defaults (no mandatory filter strips, tabular counters, split-inspector boxes, ALL-CAPS eyebrows, or forced 3rd monospace fonts). Let one bold idea drive the entire viewport. |
