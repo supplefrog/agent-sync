@@ -1,10 +1,10 @@
 ---
 name: blender-iterative-render
 description: >-
-  Blender scene craft, CC0 asset kitbashing, 1:1 radiometric visual inspection,
-  diagnostics, and production gates. Load when building, lookdev'ing,
-  troubleshooting, auditing, or rendering photoreal Blender (.blend) scenes or
-  when project production gates apply.
+  Blender scene craft, CC0/scanned asset kitbashing, 1:1 radiometric visual
+  inspection, blind council hillclimbing, diagnostics, and production gates.
+  Load when building, lookdev'ing, animating, troubleshooting, auditing, or
+  rendering photoreal Blender (.blend) scenes or when production gates apply.
 ---
 
 # Blender Scene Craft, Diagnostics & Production Gates
@@ -16,27 +16,31 @@ BP="<skill-dir>/scripts/blender_preview.py"
 python "$BP" <command> --help
 ```
 
-## 1. Photoreal Scene Craft & Lookdev (Lean High-Leverage Loop)
+## 1. Photoreal Scene Craft & Lookdev (Empirically Validated Loop)
 
-1. **Anchor on closest real references first:** Inspect supplied frames (or 2–4 real public references when allowed) before modeling to lock lighting hierarchy, shadow color temperature, saturation ceiling, and real-world density—never rely on verbal stereotypes.
-2. **Asset-first kitbashing + full-channel PBR (don't hand-code polygonal foliage or diffuse-only shaders):**
+1. **Anchor on closest real references (or a 2D concept plate) first:**
+   - For real-world or specific art-direction targets, inspect authentic visual references before modeling to lock lighting hierarchy, shadow color temperature, saturation ceiling, and real-world density—never rely on verbal stereotypes.
+   - For original hero concepts with no real photo reference, generating **one 16:9 concept plate first** (via ChatGPT Images per workspace rules) anchors framing, optical DOF, and radiometry cleanly; build full 3D geometry rather than projecting the plate as a 2D card.
+2. **Asset-first kitbashing + full-channel PBR (don't hand-code polygonal foliage, hero scans, or diffuse-only shaders):**
    ```powershell
    python "$BP" assets search --source polyhaven --type model|hdri|texture --query "<terms>" --limit 8
    python "$BP" assets fetch  --source polyhaven --id <id> --format auto|pbr --res 1k --out assets
    python "$BP" assets search --source ambientcg --query "<terms>" --limit 8
    python "$BP" assets fetch  --source ambientcg --id <id> --res 1K --out assets
    ```
-   - Reuse CC0 3D models (foliage/trees, debris, props), HDRIs, and full PBR packs (`--format pbr` / `ambientcg` auto-extracts `color`, `roughness`, `normal_gl`, `ao`, `displacement`, `metalness`). Keep `1k`–`2k` for fast downloads and VRAM safety; pack with `bpy.ops.file.pack_all()` before saving.
-   - Wire actual **Normal (`Non-Color`), Roughness breakup, AO, and Displacement** rather than diffuse-only scalar roughness; layer bespoke PIL/NumPy painted decals/wear masks where hero storytelling demands it. Keep procedural geometry for unique architecture/layout; never leave polygonal placeholders in camera-prominent areas (foliage, silhouettes, ground seams).
-   - For complex sculpted organic/creature forms, avoid single uniform procedural satin shaders—separate dry/chitin/mucus/subsurface roughness zones and verify physical contact seams.
+   - Reuse CC0 Poly Haven models/HDRIs/`--format pbr` and ambientCG PBR packs (and signed-in Sketchfab CC0/CC-BY `.glb` scans when hero mechanical or organic anatomy exceeds procedural `bmesh`). Keep `1k`–`2k` for fast downloads and VRAM safety; pack with `bpy.ops.file.pack_all()` before saving.
+   - Wire actual **Normal (`Non-Color`), Roughness breakup, AO, and Displacement** rather than diffuse-only scalar roughness; layer bespoke PIL/NumPy painted decals/wear masks where storytelling demands it. Keep custom procedural geometry for unique architecture/layout; never leave polygonal placeholders in camera-prominent areas.
+   - Avoid prescribing rigid modifier recipes when simpler geometry looks better; for bespoke organic forms, separate dry/wet/subsurface roughness zones and verify physical contact seams.
 3. **1:1 `crop-check` + radiometric pixel metering loop:**
    ```powershell
    python "$BP" crop-check --proof render.png [--ref ref.jpg] [--crops "x0,y0,x1,y1;..."] [--regions "name:x0,y0,x1,y1;..."] --out check.png
    ```
    - Render fast early previews (`16–24 spp` Cycles OptiX denoised, AgX), run `<0.3 s` `crop-check`, and **open `check.png`**.
-   - Check both **1:1 native crops** (CG tells: low-poly trees, clean razor edges, uniform scatter, denoiser smear) and **radiometric readings**: shadow-vs-key `B/R` color temperature separation, readable bounce light in shade, distance-only atmospheric haze (never wash foreground blacks in grey fog). Protect diffuse surfaces from clipping, while letting practical light emitters and pinpoint wet speculars clip and bloom naturally.
-   - Fix the 1–2 biggest tells at their root and stop once deltas are marginal (Pareto stop).
-4. **Hero-still peak unlock (breaking author blindness):** For flagship photoreal stills where self-review plateaus, run **one blind, pixel-only VFX critic** (Claude Opus `xhigh` via `claudeAgent`, zero access to code, viewing only `proof.png` + `crop-check` + refs) for ranked CG tells with exact sRGB/stop/`B/R` targets plus a "DO NOT BREAK" list, then run one surgical `xhigh` pass.
+   - Inspect **1:1 native crops** (polygonal foliage, razor edges, uniform scatter, lens dust/coating, denoiser smear) and **radiometric readings**: shadow-vs-sun `B/R` color temperature, readable bounce in shade, distance-only aerial haze (never grey fog washing foreground blacks). Protect diffuse surfaces from clipping, **while letting bare light emitters and sunlit metallic/wet pinpoints clip naturally with subtle optical halation** (avoid specular-emitter inversion). Keep subtle film grain channel-independent (`corr(R,G) < 0.45`) and animated per frame on shots.
+   - For short cinematic motion shots: pre-roll live `CLOTH` sims, verify silhouette/clearance in fast `workbench`/`eevee` before Cycles, enable physical motion blur, keep `persistent_data = False`, and verify final MP4 frame count/FPS with `ffprobe`.
+4. **Hero-still peak unlock (blind cross-family council hillclimbing):**
+   - Never rely on the generator model alone to grade its own hero output (same-family inflation masks subtle CG tells).
+   - For flagship stills, run a **blind pixel-only 2-family VFX council** (zero access to code, viewing only `proof.png` + `crop-check` + refs): **Claude Opus 5.5 (`xhigh`)** for uninflated realism calibration, cultural/anatomical credibility, and spectral detail, plus **Gemini 4 Neon (`xhigh`)** for forensic radiometrics (stop ratios, 2px halation cliffs, specular-emitter inversion, `lag1_x` noise/denoiser signatures, UV/seam mismatches). Feed their merged quantitative teardown + "DO NOT BREAK" list to **GPT-6.3 Astra (`xhigh`)** for one surgical pass.
 
 ## 2. Existing-Scene Diagnostics & Production Gates
 
