@@ -10,6 +10,18 @@ For a new visual identity, assume fifty talented designers got the same brief an
 
 Don't apply that novelty exercise to existing products, routine tasks or repairs. Preserve their design system and use [engineering craft](engineering-craft.md). For complex motion, Canvas and 3D use [physical craft](physical-craft.md) as technical reference once the direction is chosen. Audit the rendered result with [engineering craft](engineering-craft.md).
 
+## Product pages: make the proof the art direction
+
+Before the first click, let a stranger point to something the product **already did for someone**. Choose a vivid input and a useful result short enough to read at a glance. Use their actual words, data and relationship as the material for the image or type. From across the room, an unmistakable silhouette; up close, a legible working product state. If the same picture could sell an unrelated service, change the composition rather than attaching a generic app window or a paragraph of explanation.
+
+Keep a real way into the product distinct from the demo controls. The first action should advance the story, not start it. Carry the argument through a second beat below the fold. Freeze the opening and review it without motion, narration or knowledge of the brief.
+
+**For an ambitious set of alternatives, direct each as a separate commission.** Hold the product name, promise and essential behavior constant. Before coding, give each concept its own short brief:
+
+> Whose specific moment are we showing? What unexpected connection is visible? Which medium can express it best? What occupies the space, and what can the visitor actually do?
+
+Change the visual medium and spatial structure as well as the story. Give every direction enough implementation and render time to solve its hardest part. With an explicit exploration budget, use fresh contexts for independent builds; otherwise develop them separately from the brief, not by reskinning the first page. Judge the finished set together, including at phone size.
+
 ## Final pass
 
 Keep text and actions live. Respect asset sources and the configured image route; match light, texture and contrast across layers. Check fit, readable contrast (4.5:1 normal; 3:1 large and controls), keyboard and programmatic focus without incidental pointer outlines, forced colors, reduced motion and return paths at desktop 1280×800, phone 390×844 and 200% zoom. Stress moving scenes at their extremes.
