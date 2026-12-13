@@ -1504,12 +1504,17 @@ def cmd_ab_clip(bp: Any, args: argparse.Namespace) -> int:
     audio_p = Path(args.audio).resolve() if getattr(args, "audio", None) else None
     fps_eff = float(getattr(args, "fps", 24.0) or 24.0)
 
+    sources: list[dict[str, Any]] = []
+
     def _obtain_side(src_str: str, dest_mp4: Path, save_cache_str: str | None = None) -> Path:
         p = Path(src_str).resolve()
         if not p.is_file():
             raise FileNotFoundError(f"ab-clip input not found: {p}")
         if p.suffix.lower() in (".mp4", ".mov", ".mkv", ".webm"):
+            sources.append({"input": "video", "timing": "as_supplied"})
             return p
+        source: dict[str, Any] = {"input": "blend", "engine": engine}
+        sources.append(source)
         if engine in ("eevee", "workbench"):
             nonlocal fps_eff
             fps_eff = _render_fast_engine_clip(bp, blender_bin, p, start_f, end_f, step, scale, engine, dest_mp4, fps_eff)
@@ -1523,6 +1528,7 @@ def cmd_ab_clip(bp: Any, args: argparse.Namespace) -> int:
                 frame_timeout=180, clip_out=str(dest_mp4), out=None, audio=None,
                 flush_every=12, verbose=False, json_out=False,
             )
+            source.update(fast=clip_args.fast, cpu_fallback_allowed=clip_args.cpu_fallback)
             rc = cmd_clip(bp, clip_args)
             if rc != 0:
                 raise RuntimeError(f"Cycles side render failed for {p} (rc={rc})")
@@ -1553,6 +1559,7 @@ def cmd_ab_clip(bp: Any, args: argparse.Namespace) -> int:
         "step": step,
         "scale": scale,
         "sides": [lbl for lbl, _ in clips],
+        "sources": sources,
         "out": str(out_mp4),
         "elapsed_sec": round(time.perf_counter() - t0, 3),
     })

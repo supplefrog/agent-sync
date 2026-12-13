@@ -2058,7 +2058,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--step", type=int, default=1)
     p_tr.set_defaults(func=cmd_track)
 
-    p_ab = sub.add_parser("ab-clip", help="Side-by-side labelled comparison clip (eevee | workbench | cycles) with cached prev")
+    p_ab = sub.add_parser(
+        "ab-clip", help="Side-by-side labelled preview clip (eevee | workbench | cycles)",
+        description="Render settings, range and step apply to .blend inputs only. Supply videos already matched "
+                    "for range and cadence. Cycles uses fast settings and permits CPU fallback even at 100% scale.",
+    )
     p_ab.add_argument("--prev", help="Previous build (.mp4 cached or .blend)")
     p_ab.add_argument("--new", required=True, help="New build (.blend or .mp4)")
     p_ab.add_argument("--range", required=True, help="Frame range START-END")

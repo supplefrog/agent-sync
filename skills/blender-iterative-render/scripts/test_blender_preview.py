@@ -889,6 +889,35 @@ def test_5_clip_behavioral() -> None:
     print("[PASS] 5. clip behavioral tests (callback propagates + kills/reaps worker + ffprobe audio_truncated fails gate) OK")
 
 
+def test_ab_clip_preview_sources() -> None:
+    """Scale is not quality; cached sides are not rendered or retimed."""
+    from unittest.mock import patch
+
+    with tempfile.TemporaryDirectory() as td:
+        prev, new = Path(td) / "prev.mp4", Path(td) / "new.blend"
+        prev.touch()
+        new.touch()
+        args = blender_preview.build_parser().parse_args([
+            "ab-clip", "--prev", str(prev), "--new", str(new), "--range", "4-8",
+            "--engine", "cycles", "--scale", "100", "--out", str(Path(td) / "out.mp4"),
+        ])
+        with (
+            patch.object(blender_preview, "find_blender_executable", return_value="blender"),
+            patch.object(blender_render_ops, "cmd_clip", return_value=0) as render,
+            patch.object(blender_render_ops, "_hstack_labelled_videos") as stack,
+            patch.object(blender_preview, "_emit_result") as emit,
+        ):
+            assert blender_preview.cmd_ab_clip(args) == 0
+        render.assert_called_once()
+        settings = render.call_args.args[1]
+        assert settings.blend == str(new.resolve()) and settings.scale == 100
+        assert stack.call_args.args[0][0][1] == prev.resolve()
+        cached, rendered = emit.call_args.args[0]["sources"]
+        assert cached == {"input": "video", "timing": "as_supplied"}
+        assert rendered["fast"] is settings.fast is True
+        assert rendered["cpu_fallback_allowed"] is settings.cpu_fallback is True
+
+
 def test_6_scene_index_track_and_clean() -> None:
     """Verify new 1-shot complaint tools: CLI registration, cmd_clean orphan/venv sweep, and synthetic camera +X->+u sign proof."""
     p = blender_preview.build_parser()
@@ -958,5 +987,6 @@ if __name__ == "__main__":
     test_3_relight_curve_and_dom()
     test_4_blender_in_memory_adversarial()
     test_5_clip_behavioral()
+    test_ab_clip_preview_sources()
     test_6_scene_index_track_and_clean()
     print("\n=== ALL 6 GOLDEN-ZONE ADVERSARIAL REGRESSION SUITES PASSED 100% ===")
