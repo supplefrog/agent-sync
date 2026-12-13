@@ -1663,8 +1663,22 @@ def cmd_crop_check(args: argparse.Namespace) -> int:
             if len(vals) != 4:
                 raise ValueError(f"Each --crops box must be x0,y0,x1,y1; got {seg!r}")
             crops.append((vals[0], vals[1], vals[2], vals[3]))
+    regions: dict[str, tuple[int, int, int, int]] | None = None
+    if getattr(args, "regions", ""):
+        regions = {}
+        for seg in str(args.regions).split(";"):
+            seg = seg.strip()
+            if not seg:
+                continue
+            if ":" not in seg:
+                raise ValueError(f"Each --regions item must be 'name:x0,y0,x1,y1'; got {seg!r}")
+            rname, coords = seg.split(":", 1)
+            vals = [int(v.strip()) for v in coords.split(",")]
+            if len(vals) != 4:
+                raise ValueError(f"Each --regions box must have 4 ints; got {seg!r}")
+            regions[rname.strip()] = (vals[0], vals[1], vals[2], vals[3])
     out_path = Path(args.out).resolve() if args.out else proof_path.with_name(f"{proof_path.stem}_crop_check.png")
-    rep = blender_review_html.build_crop_check(proof_path, out_path, ref_paths=ref_paths, crops=crops)
+    rep = blender_review_html.build_crop_check(proof_path, out_path, ref_paths=ref_paths, crops=crops, regions=regions)
     print(json.dumps(rep, indent=2))
     return 0
 
@@ -2064,10 +2078,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_as.add_argument("--blender")
     p_as.set_defaults(func=cmd_assets)
 
-    p_cc = sub.add_parser("crop-check", help="Fast 1:1 native-pixel zoom & reference comparison sheet to spot CG/LOD tells")
+    p_cc = sub.add_parser("crop-check", help="Fast 1:1 native-pixel zoom, radiometric meter & reference sheet to spot CG/LOD tells")
     p_cc.add_argument("--proof", required=True, help="Rendered proof image path")
     p_cc.add_argument("--ref", action="append", default=[], help="Optional reference image path(s) (repeatable or comma-separated)")
     p_cc.add_argument("--crops", default="", help="Optional 1:1 crop boxes 'x0,y0,x1,y1;...' (defaults to 4 automatic zones)")
+    p_cc.add_argument("--regions", default="", help="Optional named radiometric meter regions 'name:x0,y0,x1,y1;...'")
     p_cc.add_argument("--out", default="", help="Output contact-sheet PNG path")
     p_cc.set_defaults(func=cmd_crop_check)
 

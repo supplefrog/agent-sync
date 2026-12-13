@@ -997,6 +997,13 @@ def test_7_assets_and_crop_check() -> None:
             return {"fir_tree_01": {"name": "Fir Tree 01", "type": 2, "tags": ["tree", "foliage"], "categories": ["nature"], "download_count": 999}}
         if "/files/abandoned_greenhouse" in url:
             return {"hdri": {"1k": {"exr": {"url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/exr/1k/abandoned_greenhouse_1k.exr"}}}}
+        if "/files/rusty_metal_04" in url:
+            return {
+                "Diffuse": {"1k": {"jpg": {"url": "https://dl.polyhaven.org/rusty_metal_04_diff_1k.jpg"}}},
+                "Rough": {"1k": {"jpg": {"url": "https://dl.polyhaven.org/rusty_metal_04_rough_1k.jpg"}}},
+                "nor_gl": {"1k": {"png": {"url": "https://dl.polyhaven.org/rusty_metal_04_nor_gl_1k.png"}}},
+                "AO": {"1k": {"jpg": {"url": "https://dl.polyhaven.org/rusty_metal_04_ao_1k.jpg"}}},
+            }
         if "/files/evil_asset" in url:
             return {"blend": {"1k": {"blend": {"url": "https://dl.polyhaven.org/a.blend", "include": {"../escape.png": {"url": "https://dl.polyhaven.org/x.png"}}}}}}
         if "ambientcg.com" in url:
@@ -1038,14 +1045,18 @@ def test_7_assets_and_crop_check() -> None:
             acg = blender_assets.fetch_ambientcg("Concrete049", out_dir, resolution="1K", extract=True)
             assert set(acg["maps"].keys()) >= {"color", "roughness", "normal_gl"}, acg
 
-            # 7b. crop-check contact sheet with factual stats & 4 native 1:1 crops
+            pbr = blender_assets.fetch_polyhaven("rusty_metal_04", out_dir, fmt="pbr", resolution="1k")
+            assert set(pbr["maps"].keys()) >= {"color", "roughness", "normal_gl", "ao"}, pbr
+
+            # 7b. crop-check contact sheet with factual radiometric stats, regions & 4 native 1:1 crops
             proof_p = out_dir / "proof.png"
             ref_p = out_dir / "ref.png"
             _make_png(proof_p, (180, 120, 60), size=(640, 360))
             _make_png(ref_p, (130, 130, 125), size=(640, 360))
             out_sheet = out_dir / "check.png"
-            rep = blender_review_html.build_crop_check(proof_p, out_sheet, ref_paths=[ref_p])
+            rep = blender_review_html.build_crop_check(proof_p, out_sheet, ref_paths=[ref_p], regions={"center": (100, 100, 200, 200)})
             assert out_sheet.is_file() and len(rep["crops"]) == 4 and rep["proof_stats"]["sat_mean"] > rep["refs"][0]["stats"]["sat_mean"], rep
+            assert "center" in rep["regions"] and rep["proof_stats"]["clipped_px"] == 0 and rep["proof_stats"]["black_px"] == 0, rep
     finally:
         blender_assets._fetch_json = orig_fetch
         blender_assets._download_file = orig_dl

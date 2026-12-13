@@ -560,20 +560,64 @@ def write_review_html(
     return out_html
 
 
-def _image_luma_sat_stats(img) -> dict[str, float]:
-    """Compute factual display luminance percentiles & mean HSV saturation (0..100)."""
+def _srgb_to_linear(arr):
+    import numpy as np
+    return np.where(arr <= 0.04045, arr / 12.92, ((arr + 0.055) / 1.055) ** 2.4)
+
+
+def _image_luma_sat_stats(img) -> dict[str, Any]:
+    """Compute factual display luminance, linear stops, clipping, saturation, and shadow/highlight B/R tint."""
     import numpy as np
 
-    rgb = np.asarray(img.convert("RGB"), dtype=np.float32) / 255.0
+    u8 = np.asarray(img.convert("RGB"), dtype=np.uint8)
+    rgb = u8.astype(np.float32) / 255.0
     luma = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]) * 255.0
+    lin = _srgb_to_linear(rgb)
+    lin_y = 0.2126 * lin[..., 0] + 0.7152 * lin[..., 1] + 0.0722 * lin[..., 2]
     cmax = rgb.max(axis=-1)
     cmin = rgb.min(axis=-1)
     sat = np.where(cmax > 1e-6, (cmax - cmin) / np.maximum(cmax, 1e-6), 0.0) * 100.0
+    p05_y = float(np.percentile(lin_y, 5))
+    p95_y = float(np.percentile(lin_y, 95))
+    stops = float(np.log2(max(p95_y, 1e-5) / max(p05_y, 1e-5)))
+
+    # Measure shadow (bottom 20% non-black) vs highlight (top 20%) B/R color temperature ratio
+    q20 = float(np.percentile(luma, 20))
+    q80 = float(np.percentile(luma, 80))
+    sh_mask = (luma <= max(q20, 1.0)) & (luma > 2.0)
+    hi_mask = luma >= q80
+    sh_br = float(rgb[..., 2][sh_mask].mean() / max(float(rgb[..., 0][sh_mask].mean()), 1e-4)) if sh_mask.any() else 1.0
+    hi_br = float(rgb[..., 2][hi_mask].mean() / max(float(rgb[..., 0][hi_mask].mean()), 1e-4)) if hi_mask.any() else 1.0
+
     return {
         "luma_p05": round(float(np.percentile(luma, 5)), 1),
         "luma_p50": round(float(np.percentile(luma, 50)), 1),
         "luma_p95": round(float(np.percentile(luma, 95)), 1),
+        "lin_y_mean": round(float(lin_y.mean()), 5),
+        "stops_p95_p05": round(stops, 2),
         "sat_mean": round(float(sat.mean()), 1),
+        "shadow_b_over_r": round(sh_br, 3),
+        "highlight_b_over_r": round(hi_br, 3),
+        "clipped_px": int((u8 >= 255).any(axis=-1).sum()),
+        "black_px": int((u8 <= 0).all(axis=-1).sum()),
+    }
+
+
+def _meter_region(img, box: tuple[int, int, int, int]) -> dict[str, Any]:
+    import numpy as np
+
+    patch = img.crop(box).convert("RGB")
+    u8 = np.asarray(patch, dtype=np.uint8)
+    rgb = u8.astype(np.float32) / 255.0
+    lin = _srgb_to_linear(rgb)
+    lin_y = 0.2126 * lin[..., 0] + 0.7152 * lin[..., 1] + 0.0722 * lin[..., 2]
+    r_m, g_m, b_m = [float(u8[..., c].mean()) for c in range(3)]
+    return {
+        "box": list(box),
+        "lin_y": round(float(lin_y.mean()), 5),
+        "mean_rgb": [round(r_m, 1), round(g_m, 1), round(b_m, 1)],
+        "b_over_r": round(b_m / max(r_m, 1e-3), 3),
+        "r_over_b": round(r_m / max(b_m, 1e-3), 3),
     }
 
 
@@ -582,8 +626,9 @@ def build_crop_check(
     out_path: Path,
     ref_paths: list[Path] | None = None,
     crops: list[tuple[int, int, int, int]] | None = None,
+    regions: dict[str, tuple[int, int, int, int]] | None = None,
 ) -> dict[str, Any]:
-    """Build a 1:1 native-pixel zoom & reference-comparison contact sheet for fast visual tell inspection."""
+    """Build a 1:1 native-pixel zoom, radiometric meter & reference-comparison sheet for fast CG-tell inspection."""
     from PIL import Image, ImageDraw, ImageOps
 
     with Image.open(proof_path) as im:
@@ -591,11 +636,16 @@ def build_crop_check(
     pw, ph = proof.size
     proof_stats = _image_luma_sat_stats(proof)
 
-    refs: list[tuple[str, Any, dict[str, float]]] = []
+    refs: list[tuple[str, Any, dict[str, Any]]] = []
     for rp in (ref_paths or [])[:2]:
         with Image.open(rp) as rim:
             rimg = ImageOps.exif_transpose(rim).convert("RGB")
         refs.append((rp.name, rimg, _image_luma_sat_stats(rimg)))
+
+    region_metrics: dict[str, Any] = {}
+    for rname, (x0, y0, x1, y1) in (regions or {}).items():
+        clamped = (max(0, min(x0, pw - 1)), max(0, min(y0, ph - 1)), max(1, min(x1, pw)), max(1, min(y1, ph)))
+        region_metrics[rname] = _meter_region(proof, clamped)
 
     # Default 4 native 1:1 inspection crops: upper-left, upper-right (skyline/foliage), center focal, lower foreground contact.
     cw = min(max(pw // 3, 180), pw)
@@ -644,7 +694,11 @@ def build_crop_check(
     top_x0 = (total_w - (top_count * top_tile_w + (top_count - 1) * pad)) // 2
     for idx, (lbl, img_obj, st) in enumerate(top_items):
         tx = top_x0 + idx * (top_tile_w + pad)
-        stat_str = f"{lbl[:28]} | L:{st['luma_p05']:.0f}/{st['luma_p50']:.0f}/{st['luma_p95']:.0f} S:{st['sat_mean']:.0f}%"
+        stat_str = (
+            f"{lbl[:20]} | L:{st['luma_p05']:.0f}/{st['luma_p50']:.0f}/{st['luma_p95']:.0f} "
+            f"S:{st['sat_mean']:.0f}% B/R:{st['shadow_b_over_r']:.2f}/{st['highlight_b_over_r']:.2f} "
+            f"clip:{st['clipped_px']} blk:{st['black_px']}"
+        )
         draw.text((tx + 4, pad + 5), stat_str, fill=(235, 240, 248))
         _paste_fit(img_obj, tx, pad + bar_h, top_tile_w, top_tile_h)
 
@@ -660,10 +714,13 @@ def build_crop_check(
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out_path)
-    return {
+    out_rep: dict[str, Any] = {
         "out": str(out_path),
         "proof_size": [pw, ph],
         "proof_stats": proof_stats,
         "refs": [{"name": name, "stats": rstats} for (name, _, rstats) in refs],
         "crops": [list(b) for b in crop_boxes],
     }
+    if region_metrics:
+        out_rep["regions"] = region_metrics
+    return out_rep

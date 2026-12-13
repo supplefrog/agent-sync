@@ -109,6 +109,44 @@ def search_ambientcg(query: str, asset_type: str = "", limit: int = 15) -> list[
     return hits
 
 
+def _pick_polyhaven_res(res_map: dict[str, Any], resolution: str) -> str:
+    if resolution in res_map:
+        return resolution
+    low = resolution.lower()
+    for k in res_map:
+        if k.lower() == low:
+            return k
+    return next(iter(res_map.keys()))
+
+
+def _download_polyhaven_pbr(files_meta: dict[str, Any], target_dir: Path, resolution: str) -> tuple[list[str], bool]:
+    """Download individual Poly Haven PBR map channels (case-insensitive keys like Diffuse/Rough/nor_gl/AO/Displacement/Metal)."""
+    want_prefixes = ("diffuse", "diff", "col", "albedo", "rough", "arm", "nor_gl", "ao", "displacement", "disp", "metal", "spec", "alpha", "opacity")
+    downloaded: list[str] = []
+    all_cached = True
+    for key, val in files_meta.items():
+        lk = key.lower()
+        if lk in ("blend", "gltf", "usd", "fbx", "hdri", "mtlx", "tonemapped", "colorchart") or "nor_dx" in lk:
+            continue
+        if not any(tok in lk for tok in want_prefixes) or not isinstance(val, dict):
+            continue
+        res_key = _pick_polyhaven_res(val, resolution)
+        sub_map = val.get(res_key)
+        if not isinstance(sub_map, dict) or not sub_map:
+            continue
+        pref_ext = "png" if ("nor" in lk or "disp" in lk) else "jpg"
+        chosen_ext = pref_ext if pref_ext in sub_map else ("png" if "png" in sub_map else ("jpg" if "jpg" in sub_map else next(iter(sub_map.keys()))))
+        entry = sub_map[chosen_ext]
+        url = entry.get("url")
+        if not url:
+            continue
+        fname = Path(urllib.parse.urlparse(url).path).name or f"{lk}_{res_key}.{chosen_ext}"
+        saved, was_cached = _download_file(url, _safe_subpath(target_dir / "maps", fname))
+        all_cached = all_cached and was_cached
+        downloaded.append(str(saved))
+    return downloaded, all_cached
+
+
 def fetch_polyhaven(asset_id: str, out_dir: Path, fmt: str = "auto", resolution: str = "1k") -> dict[str, Any]:
     files_meta = _fetch_json(f"https://api.polyhaven.com/files/{urllib.parse.quote(asset_id)}")
     target_dir = (out_dir / "polyhaven" / asset_id).resolve()
@@ -116,19 +154,38 @@ def fetch_polyhaven(asset_id: str, out_dir: Path, fmt: str = "auto", resolution:
     all_cached = True
 
     req_fmt = (fmt or "auto").strip().lower()
+    if req_fmt == "pbr":
+        pbr_files, all_cached = _download_polyhaven_pbr(files_meta, target_dir, resolution)
+        if not pbr_files:
+            raise KeyError(f"No PBR channel maps found for Poly Haven asset {asset_id!r}; available: {sorted(files_meta.keys())}")
+        maps = _classify_pbr_maps([Path(p) for p in pbr_files])
+        return {
+            "source": "polyhaven",
+            "id": asset_id,
+            "format": "pbr",
+            "resolution": resolution,
+            "main_file": maps.get("color") or pbr_files[0],
+            "files": pbr_files,
+            "maps": maps,
+            "cached": all_cached,
+            "license": "CC0 (Poly Haven)",
+        }
+
+    key_map = {k.lower(): k for k in files_meta.keys()}
     sub_pref: str | None = None
     if req_fmt in ("auto", ""):
         for cand in ("blend", "hdri", "gltf"):
-            if cand in files_meta:
+            if cand in key_map:
                 req_fmt = cand
                 break
-    elif req_fmt in ("exr", "hdr") and "hdri" in files_meta:
+    elif req_fmt in ("exr", "hdr") and "hdri" in key_map:
         sub_pref = req_fmt
         req_fmt = "hdri"
 
-    if req_fmt in files_meta:
-        res_map = files_meta[req_fmt]
-        res_key = resolution if resolution in res_map else next(iter(res_map.keys()))
+    if req_fmt in key_map:
+        actual_key = key_map[req_fmt]
+        res_map = files_meta[actual_key]
+        res_key = _pick_polyhaven_res(res_map, resolution)
         sub_map = res_map[res_key]
         if sub_pref and sub_pref in sub_map:
             entry = sub_map[sub_pref]
@@ -148,7 +205,7 @@ def fetch_polyhaven(asset_id: str, out_dir: Path, fmt: str = "auto", resolution:
             inc_path, inc_cached = _download_file(inc_meta["url"], _safe_subpath(target_dir, rel_inc))
             all_cached = all_cached and inc_cached
             downloaded.append(str(inc_path))
-        return {
+        res: dict[str, Any] = {
             "source": "polyhaven",
             "id": asset_id,
             "format": chosen_ext if req_fmt == "hdri" else req_fmt,
@@ -158,33 +215,37 @@ def fetch_polyhaven(asset_id: str, out_dir: Path, fmt: str = "auto", resolution:
             "cached": all_cached,
             "license": "CC0 (Poly Haven)",
         }
+        maps = _classify_pbr_maps([Path(p) for p in downloaded])
+        if maps:
+            res["maps"] = maps
+        return res
     raise KeyError(f"Format {fmt!r} unavailable for Poly Haven asset {asset_id!r}; available: {sorted(files_meta.keys())}")
 
 
 def _classify_pbr_maps(paths: list[Path]) -> dict[str, str]:
+    import re
+
     maps: dict[str, str] = {}
+    patterns = (
+        ("normal_gl", r"(?:^|[_\-\.])(nor_gl|normalgl)(?:$|[_\-\.])"),
+        ("normal_dx", r"(?:^|[_\-\.])(nor_dx|normaldx)(?:$|[_\-\.])"),
+        ("normal", r"(?:^|[_\-\.])(nor|normal)(?:$|[_\-\.])"),
+        ("roughness", r"(?:^|[_\-\.])(rough|roughness)(?:$|[_\-\.])"),
+        ("arm", r"(?:^|[_\-\.])(arm|orm)(?:$|[_\-\.])"),
+        ("ao", r"(?:^|[_\-\.])(ao|ambientocclusion)(?:$|[_\-\.])"),
+        ("displacement", r"(?:^|[_\-\.])(disp|displacement|height)(?:$|[_\-\.])"),
+        ("metalness", r"(?:^|[_\-\.])(metalness|metallic|metal_map)(?:$|[_\-\.])"),
+        ("opacity", r"(?:^|[_\-\.])(opacity|alpha|mask)(?:$|[_\-\.])"),
+        ("color", r"(?:^|[_\-\.])(diff|diffuse|color|albedo|col)(?:$|[_\-\.])"),
+    )
     for p in sorted(paths):
         if p.suffix.lower() not in {".png", ".jpg", ".jpeg", ".exr", ".tif", ".tiff"}:
             continue
         stem = p.stem.lower()
-        if "color" in stem or "albedo" in stem or "diff" in stem:
-            maps.setdefault("color", str(p))
-        elif "rough" in stem:
-            maps.setdefault("roughness", str(p))
-        elif "normalgl" in stem or "nor_gl" in stem:
-            maps.setdefault("normal_gl", str(p))
-        elif "normaldx" in stem or "nor_dx" in stem:
-            maps.setdefault("normal_dx", str(p))
-        elif "normal" in stem:
-            maps.setdefault("normal", str(p))
-        elif "disp" in stem or "height" in stem:
-            maps.setdefault("displacement", str(p))
-        elif "metal" in stem:
-            maps.setdefault("metalness", str(p))
-        elif "ambientocclusion" in stem or "_ao" in stem:
-            maps.setdefault("ao", str(p))
-        elif "opacity" in stem or "alpha" in stem:
-            maps.setdefault("opacity", str(p))
+        for slot, pat in patterns:
+            if re.search(pat, stem):
+                maps.setdefault(slot, str(p))
+                break
     return maps
 
 
