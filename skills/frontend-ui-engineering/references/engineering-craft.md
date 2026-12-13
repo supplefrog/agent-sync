@@ -1,6 +1,6 @@
 # Frontend Engineering Craft and Stress Checks
 
-Load as the primary track for Mode B (operational workbenches, dashboards, tuning labs) and Mode C (embedded host surfaces, bounded repairs), and run as a post-render verification pass on Mode A expressive worlds.
+Load as the primary track for Mode B (operational workbenches, dashboards, tuning labs) and Mode C (embedded host surfaces, bounded repairs). In Mode A, §3 of `SKILL.md` already covers the standalone floor—consult this file only when troubleshooting complex host CSS, dynamic light/dark themes, modals, or live DOM redraws.
 
 ## 0. Operational Density, Surface Hierarchy, and Embedded Cards (Mode B & C)
 
@@ -29,10 +29,11 @@ Load as the primary track for Mode B (operational workbenches, dashboards, tunin
 
 Browsers treat `<input>`, `<textarea>`, and `<select>` as `:focus-visible` on mouse clicks while omitting focus/Enter/Space behavior on custom `[role="button"]` elements:
 
-- Track document-level `data-input-modality="pointer" | "keyboard"` (`AbortController` cleanup):
-  - **`pointerdown`/`mousedown`:** Set `"pointer"`; clear pointer state on `blur`/zero-timeout so subsequent programmatic `focus()` retains a visible focus ring.
-  - **`keydown`:** Ignore modifier keys (`Shift`, `Control`, `Alt`, `Meta`); switch to `"keyboard"` on `Tab`, arrows, `Enter`, `Space`, `Escape`. Give custom `[role="button"]` controls `tabindex="0"`, `aria-pressed`, and `Enter`/`Space` handling without page scrolling.
-- **Transparent-outline `forced-colors` safeguard & selector hygiene:** Suppress focus visually only under pointer modality while keeping `outline: 2px solid transparent` on controls where appropriate—or declare `@media (forced-colors: active) { ... outline: 2px solid Highlight !important; }` beating `#id` rules on textareas and buttons. **Never combine vendor pseudo-elements** like `::-webkit-slider-thumb, ::-moz-range-thumb` in a single rule—Chromium drops the entire block on the unrecognized selector!
+- Track pointer-origin focus cleanly (`AbortController` cleanup):
+  - **`pointerdown`:** Arm a boolean flag cleared on the next tick (`setTimeout(..., 0)`) and cleared immediately on any non-modifier `keydown`.
+  - **`focusin`:** If armed, set `data-pointer-focus` on `event.target` (cleared on that element's `blur` or any non-modifier `keydown` such as `Tab`, arrows, `Enter`, `Space`, `Escape`). This avoids both the `click field A -> field B` blur race and clearing focus rings on programmatic `focus()` inside a click-opened dialog.
+  - Give custom `[role="button"]` controls `tabindex="0"`, `aria-pressed`, and `Enter`/`Space` handling without page scrolling.
+- **Transparent-outline `forced-colors` safeguard & selector hygiene:** Suppress visual outlines *only* on `[data-pointer-focus]` while keeping crisp `:focus-visible` / programmatic rings, caret, selection, and pressed states—and declare `@media (forced-colors: active) { ... outline: 2px solid Highlight !important; }` plus border/system-color state cues (never background fill alone). **Never combine vendor pseudo-elements** like `::-webkit-slider-thumb, ::-moz-range-thumb` in a single rule—Chromium drops the entire block on the unrecognized selector!
 
 ## 5. Typography Separation, Accessible State, and DOM Redraw Continuity
 
