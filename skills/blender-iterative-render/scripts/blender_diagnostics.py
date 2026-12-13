@@ -2026,7 +2026,7 @@ def project_world_point_uv(scene: Any, cam: Any, world_pt: Any) -> tuple[float, 
 
 
 def run_track(bpy_mod: Any, args: argparse.Namespace) -> dict[str, Any]:
-    """Fast depsgraph motion, screen-space trajectory, visibility & optional surface-gap probe."""
+    """Fast depsgraph motion, screen-space trajectory, visibility & optional sampled vertex distances."""
     import numpy as np  # type: ignore
     from mathutils import Vector  # type: ignore
 
@@ -2158,6 +2158,9 @@ def run_track(bpy_mod: Any, args: argparse.Namespace) -> dict[str, Any]:
         "mode": "track",
         "object": obj.name,
         "dist_to_object": dist_obj.name if dist_obj else None,
+        "dist_to_method": (
+            "sampled_vertex_pairs" if obj.type == "MESH" else "origin_to_sampled_vertices"
+        ) if min_gap_overall is not None else None,
         "camera_sign_card": sign_card,
         "frames": len(rows),
         "net_screen_dpx": [total_du, total_dv],

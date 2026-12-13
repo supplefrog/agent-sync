@@ -932,8 +932,12 @@ def test_6_scene_index_track_and_clean() -> None:
         "cube.location = (1.0, 0.0, -0.8); cube.keyframe_insert('location', frame=3); "
         "from types import SimpleNamespace; "
         "idx = bd.run_scene_index(bpy, SimpleNamespace(frame=1, visible_only=False, out=None)); "
-        "tr = bd.run_track(bpy, SimpleNamespace(object='*Probe*', dist_to=None, frames=None, range='1-3', step=1)); "
-        "print('__TEST6__:' + json.dumps({'sign': idx['camera_sign_card'], 'dir': tr['net_screen_dir'], 'dpx': tr['net_screen_dpx']}))"
+        # Box bottom at z=-0.2 touches the middle of a large face at frame 1.
+        # Every vertex of that face is still far from every vertex of the box.
+        "bpy.ops.mesh.primitive_plane_add(size=8, location=(0, 0, -0.2)); bpy.context.object.name = 'ContactPlane'; "
+        "tr = bd.run_track(bpy, SimpleNamespace(object='*Probe*', dist_to='ContactPlane', frames=None, range='1-3', step=1)); "
+        "print('__TEST6__:' + json.dumps({'sign': idx['camera_sign_card'], 'dir': tr['net_screen_dir'], 'dpx': tr['net_screen_dpx'], "
+        "'method': tr['dist_to_method'], 'distance': tr['rows'][0]['dist_to']}))"
     )
     res = subprocess.run([blender_bin, "--factory-startup", "-b", "--python-expr", script], capture_output=True, text=True, check=False)
     assert res.returncode == 0, f"Synthetic camera test failed:\n{res.stderr}\n{res.stdout}"
@@ -942,6 +946,7 @@ def test_6_scene_index_track_and_clean() -> None:
         if ln.startswith("__TEST6__:"):
             payload = json.loads(ln.split(":", 1)[1])
     assert payload is not None, f"Missing __TEST6__ payload:\n{res.stdout}"
+    assert payload["method"] == "sampled_vertex_pairs" and payload["distance"] > 5, payload
     assert payload["sign"]["screen_right"] == "+X" and payload["sign"]["screen_up"] == "+Z", f"Wrong sign card: {payload}"
     assert payload["dir"] == "DOWN-RIGHT" and payload["dpx"][0] > 50 and payload["dpx"][1] < -50, f"Wrong track direction: {payload}"
     print("[PASS] 6. scene-index + track (+X->RIGHT, -Z->DOWN synthetic camera proof) + clean orphan/venv sweep OK")

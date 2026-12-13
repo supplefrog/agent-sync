@@ -1689,7 +1689,7 @@ def cmd_track(args: argparse.Namespace) -> int:
         f"TRACK {rep['object']!r} ({rep['frames']}f, {rep['elapsed_sec']}s) | "
         f"dir={rep['net_screen_dir']} dpx={rep['net_screen_dpx']} max_jump={rep['max_jump']}@f{rep['max_jump_frame']} "
         f"(cam right={sc.get('screen_right')} up={sc.get('screen_up')})"
-        + (f" min_dist={rep['min_dist_to']}" if rep.get("min_dist_to") is not None else "")
+        + (f" min_dist={rep['min_dist_to']} ({rep['dist_to_method']}, not surface clearance)" if rep.get("min_dist_to") is not None else "")
     ]
     for r in rep["rows"]:
         d_s = f" d={r['dist_to']:.3f}" if "dist_to" in r else ""
@@ -2049,10 +2049,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_si.add_argument("--out", help="Optional JSON output path")
     p_si.set_defaults(func=cmd_scene_index)
 
-    p_tr = sub.add_parser("track", help="Fast depsgraph screen-space trajectory, visibility & surface-gap probe")
+    p_tr = sub.add_parser("track", help="Fast depsgraph screen-space trajectory, visibility & sampled vertex distances")
     _add_blender_host_flags(p_tr)
     p_tr.add_argument("--object", required=True, help="Exact name or glob/substring pattern")
-    p_tr.add_argument("--dist-to", help="Optional second object pattern for min surface-to-surface gap")
+    p_tr.add_argument("--dist-to", help="Second mesh for minimum sampled vertex distance (origin for non-mesh source); not surface clearance")
     p_tr.add_argument("--range", help="Frame range START-END")
     p_tr.add_argument("--frames", help="Comma-separated frame list")
     p_tr.add_argument("--step", type=int, default=1)
