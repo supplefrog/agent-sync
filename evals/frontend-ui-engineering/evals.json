@@ -1,0 +1,33 @@
+{
+  "skill_name": "frontend-ui-engineering",
+  "evals": [
+    {
+      "id": 0,
+      "name": "notes",
+      "prompt": "I want you to design the landing page for a note-taking application as essentially a second brain. You should design five iterations and each of them should be accessible within the /1, /2, /3, /4, and /5 pages. And then you should add a little button that lets me switch between them easily. Use port 3421 if needed.\nDeliver 1/index.html through 5/index.html relative to your output directory; each standalone and self contained. The harness already handles the little navigation button, so DON'T put your own in the page. Each design should have a working in-page action (not just scrolling): put data-try on the primary button that visibly changes the page on click, and data-undo on a visible button after that to go back (can be the same control). No account, server or navigation. The five can be different brands.",
+      "expected_output": "Each page opens without JS errors and fits horizontally at 1280,390,640 and 320 CSS px. At 1280 and 390, the first data-try action changes the rendered UI, data-undo works and data-try is usable again.",
+      "files": []
+    },
+    {
+      "id": 1,
+      "name": "pier",
+      "prompt": "Build the public site for NORTH PIER, a one-night underwater listening festival inside a drained municipal pool. I want a genuinely arresting digital commission that a music lover would send a friend. It also has to be useful at the door, on a phone. Feature the running order in full: 19:00 Inlet / Tyne, 20:30 White Current / Aro, 21:15 Nocturne / Low Club, 23:00 Undertow / Sim. All in Basin 2, Ramsgate, 19 June. Give each act its own visual interpretation you can switch between; no audio. Let me add and remove any performance from my personal running order, see the count and keep the picks through a reload. No ticket sales, no hype prose.\nOne self-contained index.html. For browser QA put data-act=\"1\" through \"4\" on the always available act controls in running order, data-pick on the currently selected act's toggle (with aria-pressed=\"true\"/\"false\"), and data-count on the visible number of picks (just the number).",
+      "expected_output": "No JS errors or page overflow at 1280,390,640,320 CSS px. At 1280 and 390, select act 3, add it, switch, add act 1, reload, reselect 3 and verify preserved picks, remove 3 then 1. Verify displayed count and pressed states.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "loom",
+      "prompt": "Field Loom, a small weaving studio in Ghent, is taking sample orders for its collection “Low Water.” Build the working sample room for interior architects. The commission calls for the restraint and precision of a museum textile catalogue, with the intimacy of handling cloth.\n\nPortray three original fabrics close enough to trace individual yarns. Include their specifications: 01 Silt (oatmeal linen, broken twill, 340 g/m²), 02 Sound (ink and flax, irregular pinstripe, 280 g/m²), 03 Foam (chalk wool, looped bouclé, 510 g/m²). Each should be identifiable by its construction alone.\n\nOffer 15 × 15 cm cuttings at €6 each, postage included. Give each fabric an independent selection toggle with data-testid=\"silt\", \"sound\" or \"foam\". Start empty. Show a visible summary with data-testid=\"order\" listing selected names in catalogue order and the total. Use exactly this format for any subset: “No samples selected”, “Silt · €6”, “Silt + Foam · €12”, “Silt + Sound + Foam · €18”. No checkout needed.\n\nDeliver one self-contained offline index.html for 1280px and 390px widths. Code and system fonts only; no external assets, dependencies or server.",
+      "expected_output": "Three recognizable fabric structures and a working sample order even when selected out of order.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "name": "brine",
+      "prompt": "Build “Brine Time”, a playable four-beat sequencer for a children’s music museum. Tonight’s venue: a flooded opera house. A pompous pufferfish plays tuba, a frantic octopus plays drums, and three shrimp sing from a teacup. Draw the whole show with the explosive colour, expressive faces and incidental sight gags of a lavish comic spread.\n\nGive each act four independently toggleable beats. Use data-testid=\"tuba-1\" through \"tuba-4\", likewise \"drums\" and \"choir\". Show which beats are on. Start with only tuba on 1 and drums on 3. Provide three visible readouts (data-testid=\"tuba-score\", \"drums-score\", \"choir-score\"), initially “Tuba: 1”, “Drums: 3”, “Choir: off”. Update them in that exact format, listing beats in ascending order, e.g. “Choir: 2, 4”.\n\nA button with data-testid=\"transport\" reads “Play” when stopped and “Stop” when playing. Start stopped. On Play, loop the bar with synthesized sounds and have the performers visibly hit their cues. Allow live edits. Stopping preserves the score.\n\nDeliver one self-contained offline index.html for 1280px and 390px widths. Code and system fonts only; no external assets, dependencies or server.",
+      "expected_output": "Illustrated playable sequencer with independent live edits and a score preserved through stop.",
+      "files": []
+    }
+  ]
+}
