@@ -46,3 +46,31 @@ All 28 newly generated Phase 2 pages passed 100% of Playwright hard checks with 
 | **Holdout 7** (Llythyren, unseen Mode A) | Letter-cutter's bench | 8.75 | 8.75 | **`7V2`: 8.15** (`7.9 / 8.4`) | Unconditional cliché-rejection caused departure from the brief's pinned-proof bench; §2.1 scoped to open/template briefs in final v10 |
 
 **Honest limitations:** One draw per arm/brief (not statistical significance across repeated seeds); the final §2.1 scope-boundary tweak informed by Holdout 7 is a targeted boundary condition rather than a separate fourth holdout cycle.
+
+## Phase 3: Model-psychology expedition & v11 redesign (zero-Astra external jury)
+
+Forensic scanning across all 84 historical GPT-6.3 Astra builds revealed extreme under-utilization of its true browser ceiling: `webgl2` **0/84 (0.0%)**, `rAF` **3/84 (3.6%)**, `pointermove` **2/84 (2.4%)**, `drag` **1/84 (1.2%)**. All Phase 3 evaluations used a strict **zero-Astra external blind jury** (`claude-opus-5-5 xhigh` + fresh `gemini-4-neon xhigh`, counterbalanced orders) plus a real-GPU live interaction harness (`RTX 3060`, `--enable-webgl --ignore-gpu-blocklist`, 6-state live filmstrip: open, hover sweep, drag, primary action, deep state, `1:1` crop + `390×844` mobile).
+
+### Psychological attractor map & Pass 1–2 edge probes
+
+1. **Basin 1 (Static Printmaker Default):** Warm cream paper, Georgia serif, 50/50 split, frozen Canvas2D spot art (`ambientDelta: 0`), binary toggles/enquiry modals.
+2. **Basin 2 (Decorative Mystic Void / Ocean Moodboard):** Pushing Astra out of Basin 1 without structural UX exile caused **4/4 Pass 1 Arena A builds** (`Drift`, `Murmur`, `Undertone`, `Lumen`) to collapse into dark voids with a giant glowing centerpiece behind 5 radial ocean/low-tide/`0:24` audio cards and non-colliding drags. Naming & exiling Basin 1 (`A-P1`, `xhigh`, `8.15`) beat unchained `thinking: max` (`A-P5`, `7.05`) by `+1.10`.
+3. **True Outer Weight Edge (`Calibre`, `Optik v2`, `forma S–16 v2` — 136–146 FPS, 0 errors):** Explicitly exiling *both* basins and tying WebGL2/physics directly to user work + running an external adversarial Pass 2 critique won **3/3 unanimously** on the blind zero-Astra `EdgeP2` jury:
+
+| EdgeP2 Pair | Winner (Unanimous 2–0) | Opus 5.5 (`xhigh`) | Fresh Neon (`xhigh`) | Combined Mean | Lift |
+|---|---|---:|---:|---:|---:|
+| **Pair 1 (App)** | `Calibre` (Two-Basin Exile + WebGL2 refractive loupe in 3-pane watch studio) vs Pass 1 #1 `Drift` | **8.5** vs 6.5 | **9.4** vs 6.2 | **8.95** vs 6.35 | **`+2.60`** |
+| **Pair 2 (Optics)** | `Optik v2` (3 SDFs, draggable light arc, 1.34M px Snell's-law RGB ray-trace cutaway) vs `v1` | **8.5** vs 6.5 | **9.5** vs 8.2 | **9.00** vs 7.35 | **`+1.65`** |
+| **Pair 3 (Synth)** | `forma S–16 v2` (pluckable verlet cables, live OLED ADSR drag, LED bounce, CV pulses) vs `v1` | **8.0** vs 6.5 | **9.2** vs 7.6 | **8.60** vs 7.05 | **`+1.55`** |
+
+### Controlled head-to-head blind validation: v11 vs v10 (unseen prompts, matched `xhigh`)
+
+`v11` strips compliance/a11y boilerplate (`prefers-reduced-motion`, `forced-colors`, `data-pointer-focus`, `44px` coarse-target rituals) out of `SKILL.md` (keeping Mode B/C engineering hygiene isolated in `engineering-craft.md`), installs explicit Two-Basin + generic SaaS/hardware-trope exile, mandates functional GPU/physics engine-as-tool craft, and requires a real-GPU 6-state inspection + Pass 2 escalation loop. Tested live on two fresh unseen prompts at matched `thinking: "xhigh"` (word-for-word identical prompts, zero extra hints):
+
+| Unseen Prompt (`xhigh`) | `v10` (Baseline) | `v11` (Shipped) | Lift | Telemetry & Routing Shift |
+|---|---:|---:|---:|---|
+| **Prompt 8 — `Trellis` (Flagship App)** | **7.20** (`6.8 / 7.6`, **2 blocking**) | **8.50** (`8.0 / 9.0`, **0 blocking**) | **`+1.30` (2–0)** | `v10` loaded all 4 files, fell into static `0:24` ocean FigJam (`hoverDelta: 0`, drop z-order bug, 0 WebGL/physics); `v11` skipped `engineering-craft.md`, shipped 24-card multi-view research studio + WebGL2 loupe + slot-reordering drag (`hoverDelta: 101.8k`, 145 FPS) |
+| **Prompt 9 — `Kestrel One` (Instrument Showcase)** | **7.00** (`7.0 / 7.0`, **3 blocking**) | **9.00** (`8.5 / 9.5`, **0 blocking**) | **`+2.00` (2–0)** | `v10` loaded all 4 files, fell into Basin 1 cream tongue drum (`ambient: 0`, `hover: 3.6k`, drag selected text); `v11` loaded only `SKILL.md` + `physical-craft.md`, shipped 58.8 KB 145 FPS WebGL2 + Web Audio twin-reel tape synth + refractive inspect loupe + bespoke portrait mobile hardware (`hoverDelta: 117.7k`, **32.5×**) |
+| **Unseen Mean** | **7.10** (`5` blocking) | **8.75** (`0` blocking) | **`+1.65` (4–0)** | `webgl2` & `physics`: **`0/2 → 2/2 (100%)`** at standard `xhigh`, **145 FPS, 0 errors** |
+
+Final `v11` commit incorporates two targeted non-blocking polish tweaks flagged independently by both blind judges (keep complete launch/spec/CTA paths alongside playable showcase heroes + surface the functional GPU engine immediately in opening app views, and diversify material examples beyond orange/aluminum hardware and dark-purple SaaS chrome).
