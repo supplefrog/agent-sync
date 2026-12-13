@@ -15,6 +15,7 @@ Universal preferences across hosts.
 ## Clean-Codebase Discipline (All Projects)
 - Keep every project—including scripts and media/3D pipelines—modular with single-responsibility files, one source of truth per config/parameter, fast isolated diagnostic probes before slow rebuilds, prompt dead-code cleanup, and a brief architecture map when helpful.
 - **Golden-Zone Regression Locks:** Once a visual, behavioral, or functional subsystem is verified good, encode automated non-regression checks alongside the pipeline so later edits cannot silently break it.
+- **Blender safety:** Keep source files immutable (verify SHA-256), stage edits, preserve approved features and honor project gates. Before a full-resolution, full-timeline Cycles render, verify the build, run strict lint and collision checks, and get explicit user approval.
 
 ## Skills & Overrides (`C:\Users\E\Documents\Projects\agent-sync`)
 - Install reusable skills in `skills/<name>/SKILL.md` (lean, with only needed scripts/references)—not `~/.codex/skills`, `~/.gemini/config/skills`, or per-project folders unless project-specific. Use `skills-codex/` or `skills-antigravity/` only for genuinely harness-exclusive skills.
