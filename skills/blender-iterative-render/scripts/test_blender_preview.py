@@ -981,6 +981,81 @@ def test_6_scene_index_track_and_clean() -> None:
     print("[PASS] 6. scene-index + track (+X->RIGHT, -Z->DOWN synthetic camera proof) + clean orphan/venv sweep OK")
 
 
+def test_7_assets_and_crop_check() -> None:
+    import zipfile
+    import blender_assets
+    import blender_review_html
+
+    # 7a. Poly Haven plural type normalization & auto-format HDRI/model fetch + cache + zip-slip protection
+    seen_urls: list[str] = []
+    orig_fetch = blender_assets._fetch_json
+    orig_dl = blender_assets._download_file
+
+    def _fake_fetch(url: str, timeout: int = 15):
+        seen_urls.append(url)
+        if "/assets?t=models" in url:
+            return {"fir_tree_01": {"name": "Fir Tree 01", "type": 2, "tags": ["tree", "foliage"], "categories": ["nature"], "download_count": 999}}
+        if "/files/abandoned_greenhouse" in url:
+            return {"hdri": {"1k": {"exr": {"url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/exr/1k/abandoned_greenhouse_1k.exr"}}}}
+        if "/files/evil_asset" in url:
+            return {"blend": {"1k": {"blend": {"url": "https://dl.polyhaven.org/a.blend", "include": {"../escape.png": {"url": "https://dl.polyhaven.org/x.png"}}}}}}
+        if "ambientcg.com" in url:
+            return {"foundAssets": [{"assetId": "Concrete049", "downloadFolders": {"default": {"downloadFiletypeCategories": {"zip": {"downloads": [{"attribute": "1K-PNG", "downloadLink": "https://ambientcg.com/Concrete049_1K-PNG.zip"}]}}}}}]}
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    def _fake_dl(url: str, dest: Path, timeout: int = 60):
+        if dest.is_file() and dest.stat().st_size > 0:
+            return dest, True
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.suffix == ".zip":
+            with zipfile.ZipFile(dest, "w") as zf:
+                zf.writestr("Concrete049_1K-PNG_Color.png", b"COLOR")
+                zf.writestr("Concrete049_1K-PNG_Roughness.png", b"ROUGH")
+                zf.writestr("Concrete049_1K-PNG_NormalGL.png", b"NORM")
+        else:
+            dest.write_bytes(b"ASSET-BYTES")
+        return dest, False
+
+    try:
+        blender_assets._fetch_json = _fake_fetch
+        blender_assets._download_file = _fake_dl
+        hits = blender_assets.search_polyhaven("tree", asset_type="model", limit=5)
+        assert hits and hits[0]["id"] == "fir_tree_01" and any("?t=models" in u for u in seen_urls), f"Bad Poly Haven search: {hits} {seen_urls}"
+
+        with tempfile.TemporaryDirectory(prefix="bp_assets_test_") as td:
+            out_dir = Path(td)
+            r1 = blender_assets.fetch_polyhaven("abandoned_greenhouse", out_dir, fmt="auto", resolution="1k")
+            assert r1["format"] == "exr" and r1["cached"] is False and Path(r1["main_file"]).is_file(), r1
+            r2 = blender_assets.fetch_polyhaven("abandoned_greenhouse", out_dir, fmt="auto", resolution="1k")
+            assert r2["cached"] is True, r2
+
+            try:
+                blender_assets.fetch_polyhaven("evil_asset", out_dir, fmt="auto", resolution="1k")
+                raise AssertionError("Expected path traversal rejection")
+            except ValueError:
+                pass
+
+            acg = blender_assets.fetch_ambientcg("Concrete049", out_dir, resolution="1K", extract=True)
+            assert set(acg["maps"].keys()) >= {"color", "roughness", "normal_gl"}, acg
+
+            # 7b. crop-check contact sheet with factual stats & 4 native 1:1 crops
+            proof_p = out_dir / "proof.png"
+            ref_p = out_dir / "ref.png"
+            _make_png(proof_p, (180, 120, 60), size=(640, 360))
+            _make_png(ref_p, (130, 130, 125), size=(640, 360))
+            out_sheet = out_dir / "check.png"
+            rep = blender_review_html.build_crop_check(proof_p, out_sheet, ref_paths=[ref_p])
+            assert out_sheet.is_file() and len(rep["crops"]) == 4 and rep["proof_stats"]["sat_mean"] > rep["refs"][0]["stats"]["sat_mean"], rep
+    finally:
+        blender_assets._fetch_json = orig_fetch
+        blender_assets._download_file = orig_dl
+
+    p = blender_preview.build_parser()
+    a_cc = p.parse_args(["crop-check", "--proof", "p.png", "--ref", "r.jpg", "--out", "c.png"])
+    assert a_cc.func is blender_preview.cmd_crop_check
+    print("[PASS] 7. assets (Poly Haven plural/auto-HDRI/cache/path-safety + ambientCG extract) & crop-check OK")
+
+
 if __name__ == "__main__":
     test_1_py_compile()
     test_2_golden_flip_manifest_oom_and_qa_brief()
@@ -989,4 +1064,5 @@ if __name__ == "__main__":
     test_5_clip_behavioral()
     test_ab_clip_preview_sources()
     test_6_scene_index_track_and_clean()
-    print("\n=== ALL 6 GOLDEN-ZONE ADVERSARIAL REGRESSION SUITES PASSED 100% ===")
+    test_7_assets_and_crop_check()
+    print("\n=== ALL 7 GOLDEN-ZONE ADVERSARIAL REGRESSION SUITES PASSED 100% ===")

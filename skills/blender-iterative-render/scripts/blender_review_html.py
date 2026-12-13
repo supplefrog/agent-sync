@@ -558,3 +558,112 @@ def write_review_html(
     )
     out_html.write_text(rendered, encoding="utf-8")
     return out_html
+
+
+def _image_luma_sat_stats(img) -> dict[str, float]:
+    """Compute factual display luminance percentiles & mean HSV saturation (0..100)."""
+    import numpy as np
+
+    rgb = np.asarray(img.convert("RGB"), dtype=np.float32) / 255.0
+    luma = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]) * 255.0
+    cmax = rgb.max(axis=-1)
+    cmin = rgb.min(axis=-1)
+    sat = np.where(cmax > 1e-6, (cmax - cmin) / np.maximum(cmax, 1e-6), 0.0) * 100.0
+    return {
+        "luma_p05": round(float(np.percentile(luma, 5)), 1),
+        "luma_p50": round(float(np.percentile(luma, 50)), 1),
+        "luma_p95": round(float(np.percentile(luma, 95)), 1),
+        "sat_mean": round(float(sat.mean()), 1),
+    }
+
+
+def build_crop_check(
+    proof_path: Path,
+    out_path: Path,
+    ref_paths: list[Path] | None = None,
+    crops: list[tuple[int, int, int, int]] | None = None,
+) -> dict[str, Any]:
+    """Build a 1:1 native-pixel zoom & reference-comparison contact sheet for fast visual tell inspection."""
+    from PIL import Image, ImageDraw, ImageOps
+
+    with Image.open(proof_path) as im:
+        proof = ImageOps.exif_transpose(im).convert("RGB")
+    pw, ph = proof.size
+    proof_stats = _image_luma_sat_stats(proof)
+
+    refs: list[tuple[str, Any, dict[str, float]]] = []
+    for rp in (ref_paths or [])[:2]:
+        with Image.open(rp) as rim:
+            rimg = ImageOps.exif_transpose(rim).convert("RGB")
+        refs.append((rp.name, rimg, _image_luma_sat_stats(rimg)))
+
+    # Default 4 native 1:1 inspection crops: upper-left, upper-right (skyline/foliage), center focal, lower foreground contact.
+    cw = min(max(pw // 3, 180), pw)
+    ch = min(max(ph // 3, 140), ph)
+    if crops:
+        crop_boxes = [
+            (
+                max(0, min(x0, pw - 1)),
+                max(0, min(y0, ph - 1)),
+                max(1, min(x1, pw)),
+                max(1, min(y1, ph)),
+            )
+            for (x0, y0, x1, y1) in crops[:4]
+        ]
+        crop_labels = [f"Crop {i + 1} ({b[0]},{b[1]}-{b[2]},{b[3]})" for i, b in enumerate(crop_boxes)]
+    else:
+        crop_boxes = [
+            (int(pw * 0.04), int(ph * 0.04), min(pw, int(pw * 0.04) + cw), min(ph, int(ph * 0.04) + ch)),
+            (max(0, int(pw * 0.96) - cw), int(ph * 0.04), int(pw * 0.96), min(ph, int(ph * 0.04) + ch)),
+            (max(0, (pw - cw) // 2), max(0, (ph - ch) // 2), min(pw, (pw + cw) // 2), min(ph, (ph + ch) // 2)),
+            (max(0, (pw - cw) // 2), max(0, int(ph * 0.96) - ch), min(pw, (pw + cw) // 2), int(ph * 0.96)),
+        ]
+        crop_labels = ["1:1 Upper-Left (Horizon/BG)", "1:1 Upper-Right (Horizon/Foliage)", "1:1 Center (Focal)", "1:1 Lower (Foreground/Contact)"]
+
+    pad = 12
+    bar_h = 26
+    top_count = 1 + len(refs)
+    top_tile_w = 560 if top_count == 2 else (420 if top_count == 3 else 760)
+    top_tile_h = int(round(top_tile_w * ph / max(pw, 1)))
+    total_w = max(top_count * top_tile_w + (top_count + 1) * pad, 4 * cw + 5 * pad)
+    crop_tile_w = (total_w - 5 * pad) // 4
+    crop_tile_h = ch
+    total_h = pad + bar_h + top_tile_h + pad + bar_h + crop_tile_h + pad
+
+    sheet = Image.new("RGB", (total_w, total_h), (22, 24, 30))
+    draw = ImageDraw.Draw(sheet)
+
+    def _paste_fit(img_obj, x: int, y: int, box_w: int, box_h: int) -> None:
+        fitted = ImageOps.contain(img_obj, (box_w, box_h), Image.Resampling.LANCZOS)
+        sheet.paste(fitted, (x + (box_w - fitted.width) // 2, y + (box_h - fitted.height) // 2))
+
+    # Top row: Proof + optional Refs
+    top_items = [(f"PROOF: {proof_path.name}", proof, proof_stats)] + [
+        (f"REF: {name}", rimg, rstats) for (name, rimg, rstats) in refs
+    ]
+    top_x0 = (total_w - (top_count * top_tile_w + (top_count - 1) * pad)) // 2
+    for idx, (lbl, img_obj, st) in enumerate(top_items):
+        tx = top_x0 + idx * (top_tile_w + pad)
+        stat_str = f"{lbl[:28]} | L:{st['luma_p05']:.0f}/{st['luma_p50']:.0f}/{st['luma_p95']:.0f} S:{st['sat_mean']:.0f}%"
+        draw.text((tx + 4, pad + 5), stat_str, fill=(235, 240, 248))
+        _paste_fit(img_obj, tx, pad + bar_h, top_tile_w, top_tile_h)
+
+    # Bottom row: Native 1:1 crops (unscaled, preserving exact pixel tells!)
+    crop_y = pad + bar_h + top_tile_h + pad
+    for idx, (box, lbl) in enumerate(zip(crop_boxes, crop_labels)):
+        cx = pad + idx * (crop_tile_w + pad)
+        draw.text((cx + 4, crop_y + 5), lbl[:38], fill=(170, 210, 255))
+        patch = proof.crop(box)
+        if patch.width > crop_tile_w or patch.height > crop_tile_h:
+            patch = patch.crop((0, 0, min(patch.width, crop_tile_w), min(patch.height, crop_tile_h)))
+        sheet.paste(patch, (cx + (crop_tile_w - patch.width) // 2, crop_y + bar_h + (crop_tile_h - patch.height) // 2))
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out_path)
+    return {
+        "out": str(out_path),
+        "proof_size": [pw, ph],
+        "proof_stats": proof_stats,
+        "refs": [{"name": name, "stats": rstats} for (name, _, rstats) in refs],
+        "crops": [list(b) for b in crop_boxes],
+    }

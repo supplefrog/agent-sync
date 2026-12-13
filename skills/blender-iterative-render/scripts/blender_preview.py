@@ -1635,10 +1635,38 @@ def cmd_assets(args: argparse.Namespace) -> int:
         return 0
     if args.action == "fetch":
         out_dir = Path(args.out).resolve()
-        rec = blender_assets.fetch_polyhaven(args.id, out_dir, fmt=args.format, resolution=args.res) if args.source == "polyhaven" else blender_assets.fetch_ambientcg(args.id, out_dir, resolution=args.res)
+        if args.source == "polyhaven":
+            rec = blender_assets.fetch_polyhaven(args.id, out_dir, fmt=args.format, resolution=args.res)
+        else:
+            rec = blender_assets.fetch_ambientcg(args.id, out_dir, resolution=args.res, extract=not args.no_extract)
         print(json.dumps(rec, indent=2))
         return 0
     raise ValueError(f"Unsupported assets action: {args.action!r}")
+
+
+def cmd_crop_check(args: argparse.Namespace) -> int:
+    proof_path = Path(args.proof).resolve()
+    ref_paths: list[Path] = []
+    for raw in args.ref or []:
+        for part in str(raw).split(","):
+            part = part.strip()
+            if part:
+                ref_paths.append(Path(part).resolve())
+    crops: list[tuple[int, int, int, int]] | None = None
+    if args.crops:
+        crops = []
+        for seg in str(args.crops).split(";"):
+            seg = seg.strip()
+            if not seg:
+                continue
+            vals = [int(v.strip()) for v in seg.split(",")]
+            if len(vals) != 4:
+                raise ValueError(f"Each --crops box must be x0,y0,x1,y1; got {seg!r}")
+            crops.append((vals[0], vals[1], vals[2], vals[3]))
+    out_path = Path(args.out).resolve() if args.out else proof_path.with_name(f"{proof_path.stem}_crop_check.png")
+    rep = blender_review_html.build_crop_check(proof_path, out_path, ref_paths=ref_paths, crops=crops)
+    print(json.dumps(rep, indent=2))
+    return 0
 
 
 def cmd_compare_html(args: argparse.Namespace) -> int:
@@ -2029,11 +2057,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_as.add_argument("--type", dest="asset_type", default="all")
     p_as.add_argument("--limit", type=int, default=12)
     p_as.add_argument("--id", default="")
-    p_as.add_argument("--format", default="blend")
+    p_as.add_argument("--format", default="auto")
     p_as.add_argument("--res", default="1k")
     p_as.add_argument("--out", default="assets")
+    p_as.add_argument("--no-extract", action="store_true", help="Do not extract ambientCG PBR zip files")
     p_as.add_argument("--blender")
     p_as.set_defaults(func=cmd_assets)
+
+    p_cc = sub.add_parser("crop-check", help="Fast 1:1 native-pixel zoom & reference comparison sheet to spot CG/LOD tells")
+    p_cc.add_argument("--proof", required=True, help="Rendered proof image path")
+    p_cc.add_argument("--ref", action="append", default=[], help="Optional reference image path(s) (repeatable or comma-separated)")
+    p_cc.add_argument("--crops", default="", help="Optional 1:1 crop boxes 'x0,y0,x1,y1;...' (defaults to 4 automatic zones)")
+    p_cc.add_argument("--out", default="", help="Output contact-sheet PNG path")
+    p_cc.set_defaults(func=cmd_crop_check)
 
     p_html = sub.add_parser("compare-html", help="Build standalone interactive before/after & live-grade review HTML")
     p_html.add_argument("--current", required=True)
