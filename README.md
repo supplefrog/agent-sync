@@ -9,6 +9,7 @@ Lean personal skill and agent instruction repository, wired directly into local 
 - `skills-codex/<name>/SKILL.md`, `skills-antigravity/<name>/SKILL.md` — Optional harness-exclusive skills (created only when needed).
 - `overrides/<harness>.md` — Harness-specific operational guardrails (`antigravity.md`, `codex.md`).
 - `mcps.json` & `tools/sync_codex_mcps.py` — Shared MCP server manifest (`exa`, `parallel`, `learnharness`), safely synced into `~/.codex/config.toml` by `setup-links.ps1` while preserving Codex-only entries; mirror shared entries into T3 Code via `t3_mcp_server_update`.
+- `claude-settings.json` — Managed portable Claude Code defaults (disables cloud-synced plugins/skills/connectors and auto-memory by default while remaining overridable per project in `.claude/settings.local.json`), merged into `~/.claude/settings.json` without clobbering local keys.
 - `tools/codex_workspace_mcp.py` — Codex-only gap adapter for Codex Cloud environment creation/publication, ChatGPT project creation, durable cloud threads, and private cloud-file export; runs on system Python 3.12 + `~/.local/share/codex-workspace-mcp/deps` with auto-resolved `codex.exe` (no repo `.venv`).
 - `setup-links.ps1` — Idempotent Windows script that wires:
   - `~/.agents/skills` -> `skills/` (NTFS junction)
@@ -16,7 +17,7 @@ Lean personal skill and agent instruction repository, wired directly into local 
   - `~/.codex/skills/<name>` -> `skills-codex/<name>` (per-skill NTFS junctions when `skills-codex/` is non-empty, leaving unmanaged Codex skills untouched)
   - `~/.gemini/config/AGENTS.md` and `~/.t3/userdata/providers/antigravity/*/config/AGENTS.md` <- composed from `AGENTS.md` + `overrides/antigravity.md`
   - `~/.pi/agent/AGENTS.md` -> `AGENTS.md` (hardlink when `~/.pi/agent` exists; Pi discovers `~/.agents/skills/` natively)
-  - `~/.claude/CLAUDE.md` -> `AGENTS.md` (hardlink) and `~/.claude/skills/<name>` -> `skills/<name>` (per-skill NTFS junctions leaving unmanaged Claude entries intact, when `~/.claude` exists)
+  - `~/.claude/CLAUDE.md` -> `AGENTS.md` (hardlink), `~/.claude/skills/<name>` -> `skills/<name>` (per-skill NTFS junctions leaving unmanaged Claude entries intact), and `~/.claude/settings.json` <- managed defaults merged from `claude-settings.json` (when `~/.claude` exists)
   - `~/.codex/AGENTS.md` <- composed from `AGENTS.md` + `overrides/codex.md` by default (pass `-SkipCodex` to skip), and `~/.codex/config.toml` <- shared MCPs synced from `mcps.json`
 
 ## Usage

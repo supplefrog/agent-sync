@@ -149,6 +149,71 @@ function Write-ComposedFile {
     Write-Host "Composed: $TargetPath"
 }
 
+function ConvertTo-OrderedMap {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [System.Collections.IDictionary]) {
+        $map = [ordered]@{}
+        foreach ($k in $Value.Keys) {
+            $map[$k] = ConvertTo-OrderedMap $Value[$k]
+        }
+        return $map
+    }
+    if ($Value -is [pscustomobject]) {
+        $map = [ordered]@{}
+        foreach ($prop in $Value.PSObject.Properties) {
+            $map[$prop.Name] = ConvertTo-OrderedMap $prop.Value
+        }
+        return $map
+    }
+    if ($Value -is [System.Collections.IEnumerable] -and -not ($Value -is [string])) {
+        return @($Value | ForEach-Object { ConvertTo-OrderedMap $_ })
+    }
+    return $Value
+}
+
+function Merge-OrderedMap {
+    param(
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Base,
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Overlay
+    )
+    foreach ($k in $Overlay.Keys) {
+        $ov = $Overlay[$k]
+        if ($Base.Contains($k) -and ($Base[$k] -is [System.Collections.IDictionary]) -and ($ov -is [System.Collections.IDictionary])) {
+            Merge-OrderedMap -Base $Base[$k] -Overlay $ov
+        } else {
+            $Base[$k] = $ov
+        }
+    }
+}
+
+function Sync-JsonDefaults {
+    param(
+        [Parameter(Mandatory = $true)][string]$DefaultsPath,
+        [Parameter(Mandatory = $true)][string]$TargetPath
+    )
+    if (-not (Test-Path -LiteralPath $DefaultsPath -PathType Leaf)) {
+        return
+    }
+    $defaults = ConvertTo-OrderedMap ([System.IO.File]::ReadAllText($DefaultsPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+    $existingText = $null
+    $current = [ordered]@{}
+    if (Test-Path -LiteralPath $TargetPath -PathType Leaf) {
+        $existingText = [System.IO.File]::ReadAllText($TargetPath, [System.Text.Encoding]::UTF8)
+        if ($existingText.Trim()) {
+            $current = ConvertTo-OrderedMap ($existingText | ConvertFrom-Json)
+        }
+    }
+    Merge-OrderedMap -Base $current -Overlay $defaults
+    $nextText = ($current | ConvertTo-Json -Depth 10) + "`n"
+    if ($existingText -ne $nextText) {
+        [System.IO.File]::WriteAllText($TargetPath, $nextText, (New-Object System.Text.UTF8Encoding($false)))
+        Write-Host "Synced JSON defaults: $TargetPath"
+    } else {
+        Write-Host "OK JSON defaults: $TargetPath"
+    }
+}
+
 function Sync-PerSkillJunctions {
     param(
         [Parameter(Mandatory = $true)][string]$RootDir,
@@ -271,6 +336,10 @@ if (Test-Path -LiteralPath $claudeDir -PathType Container) {
     $claudeMd = Join-Path $claudeDir 'CLAUDE.md'
     Ensure-FileHardlink -LinkPath $claudeMd -TargetPath $agentsMdTarget
     $writtenRuleFiles += $claudeMd
+
+    $claudeDefaults = Join-Path $repoRoot 'claude-settings.json'
+    $claudeSettings = Join-Path $claudeDir 'settings.json'
+    Sync-JsonDefaults -DefaultsPath $claudeDefaults -TargetPath $claudeSettings
 }
 
 if (-not $SkipCodex) {
