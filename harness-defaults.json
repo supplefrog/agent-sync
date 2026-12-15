@@ -1,0 +1,226 @@
+{
+  "claude": {
+    "syncClaudeAiPlugins": false,
+    "syncClaudeAiSkills": false,
+    "autoMemoryEnabled": false,
+    "env": {
+      "ENABLE_CLAUDEAI_MCP_SERVERS": "false"
+    }
+  },
+  "pi": {
+    "defaultProvider": "openai-codex",
+    "defaultModel": "gpt-6.2-sol",
+    "defaultThinkingLevel": "high",
+    "defaultTools": [
+      "read",
+      "powershell",
+      "edit",
+      "write",
+      "grep",
+      "find",
+      "codemode",
+      "tool_search"
+    ],
+    "codemode": {
+      "mode": "on",
+      "inlineBudget": 3000
+    },
+    "transport": "auto"
+  },
+  "codex": {
+    "model": "gpt-6.2-astra",
+    "model_reasoning_effort": "high",
+    "features": {
+      "memories": false
+    },
+    "skills_bundled_enabled": false,
+    "plugins_default_enabled": false,
+    "plugins": {
+      "notion@openai-curated": false,
+      "documents@openai-primary-runtime": false,
+      "spreadsheets@openai-primary-runtime": false,
+      "presentations@openai-primary-runtime": false,
+      "github@openai-curated": false,
+      "life-science-research@openai-curated": false,
+      "hyperframes@openai-curated": false,
+      "codex-security@openai-curated": false,
+      "pdf@openai-primary-runtime": false,
+      "template-creator@openai-primary-runtime": false,
+      "latex@openai-bundled": false,
+      "research-tools@local-agent-skills": false,
+      "agent-ops@local-agent-skills": false,
+      "visualize@openai-bundled": true,
+      "codex-app-tools@openai-bundled": true,
+      "browser@openai-bundled": true,
+      "unified-computer-use@openai-bundled": true,
+      "chrome@openai-bundled": true,
+      "computer-use@openai-bundled": true
+    }
+  },
+  "t3": {
+    "settings": {
+      "defaultModelSelection": {
+        "instanceId": "antigravity",
+        "model": "gemini-4-neon"
+      },
+      "textGenerationModelSelection": {
+        "instanceId": "codex",
+        "model": "gpt-5.5",
+        "options": [
+          {
+            "id": "reasoningEffort",
+            "value": "medium"
+          }
+        ]
+      },
+      "idleCompaction": "onReturn",
+      "storageCleanup": {
+        "worktreeOnMerge": true
+      },
+      "enableAgentDeviceAccess": true,
+      "enableDeviceSupport": true,
+      "sidebarAutoSettleAfterDays": null,
+      "providerInstances": {
+        "antigravity": {
+          "driver": "antigravity",
+          "displayName": "Antigravity",
+          "enabled": true,
+          "usageAccess": "allowed"
+        },
+        "pi": {
+          "driver": "pi",
+          "enabled": true,
+          "usageAccess": "allowed",
+          "config": {
+            "binaryPath": "C:\\Users\\E\\AppData\\Roaming\\fnm\\node-versions\\v24.12.0\\installation\\pi.cmd",
+            "launchArgs": "",
+            "customModels": []
+          }
+        },
+        "claudeAgent": {
+          "driver": "claudeAgent",
+          "enabled": true,
+          "usageAccess": "allowed",
+          "config": {
+            "binaryPath": "claude",
+            "homePath": "",
+            "customModels": [],
+            "launchArgs": ""
+          }
+        },
+        "codex": {
+          "driver": "codex",
+          "usageAccess": "allowed"
+        },
+        "opencode": {
+          "driver": "opencode",
+          "enabled": false
+        },
+        "grok": {
+          "driver": "grok",
+          "enabled": false
+        }
+      },
+      "providerModelPreferences": {
+        "antigravity": {
+          "hiddenModels": [
+            "gpt-oss-120b-medium",
+            "gemini-4-argon",
+            "gemini-4-hydrogen",
+            "gemini-pro-orchestrator-g1-pro",
+            "gemini-3.8-flash",
+            "gemini-pro-orchestrator-argon",
+            "gemini-pro-orchestrator",
+            "gemini-4-carbon"
+          ],
+          "modelOrder": []
+        },
+        "pi": {
+          "hiddenModels": [
+            "openai-codex/gpt-5.6-luna",
+            "openai-codex/gpt-5.6-sol",
+            "openai-codex/gpt-5.6-terra",
+            "openai-codex/gpt-6-astra",
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6-sol",
+            "openai-codex/gpt-6.1-terra",
+            "openai-codex/gpt-6.2-astra"
+          ],
+          "modelOrder": []
+        },
+        "claudeAgent": {
+          "hiddenModels": [
+            "claude-haiku-4-5",
+            "claude-sonnet-4-6",
+            "claude-sonnet-5",
+            "claude-opus-4-5",
+            "claude-opus-4-6",
+            "claude-opus-4-7",
+            "claude-opus-4-8",
+            "claude-opus-5",
+            "claude-fable-5",
+            "claude-fable-5-1"
+          ],
+          "modelOrder": []
+        },
+        "codex": {
+          "hiddenModels": [
+            "gpt-5.6-terra",
+            "gpt-5.6-luna",
+            "gpt-5.6-sol",
+            "gpt-6.1-sol",
+            "gpt-6.1-terra",
+            "gpt-6-astra",
+            "gpt-6-luna",
+            "gpt-6-sol"
+          ],
+          "modelOrder": []
+        }
+      }
+    },
+    "client_settings": {
+      "notificationMode": "notifications-and-sound",
+      "inAppNotificationsEnabled": true,
+      "diffColorScheme": "red-green",
+      "chatWidth": "comfortable",
+      "htmlPreviewWidth": "chat",
+      "usageLimitsShowUsed": false,
+      "effortDisplay": "label",
+      "panelAnimationDurationMs": 0,
+      "browserSearchEngine": "duckduckgo",
+      "browserAutoShowFloatingPreview": true,
+      "confirmQuit": "hold",
+      "confirmThreadArchive": false,
+      "confirmTerminalClose": true,
+      "confirmThreadDelete": true,
+      "confirmThreadUnpin": false,
+      "diffFilesCollapsed": true,
+      "diffIgnoreWhitespace": true,
+      "diffLayout": "stacked",
+      "glassOpacity": 80,
+      "fontSizeInterface": 16,
+      "fontSizePrompt": 14,
+      "fontSizeCode": 13,
+      "fontSizeTerminal": 12,
+      "sendShortcut": "enter",
+      "followUpBehavior": "steer",
+      "sideThreadOpenTarget": "panel",
+      "proactivePanelsEnabled": false,
+      "showSkillsInSlashMenu": true,
+      "toolCallVisibility": "showAll",
+      "sidebarWorkingShelfEnabled": true,
+      "sidebarProjectGroupingMode": "repository",
+      "sidebarProjectSortOrder": "updated_at",
+      "sidebarThreadSortOrder": "updated_at",
+      "speechRemoveFillerWords": true,
+      "snapShotEnabled": true,
+      "snapShotIncludeAccessibility": true,
+      "wordWrap": true,
+      "mathRenderingEnabled": false
+    },
+    "desktop_settings": {
+      "updateChannel": "nightly",
+      "updateChannelConfiguredByUser": true
+    }
+  }
+}

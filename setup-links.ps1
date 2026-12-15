@@ -1,7 +1,9 @@
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
-    [switch]$SkipCodex
+    [switch]$SkipCodex,
+    [switch]$ExportT3,
+    [switch]$RestoreT3
 )
 
 $ErrorActionPreference = 'Stop'
@@ -149,68 +151,23 @@ function Write-ComposedFile {
     Write-Host "Composed: $TargetPath"
 }
 
-function ConvertTo-OrderedMap {
-    param($Value)
-    if ($null -eq $Value) { return $null }
-    if ($Value -is [System.Collections.IDictionary]) {
-        $map = [ordered]@{}
-        foreach ($k in $Value.Keys) {
-            $map[$k] = ConvertTo-OrderedMap $Value[$k]
-        }
-        return $map
-    }
-    if ($Value -is [pscustomobject]) {
-        $map = [ordered]@{}
-        foreach ($prop in $Value.PSObject.Properties) {
-            $map[$prop.Name] = ConvertTo-OrderedMap $prop.Value
-        }
-        return $map
-    }
-    if ($Value -is [System.Collections.IEnumerable] -and -not ($Value -is [string])) {
-        return @($Value | ForEach-Object { ConvertTo-OrderedMap $_ })
-    }
-    return $Value
-}
-
-function Merge-OrderedMap {
+function Invoke-PythonScript {
     param(
-        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Base,
-        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Overlay
+        [Parameter(Mandatory = $true)][string]$ScriptPath,
+        [Parameter(Mandatory = $true)][string[]]$Arguments
     )
-    foreach ($k in $Overlay.Keys) {
-        $ov = $Overlay[$k]
-        if ($Base.Contains($k) -and ($Base[$k] -is [System.Collections.IDictionary]) -and ($ov -is [System.Collections.IDictionary])) {
-            Merge-OrderedMap -Base $Base[$k] -Overlay $ov
-        } else {
-            $Base[$k] = $ov
-        }
-    }
-}
-
-function Sync-JsonDefaults {
-    param(
-        [Parameter(Mandatory = $true)][string]$DefaultsPath,
-        [Parameter(Mandatory = $true)][string]$TargetPath
-    )
-    if (-not (Test-Path -LiteralPath $DefaultsPath -PathType Leaf)) {
-        return
-    }
-    $defaults = ConvertTo-OrderedMap ([System.IO.File]::ReadAllText($DefaultsPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
-    $existingText = $null
-    $current = [ordered]@{}
-    if (Test-Path -LiteralPath $TargetPath -PathType Leaf) {
-        $existingText = [System.IO.File]::ReadAllText($TargetPath, [System.Text.Encoding]::UTF8)
-        if ($existingText.Trim()) {
-            $current = ConvertTo-OrderedMap ($existingText | ConvertFrom-Json)
-        }
-    }
-    Merge-OrderedMap -Base $current -Overlay $defaults
-    $nextText = ($current | ConvertTo-Json -Depth 10) + "`n"
-    if ($existingText -ne $nextText) {
-        [System.IO.File]::WriteAllText($TargetPath, $nextText, (New-Object System.Text.UTF8Encoding($false)))
-        Write-Host "Synced JSON defaults: $TargetPath"
+    $python312 = 'C:\Users\E\AppData\Local\Programs\Python\Python312\python.exe'
+    if (Test-Path -LiteralPath $python312 -PathType Leaf) {
+        & $python312 -B $ScriptPath @Arguments
+    } elseif (Get-Command py -ErrorAction SilentlyContinue) {
+        & py -3 -B $ScriptPath @Arguments
+    } elseif (Get-Command python -ErrorAction SilentlyContinue) {
+        & python -B $ScriptPath @Arguments
     } else {
-        Write-Host "OK JSON defaults: $TargetPath"
+        throw "Python 3 not found to run $ScriptPath"
+    }
+    if ($LASTEXITCODE -ne 0) {
+        throw "$ScriptPath exited with code $LASTEXITCODE"
     }
 }
 
@@ -336,11 +293,10 @@ if (Test-Path -LiteralPath $claudeDir -PathType Container) {
     $claudeMd = Join-Path $claudeDir 'CLAUDE.md'
     Ensure-FileHardlink -LinkPath $claudeMd -TargetPath $agentsMdTarget
     $writtenRuleFiles += $claudeMd
-
-    $claudeDefaults = Join-Path $repoRoot 'claude-settings.json'
-    $claudeSettings = Join-Path $claudeDir 'settings.json'
-    Sync-JsonDefaults -DefaultsPath $claudeDefaults -TargetPath $claudeSettings
 }
+
+$mcpsManifest = Join-Path $repoRoot 'mcps.json'
+$codexConfigToml = Join-Path $HOME '.codex\config.toml'
 
 if (-not $SkipCodex) {
     $codexSkillsDir = Join-Path $HOME '.codex\skills'
@@ -351,26 +307,38 @@ if (-not $SkipCodex) {
     Write-ComposedFile -TargetPath $codexAgentsMd -SourcePaths @($agentsMdTarget, $codexOverride) -HeaderComment $codexHeader
     $writtenRuleFiles += $codexAgentsMd
 
-    $mcpsManifest = Join-Path $repoRoot 'mcps.json'
     $syncMcpsScript = Join-Path $repoRoot 'tools\sync_codex_mcps.py'
-    $codexConfigToml = Join-Path $HOME '.codex\config.toml'
     if ((Test-Path -LiteralPath $mcpsManifest -PathType Leaf) -and
         (Test-Path -LiteralPath $syncMcpsScript -PathType Leaf) -and
         (Test-Path -LiteralPath $codexConfigToml -PathType Leaf)) {
-        $python312 = 'C:\Users\E\AppData\Local\Programs\Python\Python312\python.exe'
-        if (Test-Path -LiteralPath $python312 -PathType Leaf) {
-            & $python312 -B $syncMcpsScript --manifest $mcpsManifest --config $codexConfigToml
-        } elseif (Get-Command py -ErrorAction SilentlyContinue) {
-            & py -3 -B $syncMcpsScript --manifest $mcpsManifest --config $codexConfigToml
-        } elseif (Get-Command python -ErrorAction SilentlyContinue) {
-            & python -B $syncMcpsScript --manifest $mcpsManifest --config $codexConfigToml
-        } else {
-            throw "Python 3 not found to sync $mcpsManifest into $codexConfigToml"
-        }
-        if ($LASTEXITCODE -ne 0) {
-            throw "sync_codex_mcps.py exited with code $LASTEXITCODE"
-        }
+        Invoke-PythonScript -ScriptPath $syncMcpsScript -Arguments @('--manifest', $mcpsManifest, '--config', $codexConfigToml)
     }
+}
+
+$harnessDefaults = Join-Path $repoRoot 'harness-defaults.json'
+$syncDefaultsScript = Join-Path $repoRoot 'tools\sync_harness_defaults.py'
+if ((Test-Path -LiteralPath $harnessDefaults -PathType Leaf) -and
+    (Test-Path -LiteralPath $syncDefaultsScript -PathType Leaf)) {
+    $defaultArgs = @('--defaults', $harnessDefaults)
+    if (Test-Path -LiteralPath $mcpsManifest -PathType Leaf) {
+        $defaultArgs += @('--mcps', $mcpsManifest)
+    }
+    if (Test-Path -LiteralPath $claudeDir -PathType Container) {
+        $defaultArgs += @('--claude-settings', (Join-Path $claudeDir 'settings.json'))
+    }
+    if (Test-Path -LiteralPath $piAgentDir -PathType Container) {
+        $defaultArgs += @('--pi-settings', (Join-Path $piAgentDir 'settings.json'), '--pi-mcp', (Join-Path $piAgentDir 'mcp.json'))
+    }
+    if ((-not $SkipCodex) -and (Test-Path -LiteralPath $codexConfigToml -PathType Leaf)) {
+        $defaultArgs += @('--codex-config', $codexConfigToml)
+    }
+    $t3Userdata = Join-Path $HOME '.t3\userdata'
+    if (($ExportT3 -or $RestoreT3) -and (Test-Path -LiteralPath $t3Userdata -PathType Container)) {
+        $defaultArgs += @('--t3-userdata', $t3Userdata)
+        if ($ExportT3) { $defaultArgs += '--export-t3' }
+        if ($RestoreT3) { $defaultArgs += '--restore-t3' }
+    }
+    Invoke-PythonScript -ScriptPath $syncDefaultsScript -Arguments $defaultArgs
 }
 
 Write-Host ""
