@@ -16,6 +16,7 @@ Lean personal skill and agent instruction repository, wired directly into local 
   - `~/.codex/skills/<name>` -> `skills-codex/<name>` (per-skill NTFS junctions when `skills-codex/` is non-empty, leaving unmanaged Codex skills untouched)
   - `~/.gemini/config/AGENTS.md` and `~/.t3/userdata/providers/antigravity/*/config/AGENTS.md` <- composed from `AGENTS.md` + `overrides/antigravity.md`
   - `~/.pi/agent/AGENTS.md` -> `AGENTS.md` (hardlink when `~/.pi/agent` exists; Pi discovers `~/.agents/skills/` natively)
+  - `~/.claude/CLAUDE.md` -> `AGENTS.md` (hardlink) and `~/.claude/skills/<name>` -> `skills/<name>` (per-skill NTFS junctions leaving unmanaged Claude entries intact, when `~/.claude` exists)
   - `~/.codex/AGENTS.md` <- composed from `AGENTS.md` + `overrides/codex.md` by default (pass `-SkipCodex` to skip), and `~/.codex/config.toml` <- shared MCPs synced from `mcps.json`
 
 ## Usage

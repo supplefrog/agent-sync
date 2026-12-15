@@ -263,6 +263,16 @@ if (Test-Path -LiteralPath $piAgentDir -PathType Container) {
     $writtenRuleFiles += $piAgentsMd
 }
 
+$claudeDir = Join-Path $HOME '.claude'
+if (Test-Path -LiteralPath $claudeDir -PathType Container) {
+    $claudeSkillsDir = Join-Path $claudeDir 'skills'
+    Sync-PerSkillJunctions -RootDir $claudeSkillsDir -SourceDirs @($skillsTarget) -OwnedPrefix $repoRoot -PreserveUnmanaged
+
+    $claudeMd = Join-Path $claudeDir 'CLAUDE.md'
+    Ensure-FileHardlink -LinkPath $claudeMd -TargetPath $agentsMdTarget
+    $writtenRuleFiles += $claudeMd
+}
+
 if (-not $SkipCodex) {
     $codexSkillsDir = Join-Path $HOME '.codex\skills'
     Sync-PerSkillJunctions -RootDir $codexSkillsDir -SourceDirs @($codexSkillsTarget) -OwnedPrefix $codexSkillsTarget -PreserveUnmanaged
