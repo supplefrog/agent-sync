@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -1394,6 +1395,20 @@ class MediaToolTests(unittest.TestCase):
 
 
 class SkillAndReaderParityTests(unittest.TestCase):
+    def test_skill_entry_budget_and_on_demand_guides(self):
+        root = Path(__file__).resolve().parent.parent
+        entry = (root / 'SKILL.md').read_text(encoding='utf-8')
+        # Keep the direct path below half the old 10 KB entry, independent of tokenizer.
+        self.assertLessEqual(len(entry.encode('utf-8')), 5000)
+        guides = set(re.findall(r'\]\((references/[^)]+\.md)\)', entry))
+        self.assertEqual(guides, {p.relative_to(root).as_posix() for p in (root / 'references').glob('*.md')})
+        for guide in guides:
+            text = (root / guide).read_text(encoding='utf-8')
+            for script, args in re.findall(r'^python S/([\w.]+\.py) (.*)$', text, re.MULTILINE):
+                source = (root / 'scripts' / script).read_text(encoding='utf-8')
+                for flag in re.findall(r'--[\w-]+', args):
+                    self.assertRegex(source, rf"""['"]{re.escape(flag)}['"]""", f'{guide}: {script}')
+
     def test_skill_frontmatter_yaml_and_multiline_sources(self):
         skill_text = (Path(__file__).resolve().parent.parent / 'SKILL.md').read_text(encoding='utf-8')
         frontmatter = skill_text.split('---', 2)[1]
