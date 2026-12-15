@@ -8,6 +8,7 @@
       "bearer_token_env_var": "PARALLEL_API_KEY"
     },
     "learnharness": {
+      "enabled": false,
       "command": "C:/Users/E/AppData/Roaming/fnm/node-versions/v24.12.0/installation/node.exe",
       "args": [
         "C:/Users/E/Documents/Projects/learnharness-mcp/src/mcp/server.mjs",
