@@ -50,9 +50,11 @@ Set the intended first read or action, camera, and approved invariants. Let the 
 
 | Question | Command and limits |
 |---|---|
-| Can I reproduce the camera from a reference? | Two calibrated views: `blender_stereo_layout.py` for sparse blocking. Known landmarks or the same textured set: `plate-fit`, `plate-index`, `plate-track`. [Solve, check and import an editable camera](references/reference-cameras.md) |
+| Can I reproduce the camera from a reference? | Two calibrated views: `blender_stereo_layout.py` for sparse blocking. Rectified stereo: `blender_depth_mesh.py` for open textured surfaces. Known landmarks or the same textured set: `plate-fit`, `plate-index`, `plate-track`. [Solve, check and import an editable camera](references/reference-cameras.md) |
 | What's in camera? | `scene-index` for names and screen axes; `track` for trajectories. [Motion](references/motion-and-contact.md) |
 | Does the action read? | `motion-proof` for consecutive frames; `motion-scan` for bones, intersections and camera vs subject; `CameraScout` for offline reframing; `blender_beat_fit.py` for measured timing; `blender_plant.py` for retargeted foot slip. [Examples and limits](references/motion-and-contact.md) |
+| Do secondary motions hold up? | [Facial closure and planar hair response](references/motion-and-contact.md): `blender_aperture.py`, `blender_guide_modes.py`. Check the evaluated result. |
+| Will the asset survive adaptation? | [Static loft fit, UV elongation and baked mesh transfer](references/asset-shelf.md): `blender_loft_fit.py`, `blender_uv_audit.py`, `blender_surface_track.py`. |
 | Do two objects touch? | Check evaluated surfaces over the interaction. `track --dist-to` samples vertex pairs; even touching faces can report a gap. |
 | What's responsible for a pixel or crease? | `xray`, `ab-crop`, `surface-profile`. [Diagnostics and regression gates](references/diagnostics-and-gates.md) |
 | What changed? | Compare a fresh `style-preview` or `ab-clip` with the approved baseline. Supply cached videos already aligned. Cycles A/B uses fast settings and permits CPU fallback even at 100% scale. |
