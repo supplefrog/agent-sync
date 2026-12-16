@@ -1,73 +1,216 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Which take?</title>
+<title>Studio selects</title>
 <style>
-:root{color-scheme:dark;font:16px/1.45 system-ui,sans-serif;background:#101214;color:#f0f2ee;--lime:#c2f391}
-body{margin:0 auto;max-width:1600px;padding:clamp(14px,3vw,42px)}
-header,.actions,.step{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-header{justify-content:space-between;padding-bottom:12px;border-bottom:1px solid #35393c;color:#bcc1c1}
-#count{font:14px ui-monospace,monospace;color:var(--lime)}
-h1{font-weight:560;letter-spacing:-.035em;line-height:1.2;font-size:clamp(20px,2.5vw,31px);margin:.95em 0 .75em}
-#pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-button,input,textarea{font:inherit;color:inherit;background:#1a1d20;border-radius:6px;border:1px solid #41484c;box-sizing:border-box;padding:10px 18px}
-button{cursor:pointer;font-weight:540}
-button:hover{border-color:#c2f391}
-button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
+:root{color-scheme:dark;font:15px/1.4 system-ui,sans-serif;background:#101214;color:#f0f2ee;--lime:#c2f391;--dim:#adb5b8}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0}
+#review{height:100vh;height:100dvh;display:flex;flex-direction:column;gap:10px;padding:12px clamp(10px,1.7vw,32px)}
+header,.actions,.toolbar,.cluster{display:flex;align-items:center;gap:8px}
+header,.toolbar{justify-content:space-between;flex-wrap:wrap}
+h1{font-size:clamp(17px,1.4vw,24px);letter-spacing:-.025em;font-weight:540;line-height:1.2;flex:1;min-width:180px;margin:0}
+button,input,textarea{font:inherit;color:inherit;background:#1a1d20;border-radius:6px;border:1px solid #41484c;padding:8px 14px}
+button{cursor:pointer;white-space:nowrap;font-weight:540;touch-action:manipulation}
+button:hover:not(:disabled){border-color:var(--lime)}
+button:focus-visible,input:focus-visible,textarea:focus-visible,#stage:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
 button:disabled{opacity:.36;cursor:default}
 button[aria-pressed=true],#next:not(:disabled),#save{background:var(--lime);color:#122011;border-color:var(--lime)}
-#pair button{padding:0;overflow:hidden}
-#pair img{display:block;width:100%;object-fit:contain;max-height:54vh;background:#090a0b}
-#pair span{display:block;padding:9px}
-.actions{margin:16px 0}.actions input{flex:1;min-width:200px}
-.step{justify-content:space-between;margin-top:18px}
-small,p{color:#aab2b6}small{font-size:13px}
+#takes button[aria-pressed=true],#together[aria-pressed=true]{background:#e1e5e6;border-color:#e1e5e6;color:#101214}
+#count,#pct{font:14px ui-monospace,monospace;min-width:4.6em;text-align:center;color:var(--lime)}
+#pct{min-width:3.5em;color:#e1e5e6}
+#stage{display:flex;position:relative;flex:1 0 200px;gap:3px;background:#060708;overflow:hidden;cursor:grab;touch-action:none;user-select:none}
+#stage:active{cursor:grabbing}
+.pane{position:relative;overflow:hidden;min-width:0;flex:1}
+.pane img{position:absolute;left:0;top:0;display:block;pointer-events:none;transform-origin:0 0}
+.pane::after{position:absolute;top:9px;left:9px;content:attr(data-name);padding:3px 8px;border-radius:4px;background:#101214c9;font:600 13px system-ui;color:white}
+#review:fullscreen{background:#101214}
+.actions{flex-wrap:wrap}
+.actions input{flex:1;min-width:210px}
+small,p{color:var(--dim)}small{font-size:13px}
+#results{max-width:820px;margin:auto;padding:16px}
 textarea{width:100%;min-height:260px;display:block;margin-bottom:16px;font:14px/1.55 ui-monospace,monospace}
-#results{max-width:820px;margin:auto}
-@media(max-width:700px){#pair{grid-template-columns:1fr;gap:8px}#pair img{max-height:27vh}.actions{gap:8px;margin:10px 0}.actions input{flex-basis:100%}button{padding:9px 15px}small{order:3;flex-basis:100%}#pair span{padding:5px}h1{margin:13px 0}header{font-size:13px}}
+#touchHint{display:none}
+@media(max-width:920px){.toolbar small{display:none}#touchHint{display:block;text-align:center}}
+@media(max-width:640px){
+ #review{gap:7px;padding:8px}h1{flex-basis:100%}header .cluster{width:100%;justify-content:space-between}
+ button{padding:8px 11px}#stage.all{flex-direction:column}.pane{min-height:0}
+ .toolbar,.actions,.cluster{gap:5px}#takes{flex:1;flex-wrap:wrap}#takes button,.actions button{flex:1}
+ #zoom{width:100%;justify-content:space-between;flex-wrap:wrap}#zoom button{padding:8px 9px}#note{flex-basis:100%}
+}
+@media(max-height:525px){#review{gap:4px;padding:5px}button,input{padding:5px 9px}#touchHint{display:none}#stage{flex-basis:150px}}
 </style>
-<header><span>Studio selects &nbsp; / &nbsp; Private session</span><span id="count"></span></header>
 <main id="review">
-<h1 id="prompt"></h1>
-<div id="pair"><button data-v="0"><img alt="Take A"><span>Choose A</span></button><button data-v="1"><img alt="Take B"><span>Choose B</span></button></div>
-<div class="actions"><button data-v="tie">Tie</button><button data-v="neither">Neither</button><input id="note" maxlength="400" placeholder="Optional: what should we keep or change?" aria-label="Decision note"></div>
-<div class="step"><button id="prev">Back</button><small>Pick a take, then continue. Nothing is uploaded or saved automatically.</small><button id="next">Next</button></div>
+<header><h1 id="prompt"></h1><div class="cluster"><button id="prev">Back</button><span id="count"></span><button id="next">Next</button></div></header>
+<div class="toolbar">
+ <div class="cluster" id="takes" aria-label="View only">
+  <button data-take="0" title="View A (A)">A</button><button data-take="1" title="View B (B)">B</button><button data-take="2" title="View C (C)">C</button>
+  <button id="together" title="Compare all images">Side by side</button>
+ </div>
+ <small>Space flips takes · Scroll to zoom · Drag to pan</small>
+ <div class="cluster" id="zoom">
+  <button id="detail" hidden>Detail</button><button id="fit">Fit</button><button id="actual" title="One image pixel per CSS pixel">1:1</button>
+  <button id="minus" aria-label="Zoom out">−</button><output id="pct"></output><button id="plus" aria-label="Zoom in">+</button>
+  <button id="full" title="Full screen">Expand</button>
+ </div>
+</div>
+<div id="stage" tabindex="0" role="group" aria-label="Image inspection. Press A, B or C to change take. Double-click to zoom."></div>
+<small id="touchHint">Pinch to zoom · Drag to pan · Tap a letter to switch</small>
+<div id="vote" class="actions">
+ <button data-v="0">Choose A</button><button data-v="1">Choose B</button>
+ <button data-v="tie">Tie</button><button data-v="neither">Neither</button>
+ <input id="note" maxlength="400" placeholder="Optional: what stood out?" aria-label="Decision note">
+</div>
 </main>
 <section id="results" hidden><h1>Your selections</h1><p id="consistency"></p>
-<p>Send back the saved file or paste the text. These choices are feedback for this set, not permanent preferences.</p>
+<p>These are private until you send the saved file or paste the text. They apply only to this set.</p>
 <textarea id="answers" readonly aria-label="Selections"></textarea><div class="actions"><button id="revise">Review</button><button id="save">Save selections</button></div></section>
 <script>
 const data=/*PACK*/null;
 const $=id=>document.getElementById(id);
+const stage=$('stage'), takes=[...document.querySelectorAll('[data-take]')];
 const choices=[...document.querySelectorAll('[data-v]')];
-let k=0;
 const votes=data.questions.map(()=>({value:null,note:''}));
+let k=0, take=0, all=false, w,h,x=0,y=0,z=1,fitting=true,panes=[];
+const fingers=new Map();
+$('vote').hidden=data.inspect;
+$('full').hidden=!document.fullscreenEnabled;
+function panel(){return panes[all?0:take].getBoundingClientRect()}
+function fitScale(){const box=panel();return Math.min(box.width/w,box.height/h)}
+function update(){
+ if(!panes.length||$('review').hidden)return;
+ const box=panel();
+ if(!box.width||!box.height)return;
+ const fit=fitScale();
+ z=fitting?fit:Math.min(Math.max(8,fit),Math.max(Math.min(1,fit),z));
+ const clamp=(pos,size,window)=>Math.max(0,Math.min(size-window/z,pos));
+ x=clamp(x,w,box.width);y=clamp(y,h,box.height);
+ const left=Math.round(Math.max(0,(box.width-w*z)/2)-x*z);
+ const top=Math.round(Math.max(0,(box.height-h*z)/2)-y*z);
+ panes.forEach(p=>{
+  const im=p.firstChild;
+  im.style.transform='translate('+left+'px,'+top+'px) scale('+z+')';
+ });
+ $('pct').textContent=Math.round(z*100)+'%';
+ $('fit').setAttribute('aria-pressed',String(fitting));
+}
+function center(){
+ const b=panel();
+ return [Math.min(w/2,x+b.width/(2*z)),Math.min(h/2,y+b.height/(2*z))];
+}
+function show(i,side=false,reset=false){
+ if(i>=panes.length)return;
+ const pos=reset?[w/2,h/2]:center();
+ const modeChanged=all!==side;
+ all=side;take=i;
+ stage.classList.toggle('all',all);
+ panes.forEach((p,j)=>p.hidden=!all&&j!==i);
+ takes.forEach((b,j)=>{b.hidden=j>=panes.length;b.setAttribute('aria-pressed',String(!all&&j===i))});
+ $('together').setAttribute('aria-pressed',String(all));
+ if(modeChanged&&!fitting){
+  const b=panel();x=pos[0]-b.width/(2*z);y=pos[1]-b.height/(2*z);
+ }
+ update();
+}
+function fit(){fitting=true;x=y=0;update()}
+function zoom(value,u,v,pane=panes[take]){
+ const b=pane.getBoundingClientRect();
+ const a=u==null?b.width/2:u-b.left, c=v==null?b.height/2:v-b.top;
+ const atX=x+(a-Math.max(0,(b.width-w*z)/2))/z;
+ const atY=y+(c-Math.max(0,(b.height-h*z)/2))/z;
+ z=Math.max(Math.min(1,fitScale()),Math.min(Math.max(8,fitScale()),value));
+ fitting=false;x=atX-a/z;y=atY-c/z;update();
+}
+function flip(){show((take+1)%panes.length)}
+takes.forEach((b,i)=>b.onclick=()=>show(i));
+$('together').onclick=()=>show(take,!all);
+$('fit').onclick=fit;$('actual').onclick=()=>zoom(1);
+$('detail').onclick=()=>{
+ const d=data.questions[k].detail;
+ if(all)show(take);
+ const b=panel();
+ fitting=false;z=Math.max(1,Math.min(8,b.width/(w*.35),b.height/(h*.25)));
+ x=d.x-b.width/(2*z);y=d.y-b.height/(2*z);update();
+};
+$('plus').onclick=()=>zoom(z*1.5);$('minus').onclick=()=>zoom(z/1.5);
+$('full').onclick=async()=>{
+ try{if(document.fullscreenElement)await document.exitFullscreen();else await $('review').requestFullscreen()}
+ catch{$('full').hidden=true}
+};
+document.addEventListener('fullscreenchange',()=>{$('full').textContent=document.fullscreenElement?'Exit':'Expand'});
+function paneAt(target){return target.closest('.pane')||panes[take]}
+stage.addEventListener('wheel',e=>{
+ e.preventDefault();zoom(z*Math.exp(Math.max(-.45,Math.min(.45,-e.deltaY*.003))),e.clientX,e.clientY,paneAt(e.target));
+},{passive:false});
+stage.ondblclick=e=>{if(!fitting)fit();else zoom(Math.max(1,z*2),e.clientX,e.clientY,paneAt(e.target))};
+function gesture(){
+ const [a,b]=fingers.values();
+ if(!b)return a;
+ return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)),p:a.p};
+}
+stage.onpointerdown=e=>{
+ if(e.button!==0)return;
+ stage.setPointerCapture(e.pointerId);
+ fingers.set(e.pointerId,{x:e.clientX,y:e.clientY,p:paneAt(e.target)});
+};
+stage.onpointermove=e=>{
+ const p=fingers.get(e.pointerId);if(!p)return;
+ const a=gesture();const ox=a.x,oy=a.y;
+ p.x=e.clientX;p.y=e.clientY;
+ const b=gesture();
+ if(b.d)zoom(z*b.d/a.d,ox,oy,b.p);
+ x-=(b.x-ox)/z;y-=(b.y-oy)/z;update();
+};
+stage.onlostpointercapture=stage.onpointercancel=stage.onpointerup=e=>fingers.delete(e.pointerId);
+new ResizeObserver(update).observe(stage);
+document.addEventListener('keydown',e=>{
+ if($('review').hidden||e.target.matches('input,textarea')||e.altKey||e.ctrlKey||e.metaKey)return;
+ const i='abc'.indexOf(e.key.toLowerCase());
+ if(i>=0)show(i);
+ else if(e.key===' '){e.preventDefault();if(!e.repeat)flip()}
+ else if(e.key==='+'||e.key==='=')zoom(z*1.5);
+ else if(e.key==='-')zoom(z/1.5);
+ else if(e.key==='1')zoom(1);
+ else if(e.key==='0')fit();
+});
 function status(){
  const v=votes[k].value;
- for(const b of choices)b.setAttribute("aria-pressed",String(b.dataset.v===v));
- $('next').disabled=v===null;
+ for(const b of choices)b.setAttribute('aria-pressed',String(b.dataset.v===v));
+ $('next').disabled=data.inspect?k===votes.length-1:v===null;
 }
 function paint(){
  $('review').hidden=false;$('results').hidden=true;
  const q=data.questions[k];
  $('count').textContent=(k+1)+' / '+votes.length;
  $('prompt').textContent=q.prompt;
- q.codes.forEach((code,i)=>choices[i].querySelector('img').src=data.images[code]);
+ [w,h]=q.size;
+ fingers.clear();fitting=true;x=y=0;
+ panes=q.codes.map((code,i)=>{
+  const p=document.createElement('div'),im=new Image();
+  p.className='pane';p.dataset.name='ABC'[i];im.alt='Take '+p.dataset.name;
+  im.src=data.images[code];im.width=w;im.height=h;im.draggable=false;
+  p.append(im);return p;
+ });
+ stage.replaceChildren(...panes);
+ $('detail').hidden=!q.detail;
+ $('detail').textContent=q.detail?.label||'Detail';
  $('note').value=votes[k].note;
  $('prev').disabled=k===0;
- $('next').textContent=k===votes.length-1?'Finish':'Next';
- status();
+ $('next').textContent=!data.inspect&&k===votes.length-1?'Finish':'Next';
+ status();show(0,all,true);
 }
 function finish(){
+ if(document.fullscreenElement)document.exitFullscreen();
  const selections=data.questions.map(({id,codes,prompt},i)=>({id,prompt,choice:codes[votes[i].value]||votes[i].value,note:votes[i].note}));
- const b=selections.find((v,i)=>i>0 && v.id===selections[0].id);
+ const b=selections.find((v,i)=>i>0&&v.id===selections[0].id);
  $('consistency').textContent='One pair was shown twice in reverse order. '+(b.choice===selections[0].choice?'Your responses agreed.':'Your responses differed. Keep that decision open.');
  $('answers').value=JSON.stringify(selections,null,2);
- $('count').textContent='Complete';$('review').hidden=true;$('results').hidden=false;
+ $('review').hidden=true;$('results').hidden=false;
 }
 choices.forEach(b=>b.onclick=()=>{votes[k].value=b.dataset.v;status()});
 $('note').oninput=e=>votes[k].note=e.target.value;
-$('next').onclick=()=>{if(k<votes.length-1){++k;paint()}else finish();window.scrollTo(0,0)};
 $('prev').onclick=()=>{if(k>0){--k;paint()}};
+$('next').onclick=()=>{if(k<votes.length-1){++k;paint()}else if(!data.inspect)finish();window.scrollTo(0,0)};
 $('revise').onclick=paint;
 $('save').onclick=()=>{
  const a=document.createElement('a');

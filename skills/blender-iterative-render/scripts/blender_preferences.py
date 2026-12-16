@@ -12,8 +12,10 @@ import random
 from PIL import Image
 
 
-def build(pairs, directory, out):
-    if len(pairs) < 3:
+def build(pairs, directory, out, *, inspect=False):
+    if not pairs:
+        raise ValueError("Supply at least one comparison")
+    if not inspect and len(pairs) < 3:
         raise ValueError("Use three or more independent pairs for a preference exercise")
     if out.exists():
         raise ValueError("Use a new output folder")
@@ -37,14 +39,22 @@ def build(pairs, directory, out):
                 images[code] = "data:image/webp;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
                 key[code] = str(filename)
                 codes.append(code)
-        if len(codes) != 2 or len(set(codes)) != 2:
-            raise ValueError("Expected two distinct images per question")
-        rng.shuffle(codes)
-        questions.append(dict(id=n, prompt=pair["question"], codes=codes))
-    rng.shuffle(questions)
-    first = questions[0]
-    questions.insert(len(questions)-1, dict(first, codes=first["codes"][::-1]))
-    data = json.dumps(dict(images=images, questions=questions), ensure_ascii=True).replace("<", r"\u003c")
+        if not 2 <= len(codes) <= (3 if inspect else 2) or len(set(codes)) != len(codes):
+            raise ValueError("Use distinct pairs (inspection also supports trios)")
+        if not inspect:
+            rng.shuffle(codes)
+        q = dict(id=n, prompt=pair["question"], codes=codes, size=size)
+        if inspect and "detail" in pair:
+            d = pair["detail"]
+            if not (0 <= d["x"] < size[0] and 0 <= d["y"] < size[1]):
+                raise ValueError(f"Detail point outside pair {n}")
+            q["detail"] = dict(x=d["x"], y=d["y"], label=d.get("label", "Detail"))
+        questions.append(q)
+    if not inspect:
+        rng.shuffle(questions)
+        first = questions[0]
+        questions.insert(len(questions)-1, dict(first, codes=first["codes"][::-1]))
+    data = json.dumps(dict(images=images, questions=questions, inspect=inspect), ensure_ascii=True).replace("<", r"\u003c")
     template = Path(__file__).with_name("preference_review.html").read_text(encoding="utf8")
     out.mkdir(parents=True)
     (out/"review.html").write_text(template.replace("/*PACK*/null", data), encoding="utf8")
@@ -55,5 +65,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pairs", type=Path, help="JSON list of {question, files: [pathA, pathB]} relative to this file")
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--inspect", action="store_true", help="Keep input order, allow trios and hide voting")
     args = parser.parse_args()
-    build(json.loads(args.pairs.read_bytes()), args.pairs.parent, args.out)
+    build(json.loads(args.pairs.read_bytes()), args.pairs.parent, args.out, inspect=args.inspect)
