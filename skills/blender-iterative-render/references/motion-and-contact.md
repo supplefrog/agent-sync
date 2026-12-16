@@ -55,6 +55,22 @@ set_curve(fcurve, recipe, channel=0, scale=units_per_pixel)
 - Keep both endpoints and at least two interior samples between beats. Specify `separation=gap` only for **ordered, common-axis** positions in the same units. This keeps control points apart; the nonnegative cubic weights preserve separation between keys if the channels share time, scale and offset. It isn't a collision test for shapes, different transforms or changing perspective.
 - Handles can overshoot; inspect subframes and tangents at peaks. When a contact needs an abrupt speed change, free handles can preserve it where standard ease-in/ease-out stops. Compare against an actual control, withhold interior samples when validating and verify evaluated Blender coordinates. Refit if changing beat times. Only transfer authorized motion; record source, license and modifications.
 
+## Preserve a planted foot after retargeting
+
+Use [blender_plant.py](../scripts/blender_plant.py) on **sampled XYZ tracks**, one meaningful contact at a time. Start from the stable part of the source heel, toe or paw pad, not the hip or an ankle that rolls. Express source and target in the same Z-up support space (subtract platform motion, or invert the platform transform for rotating supports). Confirm scale, sample alignment and clip trim.
+
+```python
+from blender_plant import candidates, pin
+# Example only: metres, 60 Hz, flat floor. Intervals are [start, stop) row indices.
+spans = candidates(source_toe, 60., max_z=.035, max_speed=.22, min_frames=8)
+# Inspect and edit these candidates BEFORE correcting the retargeted take.
+delta = pin(target_toe, spans, blend=5, contact_z=.020)
+```
+
+Apply the delta as a translation of the target's IK goal in that support space. Leave orientation unchanged. Use the marker's correct height above the surface, or omit `contact_z` to hold its median height. The tool does not retarget bones, solve IK, fix swing clearance or determine reach. If the rig cannot reach, reposition the pelvis or revise steps instead of stretching the leg. Never clamp a deliberate pivot or both heel and toe through a roll.
+
+Re-evaluate the actual support point relative to the surface at keys **and subframes**. Check slip, ground clearance, knee pops, ramp edges and two-foot transitions; compare timing against the raw take. For rigid shoes, interpolating the ankle while rotating the foot can sink the toe between perfect keys. Key the load point instead, or use a contact constraint with the appropriate pivot.
+
 ## 1. Camera Coordinate Sign Card (Zero Sign Inversions)
 Never guess whether `+X` is screen-left or screen-right, or whether `+rx` pitches a tip up or down.
 - Run `blender_preview.py scene-index --blend <staging.blend> --frame F` once and copy the 4-line sign card (`screen_right`, `screen_up`, `look_forward`, plus rig pitch/yaw sign) to the top of `SCENE_ARCHITECTURE.md`.
