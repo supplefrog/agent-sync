@@ -55,6 +55,14 @@ set_curve(fcurve, recipe, channel=0, scale=units_per_pixel)
 - Keep both endpoints and at least two interior samples between beats. Specify `separation=gap` only for **ordered, common-axis** positions in the same units. This keeps control points apart; the nonnegative cubic weights preserve separation between keys if the channels share time, scale and offset. It isn't a collision test for shapes, different transforms or changing perspective.
 - Handles can overshoot; inspect subframes and tangents at peaks. When a contact needs an abrupt speed change, free handles can preserve it where standard ease-in/ease-out stops. Compare against an actual control, withhold interior samples when validating and verify evaluated Blender coordinates. Refit if changing beat times. Only transfer authorized motion; record source, license and modifications.
 
+## Secondary motion on bound hair
+
+Start with an artist-approved rest groom. Keep a rigid-follow control; verify the driven first frame against the original, including specular breakup. For a restrained tabletop tress, use [blender_guide_modes.py](../scripts/blender_guide_modes.py) for reduced **planar** motion. Not a scalp, gravity, wind or collision solver.
+
+1. At uniform substeps measure lateral acceleration in the moving attachment frame. Use `oscillator(acceleration, 2*np.pi*frequency_hz, damping, gain, dt)` on frame-by-guide arrays. Share a guide between nearby hairs; use different natural frequencies for different free lengths. Calibrate stiffness on reversals, not stills. Excessive damping or coarse steps lose the accent.
+2. For one sample, map the guide angle to each original segment with a smooth spatial envelope. Set it to zero through roots and the entire binder. `turn_segments(local_xyz, radians_per_edge)` rotates XY vectors and accumulates from each root. Keep rigid motion separate. Bake controls, not an independent solve per fiber.
+3. Reopen the take and check rest, both turns and release. Measure reversal delay, settling, root/cuff slip, individual segment lengths and clearance along **edges** between points, including subframes. Confirm a second camera. A visually plausible lag is not a guarantee of contact.
+
 ## Retarget a facial beat
 
 Match the source rig's local axes, neutral pose, units and left/right signs. An eye control is not necessarily world-space gaze. Compare the head turn and eye darts at their actual frame offsets. Preserve intentional asymmetry and document authored accents separately from transferred channels.
