@@ -11,6 +11,7 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
+import blender_blind_pair as pair
 import blender_motion_proof as proof
 import blender_preview as bp
 
@@ -92,6 +93,44 @@ def test_preview():
         print("[PASS] motion-proof: hold, catch-up, hot reuse, re-encode, crop, provenance, cache integrity")
 
 
+def test_blind_pair():
+    from PIL.PngImagePlugin import PngInfo
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        a, b = root/"source.png", root/"edit.png"
+        meta = PngInfo()
+        meta.add_text("File", "not for reviewers")
+        Image.new("RGBA", (64, 32), "white").save(a, pnginfo=meta)
+        Image.new("RGB", (64, 32), "black").save(b, pnginfo=meta)
+        args = bp.build_parser().parse_args(["blind-pair", str(a), str(b), "--out", str(root/"pair")])
+        call = lambda: pair.run(args, bp._sha256_path)
+        assert call()["size"] == (64, 32)
+        key = json.loads((root/"pair/key.json").read_text())
+        assert key["order"]["one"]["A"] == key["order"]["two"]["B"]
+        with Image.open(root/"pair/one/A.png") as left, Image.open(root/"pair/two/B.png") as right:
+            assert not left.info and left.tobytes() == right.tobytes()
+        _reject(call, "new directory")
+
+        a, b = root/"a.mp4", root/"b.mp4"
+        args.inputs, args.out = [a,b], root/"video"
+        rgb = np.zeros((13, 72, 128, 3), dtype=np.uint8)
+        _encode(a, rgb)
+        _encode(b, 255-rgb[:12])
+        _reject(call, "frame count")
+        _encode(b, 255-rgb)
+        call()
+        key = json.loads((root/"video/key.json").read_text())
+        for order in ("one", "two"):
+            folder = root/"video"/order
+            assert sorted(p.name for p in folder.iterdir()) == ["frames-001.png", "frames-013.png", "pair.mp4"]
+            view, size, fps = proof.preview(folder/"pair.mp4")
+            assert size == [256, 72] and fps == 24 and len(view) == len(rgb)
+            dark_left = key["order"][order]["A"]["source"] == str(a)
+            assert bool(view[0, 30, 25].mean() < 10) == dark_left
+            assert bool(view[0, 30, 210].mean() < 10) != dark_left
+        print("[PASS] blind-pair: stripped stills, order keys, timing, all frames, no overwrite")
+
+
 # Evaluated object, pose, camera travel and surface overlap with Blender's actual dependency graph.
 _FIXTURE = """
 import bpy, sys
@@ -156,4 +195,5 @@ def test_scene():
 
 if __name__ == "__main__":
     test_preview()
+    test_blind_pair()
     test_scene()

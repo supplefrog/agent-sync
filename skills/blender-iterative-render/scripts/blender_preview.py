@@ -1762,6 +1762,14 @@ def cmd_motion_scan(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_blind_pair(args: argparse.Namespace) -> int:
+    import blender_blind_pair
+
+    info = blender_blind_pair.run(args, _sha256_path)
+    print(f"Give each judge only {args.out}/one OR {args.out}/two (A left, B right). Keep key.json private. {info}")
+    return 0
+
+
 def cmd_motion_proof(args: argparse.Namespace) -> int:
     import blender_motion_proof
 
@@ -2151,6 +2159,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--overlap", action="append", nargs=2, default=[], metavar=("A", "B"), help="Mesh surface intersection candidates")
     p_scan.add_argument("--out", required=True, help="Motion trace JSON for motion-proof")
     p_scan.set_defaults(func=cmd_motion_scan)
+
+    p_pair = sub.add_parser("blind-pair", help="Counterbalanced, anonymous review of two matched PNGs or MP4s")
+    p_pair.add_argument("inputs", nargs=2, metavar="PATH")
+    p_pair.add_argument("--out", required=True, help="New folder for two presentation orders and a private key")
+    p_pair.set_defaults(func=cmd_blind_pair)
 
     p_proof = sub.add_parser("motion-proof", help="Inspect consecutive preview frames and optionally align a motion scan")
     p_proof.add_argument("--video", required=True, help="One continuous constant-rate shot, 5–600 frames")

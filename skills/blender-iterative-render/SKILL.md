@@ -16,7 +16,9 @@ BP="<skill-dir>/scripts/blender_preview.py"
 python "$BP" <command> --help
 ```
 
-## 1. Photoreal Scene Craft & Lookdev (Empirically Validated Loop)
+## 1. Photoreal Scene Craft & Lookdev
+
+Set the intended first read or action, camera, and approved invariants. Let the artist choose the method. Test big choices cheaply before detailing; spend effort where the delivery view exposes it. For a stalled result or competing takes, see [shot direction and blind comparison](references/shot-direction.md).
 
 1. **Anchor on closest real references (or a 2D concept plate) first:**
    - For real-world or specific art-direction targets, inspect authentic visual references before modeling to lock layout, silhouette, lighting hierarchy, shadow color temperature, saturation ceiling, and real-world density—never rely on verbal stereotypes. Choose references by the physical decision each settles, not by count: cover unseen angles, reflections, joinery close-ups, and gravity/load-bearing contact states that delivery cameras can reveal (such as back, crown, profile, and plan views), noting what to apply and what site-specific traits to reject; stop when another image would not change a consequential decision.
@@ -39,15 +41,16 @@ python "$BP" <command> --help
    - Render fast early previews (`16–24 spp` Cycles OptiX denoised, AgX), run `<0.3 s` `crop-check`, and **open `check.png`**.
    - Inspect **1:1 native crops** (polygonal foliage, razor edges, uniform scatter, lens dust/coating, denoiser smear) and **radiometric readings**: shadow-vs-sun `B/R` color temperature, readable bounce in shade, distance-only aerial haze (never grey fog washing foreground blacks). Protect diffuse surfaces from clipping, **while letting bare light emitters and sunlit metallic/wet pinpoints clip naturally with subtle optical halation** (avoid specular-emitter inversion). Keep subtle film grain channel-independent (`corr(R,G) < 0.45`) and animated per frame on shots.
    - For short cinematic motion shots: pre-roll live `CLOTH` sims, verify silhouette/clearance in fast `workbench`/`eevee` before Cycles, enable physical motion blur, keep `persistent_data = False`, and verify final MP4 frame count/FPS with `ffprobe`.
-4. **Hero-still peak unlock (blind cross-family council hillclimbing):**
-   - Never rely on the generator model alone to grade its own hero output (same-family inflation masks subtle CG tells).
-   - For flagship stills, run a **blind pixel-only 2-family VFX council** (zero access to code, viewing only `proof.png` + `crop-check` + refs): **Claude Opus 5.5 (`xhigh`)** for uninflated realism calibration, cultural/anatomical credibility, and spectral detail, plus **Gemini 4 Neon (`xhigh`)** for forensic radiometrics (stop ratios, 2px halation cliffs, specular-emitter inversion, `lag1_x` noise/denoiser signatures, UV/seam mismatches). Feed their merged quantitative teardown + "DO NOT BREAK" list to **GPT-6.3 Astra (`xhigh`)** for one surgical pass.
+4. **Flagship stills and shots: blind visual critique.**
+   - Seek fresh eyes, not a self-score. Give **Opus** and **Neon** (`xhigh`) pixels, brief and references without implementation clues. Ask about believable construction, anatomy, lighting, optics and timing. Verify specific observations; judges can disagree or miscount. Send **Astra** (`xhigh`) the highest-impact issues and what to preserve for one targeted revision.
+   - Compare matched takes with `blind-pair` in opposite orders. Allow a tie; don't promote a revision on small absolute score changes alone.
 
 ## 2. Existing-Scene Diagnostics & Production Gates
 
 | Question | Command and limits |
 |---|---|
 | What's in camera? | `scene-index` for names and screen axes; `track` for trajectories. [Motion](references/motion-and-contact.md) |
+| Does the action read? | `motion-proof` for consecutive frames and native crops; add `motion-scan` for camera vs subject motion, bones and mesh crossings. [Examples and limits](references/motion-and-contact.md) |
 | Do two objects touch? | Check evaluated surfaces over the interaction. `track --dist-to` samples vertex pairs; even touching faces can report a gap. |
 | What's responsible for a pixel or crease? | `xray`, `ab-crop`, `surface-profile`. [Diagnostics and regression gates](references/diagnostics-and-gates.md) |
 | What changed? | Compare a fresh `style-preview` or `ab-clip` with the approved baseline. Supply cached videos already aligned. Cycles A/B uses fast settings and permits CPU fallback even at 100% scale. |
