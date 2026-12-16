@@ -44,6 +44,12 @@ def build(pairs, directory, out, *, inspect=False):
         if not inspect:
             rng.shuffle(codes)
         q = dict(id=n, prompt=pair["question"], codes=codes, size=size)
+        if inspect and "labels" in pair:
+            labels = pair["labels"]
+            if (not isinstance(labels, list) or len(labels) != len(codes)
+                    or not all(isinstance(s, str) and 0 < len(s) <= 18 for s in labels)):
+                raise ValueError(f"Use one short label per take in comparison {n}")
+            q["labels"] = labels
         if inspect and "detail" in pair:
             d = pair["detail"]
             if not (0 <= d["x"] < size[0] and 0 <= d["y"] < size[1]):

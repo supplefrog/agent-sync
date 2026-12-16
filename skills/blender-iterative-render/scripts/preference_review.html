@@ -99,7 +99,7 @@ function center(){
  return [Math.min(w/2,x+b.width/(2*z)),Math.min(h/2,y+b.height/(2*z))];
 }
 function show(i,side=false,reset=false){
- if(i>=panes.length)return;
+ if(i<0||i>=panes.length)return;
  const pos=reset?[w/2,h/2]:center();
  const modeChanged=all!==side;
  all=side;take=i;
@@ -187,7 +187,10 @@ function paint(){
  fingers.clear();fitting=true;x=y=0;
  panes=q.codes.map((code,i)=>{
   const p=document.createElement('div'),im=new Image();
-  p.className='pane';p.dataset.name='ABC'[i];im.alt='Take '+p.dataset.name;
+  const label=q.labels?.[i]||'ABC'[i];
+  takes[i].textContent=label;
+  takes[i].title='View '+label+' ('+'ABC'[i]+')';
+  p.className='pane';p.dataset.name=label;im.alt='Take '+label;
   im.src=data.images[code];im.width=w;im.height=h;im.draggable=false;
   p.append(im);return p;
  });
