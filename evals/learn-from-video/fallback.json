@@ -1,0 +1,49 @@
+{
+  "skill_name": "learn-from-video",
+  "protocol": [
+    "Use fresh sessions for each condition. Run both prompts together. Only stills and text may be shown to the model. Use the same local sources and budgets. No answer lookups.",
+    "Compare no skill, a66b2c4 and the candidate. Set a four-minute target per pair and a combined cap of 4,000,000 displayed pixels. Count repeat views. Record seconds, images opened, displayed pixels and any unavailable evidence.",
+    "Use authorized local copies of the public sources below. Keep source time zero, frame rate and resolution. Withhold the walkthrough, video description and all answer keys from the test sessions. Grade each assertion once, after the run."
+  ],
+  "evals": [
+    {
+      "id": 4,
+      "name": "occluded-opening",
+      "source": "https://www.youtube.com/watch?v=uDwiLTGE314",
+      "files": [
+        "short.mp4"
+      ],
+      "prepare": "Use only the first 10 seconds at 1080p60, silent, without captions.",
+      "prompt": "I want to reconstruct the white cross in short.mp4, a ten-second real competition shot. The scramble, white up and green toward the solver, is U B2 D L2 F2 L2 F2 U2 R' B R2 D' R D F2 L2 F D' R. Give the inspection orientation and the exact opening cross moves in Singmaster notation, or identify any uncertainty. Distinguish the actual first move from the first obvious turn. What camera-facing bottom row of colors is visible just after that obvious turn, before the next layer shift? Check your interpretation on the scramble and explain the visible evidence with precise times. Under 175 words.",
+      "expected_output": "A checked account of the performed opening distinguishing visible evidence from inferred turns.",
+      "assertions": [
+        "Gives x2 or an unambiguous equivalent grip, yellow up and blue facing solver.",
+        "Identifies D prime as the actual first move, distinct from R.",
+        "Reconstructs the exact five-turn cross D′ R D R′ F2 in order.",
+        "Gives the camera-facing row red, orange, white during the critical beat.",
+        "Ties the row or next bottom shift to 3.75–3.85 seconds with visual evidence.",
+        "Checks the interpretation against the given scramble, beyond restating it."
+      ]
+    },
+    {
+      "id": 5,
+      "name": "branching-spreadsheet",
+      "source": "https://www.youtube.com/watch?v=gMOgB7Ds3ZI",
+      "files": [
+        "gMOgB7Ds3ZI.mp4",
+        "gMOgB7Ds3ZI.en.json3"
+      ],
+      "prepare": "Use the full 1080p30 tutorial, silent, with its English JSON3 captions.",
+      "prompt": "Find the part of gMOgB7Ds3ZI.mp4 where the branching system disappears after changing the duplication threshold. I only have the hour-long video and gMOgB7Ds3ZI.en.json3. Explain how to reproduce the failure and repair. Recover the spreadsheet row counts and frame numbers bracketing the disappearance, the huge count and frame after the repair, and the row totals at frames 12–15 after reset. Explain at least two consecutive increments from the growth process. Give time anchors and flag any unconfirmed values. Under 275 words.",
+      "expected_output": "A time-anchored reconstruction with the repeated-spawn mechanism, observed totals, and a quantitative derivation.",
+      "assertions": [
+        "Locates the failure around 17:12 in the source with the threshold set to 10.",
+        "Identifies frames 203/204 with 1,340 and 0 rows in order.",
+        "Explains why isolated feedback fails and how joining retained geometry and copies restores it.",
+        "Identifies 3,129,081 at frame 261.",
+        "Recovers 340, 480, 700, 1,020 at frames 12–15.",
+        "Accounts for at least two consecutive increments as extrusions plus repeated copies."
+      ]
+    }
+  ]
+}
