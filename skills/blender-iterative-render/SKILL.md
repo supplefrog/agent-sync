@@ -28,6 +28,7 @@ python "$BP" <command> --help
    python "$BP" assets search --source ambientcg --query "<terms>" --limit 8
    python "$BP" assets fetch  --source ambientcg --id <id> --res 1K --out assets
    ```
+   - Start with the project’s best existing assets, then check artist-authored examples (including Blender’s [demo files](https://www.blender.org/download/demo-files/)) and libraries. Inspect the actual source and license, record credits and adaptation terms, then test the candidate on the target rig under shot lighting. For hair, compare an authored groom’s part, root coverage, silhouette and motion before writing new growth logic. Build only the missing pieces when reuse fits.
    - Reuse CC0 Poly Haven models/HDRIs/`--format pbr` and ambientCG PBR packs (and signed-in Sketchfab CC0/CC-BY `.glb` scans when hero mechanical or organic anatomy exceeds procedural `bmesh`). Keep `1k`–`2k` for fast downloads and VRAM safety; pack with `bpy.ops.file.pack_all()` before saving.
    - Wire actual **Normal (`Non-Color`), Roughness breakup, AO, and Displacement** rather than diffuse-only scalar roughness; layer bespoke PIL/NumPy painted decals/wear masks where storytelling demands it. Keep custom procedural geometry for unique architecture/layout; never leave polygonal placeholders in camera-prominent areas.
    - Avoid prescribing rigid modifier recipes when simpler geometry looks better; for bespoke organic forms, separate dry/wet/subsurface roughness zones and verify physical contact seams.

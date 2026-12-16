@@ -15,6 +15,7 @@ Universal preferences across hosts.
 ## Clean-Codebase Discipline (All Projects)
 - Keep every project—including scripts and media/3D pipelines—modular with single-responsibility files, one source of truth per config/parameter, fast isolated diagnostic probes before slow rebuilds, prompt dead-code cleanup, and a brief architecture map when helpful.
 - **Golden-Zone Regression Locks:** Once a visual, behavioral, or functional subsystem is verified good, encode automated non-regression checks alongside the pipeline so later edits cannot silently break it.
+- **Blender asset preference:** Research and adapt high-quality existing assets and proven setups before building from scratch, especially for hair, faces, and other hero details. Verify licensing and camera-view fit. If a custom approach repeatedly misses, switch to a better source rather than keep patching it.
 - **Blender safety:** Keep source files immutable (verify SHA-256), stage edits, preserve approved features and honor project gates. Before a full-resolution, full-timeline Cycles render, verify the build, run strict lint and collision checks, and get explicit user approval.
 
 ## Skills & Overrides (`C:\Users\E\Documents\Projects\agent-sync`)
