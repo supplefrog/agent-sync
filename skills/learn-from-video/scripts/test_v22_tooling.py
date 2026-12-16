@@ -1016,7 +1016,7 @@ class MediaToolTests(unittest.TestCase):
         }), encoding='utf-8')
         tt_batch = slice_batch(tiny_tail, tt_man, self.root / 'r4_tiny_tail_out', workers=2)
         self.assertEqual(tt_batch['status'], 'sliced_batch_ready', tt_batch)
-        self.assertTrue(tt_batch['packets'][1]['output'].endswith('.wav'), tt_batch)
+        self.assertTrue(tt_batch['packets'][1]['output'].endswith('.m4a'), tt_batch)
 
         # 5. slice_batch(..., overlap=1.0) on late-starting moving video [5, 11] keeps native_video as .mp4!
         late_mov = self.root / 'r4_late_mov.mp4'
@@ -1332,7 +1332,7 @@ class MediaToolTests(unittest.TestCase):
         manifest = self.root / 'batch manifest.json'
         data = map_timeline(self.media, packet_duration=6, overlap=.5, skip_scene=True)
         manifest.write_text(json.dumps(data), encoding='utf-8')
-        # Mode-aware default emits .wav for audio_plus_keyframes packets.
+        # Mode-aware default emits .m4a (4-5x smaller than .wav) for audio_plus_keyframes packets.
         auto_out = self.root / 'auto batch'
         auto_receipt = self.root / 'auto receipt.json'
         auto_res = cli('slice_clip.py', self.media, '--batch-manifest', manifest, '--output-dir',
@@ -1340,8 +1340,15 @@ class MediaToolTests(unittest.TestCase):
         self.assertEqual(auto_res.returncode, 0, auto_res.stdout + auto_res.stderr)
         auto_report = json.loads(auto_receipt.read_text(encoding='utf-8'))
         self.assertEqual(auto_report['status'], 'sliced_batch_ready')
-        self.assertTrue((auto_out / 'packet-001.wav').exists())
+        self.assertTrue((auto_out / 'packet-001.m4a').exists())
         self.assertEqual(auto_report['packets'][0]['recommended_mode'], 'audio_plus_keyframes')
+
+        # Explicit --audio-ext .wav override continues to work cleanly.
+        wav_out = self.root / 'wav batch'
+        wav_res = cli('slice_clip.py', self.media, '--batch-manifest', manifest, '--output-dir',
+                      wav_out, '--workers', 2, '--audio-ext', '.wav')
+        self.assertEqual(wav_res.returncode, 0, wav_res.stdout + wav_res.stderr)
+        self.assertTrue((wav_out / 'packet-001.wav').exists())
 
         # --force-video encodes all packets as .mp4.
         output = self.root / 'video batch'
@@ -1374,13 +1381,58 @@ class MediaToolTests(unittest.TestCase):
         result = cli('slice_clip.py', self.media, '--manifest', manifest, '--output-dir',
                      output, '--audio-only')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        path = output / 'packet-001.wav'
+        path = output / 'packet-001.m4a'
+        self.assertTrue(path.exists())
         result = cli('source_ready.py', path, '--audio-only', '--duration', 2,
                      '--receipt', output / 'ready.json')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         report = json.loads(result.stdout)
-        self.assertEqual(report['decoded_end_seconds'], {'audio': 2})
+        self.assertAlmostEqual(report['decoded_end_seconds']['audio'], 2.0, delta=0.1)
         self.assertEqual(report['sha256'], hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_mapper_quiet_qa_threshold_and_captions_guard(self):
+        # Static slide: 0-2s normal tone (-20 dB default sine), 2-6s quiet -44 dB off-mic Q&A
+        # (dropped under old -40 dB default, kept under new -48 dB default),
+        # 6-10s dead silence with captions (kept when --captions is supplied, skipped without it).
+        qa_media = self.root / 'quiet_qa.mp4'
+        subprocess.run([
+            'ffmpeg', '-v', 'error', '-nostdin',
+            '-f', 'lavfi', '-i', 'color=c=navy:size=160x90:rate=5:duration=10',
+            '-f', 'lavfi', '-i', 'sine=f=440:d=2',
+            '-f', 'lavfi', '-i', 'sine=f=660:d=4,volume=-24dB',
+            '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono:d=4',
+            '-filter_complex', '[1:a][2:a][3:a]concat=n=3:v=0:a=1[a]',
+            '-map', '0:v:0', '-map', '[a]',
+            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-y', str(qa_media),
+        ], check=True, timeout=30)
+        old_default = map_timeline(qa_media, silence_db=-40, min_silence=2.0, packet_duration=20, overlap=0)
+        self.assertTrue(any(s['start'] <= 2.5 and s['end'] >= 5.5 for s in old_default['skipped_spans']), old_default)
+
+        no_cap = map_timeline(qa_media, min_silence=2.0, packet_duration=20, overlap=0)
+        # Quiet -44 dB speech [2..6] is preserved in packets; only true silence [6..10] is skipped.
+        self.assertFalse(no_cap['captions_applied'])
+        self.assertTrue(any(p['start'] <= 2.5 and p['end'] >= 5.5 for p in no_cap['packets']), no_cap)
+        self.assertTrue(any(s['start'] >= 5.5 and s['end'] >= 9.5 for s in no_cap['skipped_spans']), no_cap)
+
+        vtt = self.root / 'qa_caps.vtt'
+        vtt.write_text('WEBVTT\n\n00:00:06.500 --> 00:00:09.500\nAudience question about edge cases.\n', encoding='utf-8')
+        with_cap = map_timeline(qa_media, min_silence=2.0, packet_duration=20, overlap=0, captions=vtt)
+        self.assertTrue(with_cap['captions_applied'])
+        self.assertTrue(any(p['start'] <= 6.5 and p['end'] >= 9.5 for p in with_cap['packets']), with_cap)
+        self.assertFalse(any(s['duration'] >= 2.0 for s in with_cap['skipped_spans']), with_cap)
+
+    def test_unified_default_packet_byte_cap_below_24mib(self):
+        import media_common
+        import slice_clip
+        import source_ready
+        import inspect
+        self.assertEqual(media_common.DEFAULT_PACKET_MAX_BYTES, 23_000_000)
+        self.assertLess(media_common.DEFAULT_PACKET_MAX_BYTES, 24 * 1024 * 1024)
+        self.assertEqual(inspect.signature(slice_clip.slice_media).parameters['max_bytes'].default,
+                         media_common.DEFAULT_PACKET_MAX_BYTES)
+        self.assertEqual(inspect.signature(source_ready.check).parameters['max_bytes'].default,
+                         media_common.DEFAULT_PACKET_MAX_BYTES)
+        self.assertEqual(inspect.signature(slice_clip.slice_batch).parameters['audio_ext'].default, '.m4a')
 
     def test_two_stage_video_seek_reencodes_from_requested_frame(self):
         path = self.root / 'late seek.mp4'
@@ -1422,9 +1474,28 @@ class SkillAndReaderParityTests(unittest.TestCase):
         entry = (root / 'SKILL.md').read_text(encoding='utf-8')
         # Keep the direct path below half the old 10 KB entry, independent of tokenizer.
         self.assertLessEqual(len(entry.encode('utf-8')), 5000)
-        guides = set(re.findall(r'\]\((references/[^)]+\.md)\)', entry))
-        self.assertEqual(guides, {p.relative_to(root).as_posix() for p in (root / 'references').glob('*.md')})
-        for guide in guides:
+        # Keep single-channel AI LABS workflow out of top-level SKILL.md routing.
+        self.assertNotIn('ai-labs-workflow-extraction.md', entry)
+        # Verify every reference guide is reachable from SKILL.md (directly or via a linked guide).
+        discovered = set()
+        queue = list(re.findall(r'\]\((references/[^)]+\.md)\)', entry))
+        while queue:
+            rel = queue.pop()
+            if rel in discovered:
+                continue
+            discovered.add(rel)
+            text = (root / rel).read_text(encoding='utf-8')
+            for target in re.findall(r'\]\(((?:references/)?[\w-]+\.md)\)', text):
+                norm = target if target.startswith('references/') else f'references/{target}'
+                if (root / norm).exists():
+                    queue.append(norm)
+        self.assertEqual(discovered, {p.relative_to(root).as_posix() for p in (root / 'references').glob('*.md')})
+        # Verify portable-tools.md has no OpenAI web-sandbox leakage and documents VideoSeek endpoints.
+        portable = (root / 'references' / 'portable-tools.md').read_text(encoding='utf-8')
+        self.assertNotIn('sediment://', portable)
+        self.assertNotIn('video_view', portable)
+        self.assertIn('127.0.0.1:8765/api/v1', portable)
+        for guide in discovered:
             text = (root / guide).read_text(encoding='utf-8')
             for script, args in re.findall(r'^python S/([\w.]+\.py) (.*)$', text, re.MULTILINE):
                 source = (root / 'scripts' / script).read_text(encoding='utf-8')
@@ -1463,6 +1534,161 @@ class SkillAndReaderParityTests(unittest.TestCase):
             for idx in ('1', '2', '3'):
                 self.assertIsNotNone(soup.find(id=f'source-{idx}'), f'Missing #source-{idx}')
             self.assertEqual(len(soup.select('a.citation')), 3)
+
+
+class LessonCoverageTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_fop_five_gap_coursebook_fixture_and_disposition(self):
+        # Synthetic 3-day (~8.2h) FOP-style coursebook with 5 planted missing windows:
+        # 1) Day 1 interior 18m no-slide explanation: 00:42:00-01:00:00 (1080s)
+        # 2) Day 2 interior 12m audience Q&A:         01:18:00-01:30:00 (720s)
+        # 3) Day 3 closing tail 10m Q&A:              02:37:00-02:47:00 (600s)
+        # 4) Day 2 head opening 7m framing:           00:00:00-00:07:00 (420s)
+        # 5) Day 3 interior 5m break/digression:      01:05:00-01:10:00 (300s)
+        def dense_ranges(label, spans):
+            lines = []
+            for start_m, end_m in spans:
+                cur = start_m
+                while cur < end_m:
+                    nxt = min(end_m, cur + 8)
+                    s = f'{cur // 60:02d}:{cur % 60:02d}:00'
+                    e = f'{nxt // 60:02d}:{nxt % 60:02d}:00'
+                    lines.append(f'Key concept covered in `{label} {s}–{e}` [1].')
+                    cur = nxt
+            return '\n\n'.join(lines)
+
+        ch1 = self.root / 'ch01.md'
+        ch2 = self.root / 'ch02.md'
+        ch3 = self.root / 'ch03.md'
+        ch1.write_text(
+            '# FOP Coursebook\n\n## Day 1 Foundations\n\n'
+            + dense_ranges('Day 1', [(0, 42), (60, 160)])
+            + '\n\n<details markdown="1"><summary>Check</summary>\n\nAnswer.\n\n</details>\n\n'
+            + '## Sources\n\n- [1] [Course](https://example.org/course)\n',
+            encoding='utf-8',
+        )
+        ch2.write_text(
+            '## Day 2 Models\n\n'
+            + dense_ranges('Day 2', [(7, 78), (90, 165)]) + '\n',
+            encoding='utf-8',
+        )
+        ch3.write_text(
+            '## Day 3 Applications\n\n'
+            + dense_ranges('Day 3', [(0, 65), (70, 157)]) + '\n',
+            encoding='utf-8',
+        )
+        # Day 1 = 160m (9600s), Day 2 = 165m (9900s), Day 3 = 167m (10020s) => 8.2 hours total.
+        res = cli(
+            'lint_lesson.py', ch1, ch2, ch3,
+            '--coverage', 'Day 1=9600',
+            '--coverage', 'Day 2=9900',
+            '--coverage', 'Day 3=10020',
+            '--json', '--strict',
+        )
+        self.assertEqual(res.returncode, 1)
+        payload = json.loads(res.stdout)
+        self.assertEqual(payload['errors'], 0)
+        gap_issues = [i for i in payload['issues'] if i['code'] == 'coverage_gap']
+        self.assertEqual(len(gap_issues), 5)
+
+        all_gaps = sorted(
+            [(entry['source'], g['span'], g['duration_seconds'], g['position'], g['neighbor'])
+             for entry in payload['coverage'] for g in entry['gaps']],
+            key=lambda item: -item[2],
+        )
+        self.assertEqual(
+            [(src, span, dur, pos) for src, span, dur, pos, _ in all_gaps],
+            [
+                ('Day 1', '00:42:00–01:00:00', 1080.0, 'interior'),
+                ('Day 2', '01:18:00–01:30:00', 720.0, 'interior'),
+                ('Day 3', '02:37:00–02:47:00', 600.0, 'tail'),
+                ('Day 2', '00:00:00–00:07:00', 420.0, 'head'),
+                ('Day 3', '01:05:00–01:10:00', 300.0, 'interior'),
+            ],
+        )
+        # Neighboring manuscript lines are surfaced for every gap.
+        self.assertIn('between ch01.md:', all_gaps[0][4])
+        self.assertIn('after ch03.md:', all_gaps[2][4])
+        self.assertIn('before ch02.md:', all_gaps[3][4])
+
+        # Disposing all 5 gaps (4 recovered in text + 1 verified break in --allow-gaps) passes --strict cleanly.
+        ch1.write_text(
+            ch1.read_text(encoding='utf-8').replace(
+                '## Sources',
+                'No-slide explanation recovered in `Day 1 00:42:00–00:51:00` and `Day 1 00:51:00–01:00:00` [1].\n\n## Sources',
+            ),
+            encoding='utf-8',
+        )
+        ch2.write_text(
+            ch2.read_text(encoding='utf-8')
+            + '\nOpening framing `Day 2 00:00:00–00:07:00` and Q&A `Day 2 01:18:00–01:24:00`, `Day 2 01:24:00–01:30:00` [1].\n',
+            encoding='utf-8',
+        )
+        ch3.write_text(
+            ch3.read_text(encoding='utf-8')
+            + '\nClosing Q&A `Day 3 02:37:00–02:47:00` [1].\n',
+            encoding='utf-8',
+        )
+        allow = self.root / 'gaps.json'
+        allow.write_text(json.dumps([
+            {'source': 'Day 3', 'start': '01:05:00', 'end': '01:10:00', 'reason': 'Verified coffee break'},
+        ]), encoding='utf-8')
+        fixed = cli(
+            'lint_lesson.py', ch1, ch2, ch3,
+            '--coverage', 'Day 1=9600',
+            '--coverage', 'Day 2=9900',
+            '--coverage', 'Day 3=10020',
+            '--allow-gaps', allow,
+            '--json', '--strict',
+        )
+        self.assertEqual(fixed.returncode, 0, fixed.stdout + fixed.stderr)
+        fixed_payload = json.loads(fixed.stdout)
+        self.assertEqual(fixed_payload['warnings'], 0)
+        self.assertEqual(sum(len(c['gaps']) for c in fixed_payload['coverage']), 0)
+
+    def test_coverage_guards_overbroad_umbrella_unscanned_skips_and_frame_sheet_leak(self):
+        # 1. Umbrella range 00:00:00-01:00:00 must NOT pass coverage; emits overbroad_range + large interior gap.
+        # 2. frame_sheet.py in prose triggers pipeline_leakage.
+        lesson = self.root / 'umbrella.md'
+        lesson.write_text(
+            '# Umbrella Test\n\n'
+            'Whole lecture at `00:00:00–01:00:00` and isolated point `00:30:00` [1].\n'
+            'We ran frame_sheet.py to verify this.\n\n'
+            '<details markdown="1"><summary>Check</summary>\n\nYes.\n\n</details>\n\n'
+            '## Sources\n\n- [1] [Ref](https://example.org/ref)\n',
+            encoding='utf-8',
+        )
+        # Timeline with one verified silence_and_frozen_visuals skip [00:10:00-00:15:00]
+        # and one unexamined silence_visuals_not_scanned skip [00:40:00-00:45:00] (must NOT be auto-credited!).
+        timeline = self.root / 'timeline.json'
+        timeline.write_text(json.dumps({
+            'duration_seconds': 3600.0,
+            'skipped_spans': [
+                {'start': 600.0, 'end': 900.0, 'reason': 'silence_and_frozen_visuals'},
+                {'start': 2400.0, 'end': 2700.0, 'reason': 'silence_visuals_not_scanned'},
+            ],
+        }), encoding='utf-8')
+        res = cli('lint_lesson.py', lesson, '--coverage', f'{lesson.name}={timeline}', '--json')
+        payload = json.loads(res.stdout)
+        codes = {i['code'] for i in payload['issues']}
+        self.assertIn('pipeline_leakage', codes)
+        self.assertIn('overbroad_range', codes)
+        self.assertIn('coverage_gap', codes)
+        gaps = payload['coverage'][0]['gaps']
+        # Unscanned skip [2400..2700] remains inside the uncovered [1830..3570] tail gap!
+        self.assertTrue(any(g['start_seconds'] <= 2400 and g['end_seconds'] >= 2700 for g in gaps), gaps)
+        # Verified skip [600..900] split the first half instead of remaining inside an uncovered gap.
+        self.assertFalse(any(g['start_seconds'] <= 600 and g['end_seconds'] >= 900 for g in gaps), gaps)
+
+        # Invalid --allow-gaps (empty reason) fails CLI validation loudly.
+        bad_allow = self.root / 'bad_gaps.json'
+        bad_allow.write_text(json.dumps([{'start': 0, 'end': 60, 'reason': '   '}]), encoding='utf-8')
+        bad_res = cli('lint_lesson.py', lesson, '--coverage', '3600', '--allow-gaps', bad_allow)
+        self.assertNotEqual(bad_res.returncode, 0)
 
 
 if __name__ == '__main__':
