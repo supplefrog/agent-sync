@@ -1395,6 +1395,14 @@ class MediaToolTests(unittest.TestCase):
 
 
 class SkillAndReaderParityTests(unittest.TestCase):
+    def test_skill_warns_before_choosing_a_media_reader(self):
+        entry = (Path(__file__).resolve().parents[1] / 'SKILL.md').read_text(encoding='utf-8')
+        before_routes = entry.split('| Available inputs |', 1)[0].lower()
+        # An MP4 read as plain text consumed 25k tokens without providing evidence.
+        self.assertIn('input types', before_routes)
+        self.assertIn('text or still-image reader', before_routes)
+        self.assertIn('binary', before_routes)
+
     def test_skill_keeps_independent_audio_and_video_fallbacks(self):
         entry = (Path(__file__).resolve().parents[1] / 'SKILL.md').read_text(encoding='utf-8')
         routes = dict(re.findall(r'^\| ([^|\n]+) \| ([^|\n]+) \|$', entry, re.MULTILINE))
