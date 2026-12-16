@@ -129,15 +129,29 @@ def search(path, query, limit):
     data = json.loads(Path(path).read_bytes())
     if data.get("kind") != "blender-shelf":
         raise ValueError("Expected a local Blender shelf")
+    if limit < 1:
+        raise ValueError("Use a positive result limit")
+    # Keep human curation independent of rebuilds. A changed file cannot inherit the old review.
+    sidecar = Path(path).with_suffix(".notes.json")
+    notes = json.loads(sidecar.read_bytes()) if sidecar.exists() else {}
+    if not isinstance(notes, dict) or not all(isinstance(v, dict) for v in notes.values()):
+        raise ValueError("Expected an object of SHA-256 to review objects in " + str(sidecar))
     terms = query.casefold().split()
     results = []
     for entry in data["files"]:
-        for item in entry["items"]:
+        review = notes.get(entry["sha256"])
+        source = dict(kind="source", name=Path(entry["path"]).name)
+        for item in (source, *entry["items"]):
             label = f"{item['kind']} {item['name']}".casefold()
             values = " ".join(k if v is True else str(v) for k, v in item.items() if v is not False).casefold()
+            if item is source and review:
+                values += " " + " ".join(map(str, review.values())).casefold()
             if all(t in values for t in terms):
-                priority = (label.endswith(" " + query.casefold()), all(t in label for t in terms))
-                results.append((priority, dict(path=entry["path"], sha256=entry["sha256"], **item)))
+                priority = (label.endswith(" " + query.casefold()), all(t in label for t in terms), item is source)
+                hit = dict(path=entry["path"], sha256=entry["sha256"], **item)
+                if review:
+                    hit["review"] = review
+                results.append((priority, hit))
     return [r for _, r in sorted(results, key=lambda v: v[0], reverse=True)[:limit]]
 
 

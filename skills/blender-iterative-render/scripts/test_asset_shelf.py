@@ -41,11 +41,18 @@ Frame Time: 0.0333333
         assert bp._sha256_path(bvh) == sha
         assert shelf.search(path, "rig", 1)[0]["bones"] == 2
         assert shelf.search(path, "test ACTION", 1)[0]["frames"] == [1, 3]
+        note = dict(tags="march retarget", rights="test only", check="shoe drift")
+        path.with_suffix(".notes.json").write_text(json.dumps({sha: note}))
+        assert shelf.search(path, "retarget MARCH", 2) == [
+            dict(kind="source", name=bvh.name, path=str(bvh.resolve()), sha256=sha, review=note)]
+        assert shelf.search(path, "rig", 1)[0]["review"] == note
         with patch.object(shelf, "inspect_file", side_effect=AssertionError("cold read")):
             assert shelf.inventory(args, bp)["cached"] == 1
         bvh.write_text(bvh.read_text().replace("2 0 0 0 0 0 0 0 0", "4 0 0 0 0 0 0 0 0"))
         assert shelf.inventory(args, bp)["cached"] == 0
         assert json.loads(path.read_bytes())["files"][0]["sha256"] != sha
+        assert not shelf.search(path, "retarget", 1)
+        assert "review" not in shelf.search(path, "rig", 1)[0]
         path.write_text("{}")
         try:
             shelf.inventory(args, bp)
