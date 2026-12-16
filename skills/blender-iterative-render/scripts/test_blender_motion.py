@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image
 
 import blender_blind_pair as pair
+from blender_camera_scout import CameraScout
 import blender_motion_proof as proof
 import blender_preview as bp
 
@@ -161,8 +162,22 @@ for f in range(1,13):
     rig.location.x = .3 if f == 3 else 0.
     rig.keyframe_insert("location", frame=f)
 scene.frame_set(4)
+cam.data.shift_x, cam.data.shift_y = .03, -.02
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=str(folder/"fixture.blend"))
+# Independent check of a proposed path, including lens breathing and off-axis film gate.
+from bpy_extras.object_utils import world_to_camera_view
+import json
+reference = []
+for f in range(1,13):
+    scene.frame_set(f)
+    cam.location = (.1*f,-9,.5)
+    cam.rotation_euler = (radians(86), radians(-3), radians(f))
+    cam.data.lens = 25 + f
+    bpy.context.view_layer.update()
+    p = world_to_camera_view(scene, cam, box.matrix_world.translation)
+    reference.append([p.x*640, (1-p.y)*360])
+(folder/"camera.json").write_text(json.dumps(reference))
 """
 
 
@@ -191,6 +206,18 @@ def test_scene():
         row = data["tracks"][1]["rows"]
         assert row[0]["px"][0] - row[-1]["px"][0] > 20, row
         print("[PASS] motion-scan: moving camera, bone snap f3, surface crossing f6-7, hide f11, unchanged source")
+        scout = CameraScout(data)
+        observed = np.array([[r["px"] for r in t["rows"]] for t in data["tracks"]])
+        np.testing.assert_allclose(scout.project(), observed.transpose(1, 0, 2), atol=.001)
+        prediction = scout.project(location=[[.1*f, -9, .5] for f in scout.frames],
+                                   rotation_xyz=np.radians([[86, -3, f] for f in scout.frames]),
+                                   lens_mm=[25+f for f in scout.frames])
+        target_px = json.loads((root/"camera.json").read_text())
+        np.testing.assert_allclose(prediction[:, 0], target_px, atol=.001)
+        assert np.isnan(scout.project(location=(0, 9, 0))).all()
+        _reject(lambda: scout.project(lens_mm=0), "millimeters")
+        _reject(lambda: CameraScout({**data, "cameras": data["cameras"][:-1]}), "complete")
+        print("[PASS] camera scout: 3-axis proposals, varying lens, shift, behind lens, incomplete trace")
 
 
 if __name__ == "__main__":

@@ -17,6 +17,26 @@ python "$BP" motion-proof --video shot.mp4 --first 40 --scan review/trace.json -
 - **Use one matched shot**: 5–600 contiguous constant-rate frames, one mono perspective/ortho camera, no retiming, borders or reframing. Bind the actual preview with `--video` at scan time and state its first scene frame explicitly. Hash checks detect later changes, not a bad initial pairing. Verify the render manifest, build and external inputs yourself. Re-scan after any asset, simulation, scene or preview change. A scan alone also works without video, including in the read-only phase of `batch`.
 - **Diagnostics, not clearance**: viewport evaluation, before compositing. Bake simulations first; targeted unbaked cloth/soft body is rejected. Check dependency bakes, modifier parity, vertex order and camera framing. Projections do not test occlusion; `hide_render` changes are not visibility verdicts. Triangle overlaps are candidate surface crossings, not distances or continuous penetration tests; containment and between-frame motion can escape them. Use project checks and inspect the actual render.
 
+## Audition camera paths without rendering
+
+When several lenses or camera moves compete, cache the relevant world points once with `motion-scan`. Include landmarks for context, moving extremities and negative-space boundaries. Use [CameraScout](../scripts/blender_camera_scout.py) in the design script with the skill's `scripts/` on Python's import path:
+
+```python
+import json, numpy as np
+from pathlib import Path
+from blender_camera_scout import CameraScout
+
+scout = CameraScout(json.loads(Path("review/trace.json").read_bytes()))
+for lens in (24, 35, 50):
+    xy = scout.project(location=scout.locations + [0.1, 0, 0], lens_mm=lens)
+    # First track, frames where the point leaves a 5% safe area (including depth clipping).
+    uv = xy[:, 0] / (scout.size)
+    safe = ((uv >= .05) & (uv <= .95)).all(axis=1)
+    print(lens, np.array(scout.frames)[~safe].tolist())
+```
+
+Use absolute **world** `location` triples, `rotation_xyz` Blender XYZ Euler triples in radians and/or `lens_mm` for perspective. Each can be constant or one value per scene frame. Omit unchanged channels. Returns frame × track × (x,y), depth-clipped points as NaN. Film gate, shift and pixel aspect come from Blender. Reuse the same path function when setting camera keys. This is a geometric rehearsal **only**: points are held fixed to their recorded world trajectories. Camera-dependent rigs, billboards, culling, visibility, focus, image-space effects, collisions and blur require a new Blender check. Reopen and compare actual previews of the finalists.
+
 ## 1. Camera Coordinate Sign Card (Zero Sign Inversions)
 Never guess whether `+X` is screen-left or screen-right, or whether `+rx` pitches a tip up or down.
 - Run `blender_preview.py scene-index --blend <staging.blend> --frame F` once and copy the 4-line sign card (`screen_right`, `screen_up`, `look_forward`, plus rig pitch/yaw sign) to the top of `SCENE_ARCHITECTURE.md`.

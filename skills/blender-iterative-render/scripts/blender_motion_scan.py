@@ -88,6 +88,7 @@ def scan(bpy, args, sha256):
     saved = scene.frame_current, scene.frame_subframe
     previous = [None] * len(tracks)
     camera_name = None
+    cameras = []
     try:
         with WorldBVHProxy(bpy) as proxy:
             for f in range(first, last + 1):
@@ -99,9 +100,13 @@ def scan(bpy, args, sha256):
                 if cam.data.type not in {'PERSP', 'ORTHO'} or camera_name not in (None, cam.name):
                     raise ValueError("Scan one continuous perspective or orthographic shot")
                 camera_name = cam.name
-                matrix = np.asarray(cam.calc_matrix_camera(
-                    dg, x=size[0], y=size[1], scale_x=r.pixel_aspect_x, scale_y=r.pixel_aspect_y
-                ) @ cam.matrix_world.normalized().inverted())
+                projection = cam.calc_matrix_camera(
+                    dg, x=size[0], y=size[1], scale_x=r.pixel_aspect_x, scale_y=r.pixel_aspect_y)
+                pose = cam.matrix_world.normalized()
+                matrix = np.asarray(projection @ pose.inverted())
+                cameras.append(dict(frame=f, world=np.asarray(pose).tolist(),
+                                    projection=np.asarray(projection).tolist(),
+                                    lens_mm=cam.data.lens if cam.data.type == "PERSP" else None))
                 if not np.isfinite(matrix).all():
                     raise ValueError(f"Non-finite camera at frame {f}")
                 for i, track in enumerate(tracks):
@@ -134,6 +139,6 @@ def scan(bpy, args, sha256):
         raise ValueError("Source changed during scan")
     return dict(mode="motion-scan", blend_sha256=digest, video_sha256=video_digest,
                 build_id=str(scene.get("build_id", "")),
-                blender=bpy.app.version_string, camera=camera_name, size=size, fps=r.fps / r.fps_base,
+                blender=bpy.app.version_string, camera=camera_name, cameras=cameras, size=size, fps=r.fps / r.fps_base,
                 first=first, last=last, warnings=sorted(warnings), tracks=tracks, overlaps=overlaps,
                 elapsed_sec=round(time.perf_counter() - t0, 3))
