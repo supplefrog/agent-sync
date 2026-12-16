@@ -87,6 +87,17 @@ class SheetTests(unittest.TestCase):
         self.assertEqual(times, [3601, 3601.05, 3601.15])
         self.assertEqual(stamp(times[1]), '01:00:01.050')
 
+    def test_paired_regions_keep_same_frame_even_with_odd_sizes(self):
+        source = self.video('-vf', "drawbox=x=0:y=0:w=80:h=40:c=white:t=fill:enable='eq(n,2)',"
+                            "drawbox=x=240:y=140:w=80:h=40:c=white:t=fill:enable='eq(n,3)'")
+        times, _, _ = make_sheet(source, self.output, start=0.1, end=0.2, every_frame=True,
+                                 crop=(0, 0, 69, 31), pair=(240, 140, 65, 27), size=140)
+        self.assertEqual(times, [0.1, 0.15])
+        with Image.open(self.output) as sheet:
+            self.assertEqual(sheet.size, (140, 102))
+            for y, expected in [(12, [True, False]), (63, [False, True])]:
+                self.assertEqual([sheet.getpixel((x, y))[0] > 128 for x in (25, 100)], expected)
+
     def test_nonzero_transport_clock(self):
         source = self.video('-f', 'mpegts', '-output_ts_offset', '52')
         times, _, _ = make_sheet(source, self.output, start=2.1, end=2.3, every_frame=True)
@@ -114,6 +125,7 @@ class SheetTests(unittest.TestCase):
     def test_exact_mode_fails_closed_and_cleans_work(self):
         source = self.video()
         for kwargs in [dict(tiles=4, every_frame=True), dict(crop=(250, 0, 140, 20)),
+                       dict(pair=(0, 0, 10, 10)), dict(crop=(0, 0, 10, 10), pair=(310, 0, 30, 10)),
                        dict(end=float('nan')), dict(start=4), dict(tiles=49),
                        dict(every_frame=True, tiles=12, size=960, end=0.6)]:
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):

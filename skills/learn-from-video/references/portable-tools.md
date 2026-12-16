@@ -24,6 +24,8 @@ python S/frame_sheet.py SOURCE.mp4 --start 78 --end 92 --tiles 8 --output W/over
 python S/frame_sheet.py SOURCE.mp4 --start 82.1 --end 82.4 --crop 80 120 400 240 --every-frame --tiles 24 --size 360 --output W/action.png
 ```
 
+For distant controls, add `--pair X Y W H` alongside `--crop`. The first crop appears on the left and the second on the right, both from the same frame. Check their original spatial relationship on the overview.
+
 Each sheet covers up to 180 seconds, with a 4-megapixel ceiling. Use short windows. Default mode ranks changes among roughly 240 or fewer samples plus a brief tail. It can miss a flash, a gradual build or an unchanged-looking label. **For order, counts or timing**, narrow to the transition and use `--every-frame`. It fails if the frames exceed the budget. Split into adjacent [start, end) intervals or reduce tile size. Check continuity using the printed frame times. A hidden gesture remains uncertain even with every frame.
 
 For slides, use `capture_frames.py` with `--scene-threshold 0.25 --start 1800 --end 1890 --settle-seconds 0.5` instead of `--times`. Reuse known `--scene-times` when available. Check `slide_timeline` for returns and `truncated`, `scanned_until_seconds` and omitted candidates for gaps. Recheck short overlays separately.

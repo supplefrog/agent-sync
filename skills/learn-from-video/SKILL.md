@@ -32,7 +32,7 @@ Start with the relevant command below before writing extraction code. `S` is thi
 
 - Find a long-video passage using `python S/clean_vtt.py captions.json3 --find "distinctive phrase" variant`. Read around the hits with `--start 900 --end 990 --format compact` instead of `--find`. VTT works too.
 - For short clips or located passages (≤180s), inspect `python S/frame_sheet.py video.mp4 --start 5 --end 12 --tiles 6 --output map.jpg`. Preview times mark samples, which may miss changes.
-- For a brief action, use `python S/frame_sheet.py video.mp4 --start 8.1 --end 8.5 --crop X Y W H --every-frame --tiles 32 --size 220 --output detail.png`. Crop in displayed source pixels. Omit `--every-frame` for slow changes. Spend pixels on the decisive area.
+- For a brief action, use `python S/frame_sheet.py video.mp4 --start 8.1 --end 8.5 --crop X Y W H --every-frame --tiles 32 --size 220 --output detail.png`. Crop in displayed source pixels. Omit `--every-frame` for slow changes. Add `--pair X Y W H` to see a second region alongside the first, such as a distant counter.
 
 For silent action, follow the picture alone. Compare the **last clear state before**, intermediate evidence and result. The first visible change may follow a hidden step. Test competing orders against specific intermediate observations and the end state. A plausible replay alone cannot establish what happened.
 
