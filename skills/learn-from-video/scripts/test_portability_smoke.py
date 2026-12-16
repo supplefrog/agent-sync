@@ -38,6 +38,7 @@ def run(media, duration, output):
             return result
         command('source_ready.py','segment.mp4','--duration',duration,'--receipt','ready.json')
         command('capture_frames.py','segment.mp4','--output','frames','--times',0,duration/2,'--reason','Portability probe, not semantic coverage')
+        command('frame_sheet.py','segment.mp4','--end',min(duration, 4),'--tiles',6,'--output','preview.jpg')
         (work/'lesson.md').write_text('# From a frame to an explanation\n\nA portability fixture, not a lesson about this recording.\n\n## Observe before interpreting\n\nThe frame below is captured from the supplied test clip. No interpretation of its labels or claims has been made.\n\n![An unreviewed frame from the supplied clip](frames/frame-001.png)\n\n*Source capture; semantic review pending.*\n\n## What has been established?\n\n<details markdown="1"><summary>Check your answer</summary>\n\nOnly that the source decoded, an image was captured, and this reader works. These facts do not establish a useful lesson.\n\n</details>\n',encoding='utf-8')
         command('render_lesson.py','lesson.md','reader.html')
         command('check_reader.py','reader.html','--output','browser')

@@ -40,7 +40,13 @@ def probe_video_bounds(media):
     video_start, video_end = stream_time_bounds(video, fmt)
     if video_end is None or video_end <= 0:
         raise ValueError('Could not determine finite positive duration')
-    return video_start or 0.0, video_end, int(video.get('width', 0)), int(video.get('height', 0)), is_mpegts, fmt_start
+    width, height = int(video.get('width', 0)), int(video.get('height', 0))
+    # FFmpeg applies the display rotation before scaling or cropping.
+    rotation = next((item['rotation'] for item in video.get('side_data_list', []) if 'rotation' in item),
+                    (video.get('tags') or {}).get('rotate', 0))
+    if round(safe_float(rotation, 0)) % 180 == 90:
+        width, height = height, width
+    return video_start or 0.0, video_end, width, height, is_mpegts, fmt_start
 
 
 def probe_duration(media):

@@ -134,21 +134,69 @@ def parse_vtt(path: Path, *, start=0.0, end=None, source_origin=0.0) -> list[dic
     return segments
 
 
+def compact_lines(segments):
+    """Group nearby cue starts for reading. Preserve all cleaned text and speaker changes."""
+    group = []
+    for cue in segments:
+        if group and (cue["seconds"] - group[0]["seconds"] >= 30
+                      or cue["seconds"] - group[-1]["seconds"] > 8
+                      or cue.get("speaker") != group[-1].get("speaker")):
+            yield f"[{group[0]['timestamp']}] " + " ".join(item["text"] for item in group)
+            group.clear()
+        group.append(cue)
+    if group:
+        yield f"[{group[0]['timestamp']}] " + " ".join(item["text"] for item in group)
+
+
+def find_cues(segments, terms, limit):
+    """Locate literal phrases, including across cues. Spread a capped result over all hits."""
+    if limit < 1:
+        raise ValueError("Match limit must be positive")
+    phrases = {" ".join(term.casefold().split()) for term in terms}
+    if "" in phrases:
+        raise ValueError("Search terms cannot be empty")
+    parts = [segment["text"].casefold() for segment in segments]
+    joined = " ".join(parts)
+    offset = 0
+    hits = []
+    for segment, part in zip(segments, parts):
+        end = offset + len(part)
+        # Include enough of the next cue(s) to match a phrase starting on this cue's final character.
+        if any(joined.find(term, offset, end + len(term) - 1) >= 0 for term in phrases):
+            hits.append(segment)
+        offset = end + 1
+    if len(hits) <= limit:
+        return hits, len(hits)
+    return [hits[round(i * (len(hits) - 1) / max(1, limit - 1))] for i in range(limit)], len(hits)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("vtt", type=Path)
-    parser.add_argument("--format", choices=("markdown", "text", "json"), default="markdown")
+    parser.add_argument("--format", choices=("markdown", "text", "json", "compact"), default="markdown",
+                        help="compact groups nearby cues under their first timestamp (up to 30s)")
     parser.add_argument("--start", type=float, default=0.0, help="Inclusive start in caption-local seconds")
     parser.add_argument("--end", type=float, help="Exclusive end in caption-local seconds")
     parser.add_argument("--source-origin", type=float, default=0.0, help="Offset added to emitted timestamps")
+    parser.add_argument("--find", nargs="+", help="Locate any case-insensitive literal phrase")
+    parser.add_argument("--limit", type=int, default=12, help="Maximum matching cues shown with --find")
     args = parser.parse_args()
     try:
         segments = parse_vtt(args.vtt, start=args.start, end=args.end, source_origin=args.source_origin)
+        if args.find:
+            if args.format in {"text", "compact"}:
+                parser.error("--find needs per-cue timestamps. Use markdown or json.")
+            segments, total = find_cues(segments, args.find, args.limit)
+            print(f"Showing {len(segments)} of {total} matching cue starts. Check context in the source.",
+                  file=sys.stderr)
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         parser.error(str(exc))
     sys.stdout.reconfigure(encoding="utf-8")
     if args.format == "json":
         print(json.dumps(segments, ensure_ascii=False, indent=2))
+    elif args.format == "compact":
+        for line in compact_lines(segments):
+            print(line)
     elif args.format == "text":
         print(" ".join(str(segment["text"]) for segment in segments))
     else:

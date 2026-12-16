@@ -1,4 +1,4 @@
 interface:
   display_name: "Learn from Video"
-  short_description: "Turn videos into standalone lessons that surpass the source"
+  short_description: "Recover missing video details and build verified lessons"
   default_prompt: "Use $learn-from-video to build a complete, verified standalone lesson from this video or learning collection."

@@ -1,65 +1,44 @@
 # Local media tools
 
-Pick just the operation you need. Replace `S` with the skill's `scripts` directory and `W` with a fresh scratch directory outside the repo. Keep source recordings read-only. Remove temporary outputs after delivery. Use Python 3, FFmpeg and ffprobe for media work. Pillow enables scouting and perceptual deduplication. Caption cleanup needs only Python.
+Use just the needed command. Replace `S` with this skill’s scripts directory and `W` with fresh scratch space. Clean up after delivery. Captions need Python only. Media needs FFmpeg and ffprobe. Sheets also need Pillow.
 
-## Fill only the missing channel
+## Find the passage
 
-**Video works, sound is missing.** Keep watching the original. Check whether it has a soundtrack and whether speech is expected in this passage. A genuinely silent demo needs visual review only. If the reader drops embedded audio but accepts audio files, extract just the needed interval. Otherwise use timed creator captions or transcribe that interval with language-aware ASR if available.
-
-```text
-python S/slice_clip.py SOURCE.mp4 --start 1800 --duration 120 --audio-only --output W/speech.wav --receipt W/speech.json
-python S/clean_vtt.py W/captions.json3 --start 1800 --end 3600
-python S/clean_vtt.py W/captions.vtt --format json
-```
-
-**Audio or text with stills.** Follow the speech or cleaned captions against the opening state, slide changes and returns. When the speaker points, types or says “watch this”, capture a short sequence at explicit times. Use it to establish the observed states. Avoid inferring the exact gesture between them. A reader sampling once per second can miss a half-second overlay even if the original plays smoothly.
-
-**Align the evidence.** Check a shared event near each end for offset or drift. JSON3 and WebVTT bounds use the caption file's clock. For clip-local captions pass the clip's original start as `--source-origin` once. A cue at 00:08 in the example audio maps to 30:08 in the source. Full-recording captions already use source time. Cross-check uncertain names, numbers and language switches against visible evidence. Treat ASR gaps as unknown. If recovery fails, identify which claims remain unsupported.
-
-## Recover visual detail
-
-Capture **from the video**. Use explicit times for a chart or the steps of a quick action (up to 12 per call). Use scene detection for slides. When available, use `--scene-times` with known cut times instead of rescanning.
+For a long recording, search a timed transcript locally. Try distinctive terms or variants. The first command shows up to 12 matching cue starts spread over all matches. Then read the surrounding passage. For a full lesson, read each chapter in turn. Search hits alone omit quiet demos and other topics.
 
 ```text
-python S/capture_frames.py SOURCE.mp4 --output W/detail --times 45 45.25 45.5 --reason "Check the state change"
-python S/capture_frames.py SOURCE.mp4 --output W/slides --scene-threshold 0.25 --start 3400 --end 3880 --settle-seconds 0.5 --reason "Read the slides"
+python S/clean_vtt.py captions.json3 --find "pressure drop" "pressure loss"
+python S/clean_vtt.py captions.vtt --start 1800 --end 2160 --format compact
+python S/scout_video.py SOURCE.mp4 --output W/map.jpg --count 12 --cols 4
 ```
 
-In scene mode check `capture.json` or the batch receipt. `slide_timeline` records returns even when the image is reused. If `truncated`, check `scanned_until_seconds` and omitted candidates, then split the span or raise `--max-frames`. The opening frame is seeded. Settling, sampling and deduplication can miss small or transient edits.
+VTT and JSON3 both work. Compact mode keeps all cleaned words under the first cue time of each group (up to 30 seconds). Omit it for precise cue starts. Use chapters, an existing VideoSeek index or a sparse scout when terms fail. Scout times are approximate. For unclear boundaries, `python S/map_timeline.py SOURCE.mp4 --output W/map.json --overlap 12` maps scenes, freezes and silence. Verify proposed skips, including silent motion. With `--skip-scene` silent visuals are unexamined.
 
-## Work around file or context limits
+## Read the missing detail
 
-Use a bounded clip (at most 600 seconds) when the original cannot be inspected directly. For audio-only output add `--audio-only` and use an audio extension such as `.m4a`. Preserve native frame rate and legible detail for live demos. Reserve `--fps 2 --crf 30 --mono --audio-bitrate 48k` for static slides.
+For a known state use one sharp still. For a changing passage open one small sheet. Find the relevant area on a whole frame and crop it in source pixels (left, top, width, height). Use PNG for tiny type. Review the result before spending more.
 
 ```text
-python S/slice_clip.py SOURCE.ts --start 3400 --duration 180 --output W/clip.mp4 --receipt W/clip.json
+python S/capture_frames.py SOURCE.mp4 --output W/still --times 82.1 --reason "Locate the panel"
+python S/frame_sheet.py SOURCE.mp4 --start 78 --end 92 --tiles 8 --output W/overview.jpg
+python S/frame_sheet.py SOURCE.mp4 --start 82.1 --end 82.4 --crop 80 120 400 240 --every-frame --tiles 24 --size 360 --output W/action.png
 ```
 
-The receipt's `source_origin_seconds` already includes the requested start. Add clip time once. If a permitted remote MP4 seek stalls, verify range support before trying `yt-dlp --downloader-args "ffmpeg_i:-rw_timeout 15000000 -request_size 1048576 -initial_request_size 1048576"`. Keep signed URLs out of logs.
+Each sheet covers up to 180 seconds, with a 4-megapixel ceiling. Use short windows. Default mode ranks changes among roughly 240 or fewer samples plus a brief tail. It can miss a flash, a gradual build or an unchanged-looking label. **For order, counts or timing**, narrow to the transition and use `--every-frame`. It fails if the frames exceed the budget. Split into adjacent [start, end) intervals or reduce tile size. Check continuity using the printed frame times. A hidden gesture remains uncertain even with every frame.
 
-## Locate and partition long sources
+For slides, use `capture_frames.py` with `--scene-threshold 0.25 --start 1800 --end 1890 --settle-seconds 0.5` instead of `--times`. Reuse known `--scene-times` when available. Check `slide_timeline` for returns and `truncated`, `scanned_until_seconds` and omitted candidates for gaps. Recheck short overlays separately.
 
-For orientation use a contact sheet or an existing local VideoSeek index (`text_search`, `image_search`). For full coverage when boundaries are unclear, map silence, freezes and scene changes. You can inspect the resulting intervals directly without creating clips.
+## Recover speech or handle input limits
+
+When picture works but audio is inaccessible, prefer available timed captions or separate audio. Listen for uncertain numbers, code-switching or sound cues if possible. Check a shared event near each end for drift. Caption gaps do not establish silence.
 
 ```text
-python S/scout_video.py SOURCE.mp4 --output W/scout.jpg --count 20 --cols 5 --manifest W/scout.json
-python S/map_timeline.py SOURCE.mp4 --output W/timeline.json --overlap 12
+python S/slice_clip.py SOURCE.mp4 --start 1800 --duration 90 --audio-only --output W/audio.m4a --receipt W/audio.json
+python S/slice_clip.py SOURCE.mp4 --start 1800 --duration 90 --output W/clip.mp4 --receipt W/clip.json
 ```
 
-Check `packets` plus `skipped_spans` against the requested timeline. Verify suggested skips before excluding them. Motion detection samples at 2 fps and scene detection at 1 fps. Quiet typing or a transient instruction can slip through. With `--skip-scene` silent visuals are **unexamined**.
+Keep full frame rate for motion. Reduce static slides first if constrained. Check cumulative upload size before opening files. Clip receipts include the start in `source_origin_seconds`. For clip-local sheets or captions, pass it as `--source-origin` once. Bounds are local to each input. Full-length captions already use source time.
 
-If files are necessary, batch extraction keeps video for likely motion and pairs audio with settled frames for static sections. Override with `--force-video` when motion matters or `--audio-only` for verified talking heads with audio.
+With `video_view`, use the uploaded `sediment://` pointer or reuse `source_ref` from `get_metadata` on permitted uploads. Request windows in seconds. Follow `next_cursor` as `cursor` with other arguments unchanged until exhausted. Audio and video can end on different pages.
 
-```text
-python S/slice_clip.py SOURCE.mp4 --batch-manifest W/timeline.json --output-dir W/packets --with-keyframes --audio-ext .m4a --receipt W/batch.json
-```
-
-## Handoff
-
-Before handing off local clips, validate each and pass its source time mapping. Use `--require-audio` when expected. For an audio file replace the video flags with `--audio-only`. Exit zero confirms decoding and timing only.
-
-```text
-python S/source_ready.py W/clip.mp4 --duration 180 --min-height 480 --require-audio --receipt W/ready.json
-```
-
-If chapters must be split across contexts, agree on concept ownership, notation and voice. Carry forward a draft plus time ranges, evidence, uncertainties and source links per chapter. Reconcile gaps, overlaps, repeated definitions and citations when merging.
+For a necessary batch use `slice_clip.py SOURCE.mp4 --batch-manifest W/map.json --output-dir W/packets --with-keyframes --receipt W/batch.json`. Check `packets` and `skipped_spans`. Before handoff, validate timing and decoding via `source_ready.py W/clip.mp4 --duration 90 --require-audio --receipt W/ready.json` when sound is expected. Pass source offsets, evidence and unresolved gaps forward.
