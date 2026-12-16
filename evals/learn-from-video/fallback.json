@@ -1,7 +1,7 @@
 {
   "skill_name": "learn-from-video",
   "protocol": [
-    "Use fresh sessions for each condition. Run both prompts together. Only stills and text may be shown to the model. Use the same local sources and budgets. No answer lookups.",
+    "Apply the target-model and cost accounting rules in playback.json. Use fresh sessions for each condition. Run both prompts together. Only stills and text may be shown to the model. Use the same local sources and budgets. No answer lookups.",
     "Compare no skill, a66b2c4 and the candidate. Set a four-minute target per pair and a combined cap of 4,000,000 displayed pixels. Count repeat views. Record seconds, images opened, displayed pixels and any unavailable evidence.",
     "Use authorized local copies of the public sources below. Keep source time zero, frame rate and resolution. Withhold the walkthrough, video description and all answer keys from the test sessions. Grade each assertion once, after the run."
   ],
