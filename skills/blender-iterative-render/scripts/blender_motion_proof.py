@@ -22,7 +22,7 @@ def _decode(video, filters, width, height, count):
     return np.frombuffer(raw, dtype=np.uint8).reshape(count, height, width, 3)
 
 
-def preview(video):
+def probe(video):
     entries = "stream=width,height,avg_frame_rate,time_base:frame=best_effort_timestamp"
     info = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", entries, "-of", "json", str(video)]))
@@ -35,10 +35,15 @@ def preview(video):
     period = float(1 / fps / Fraction(stream["time_base"]))
     if np.any(np.diff(pts) <= 0) or np.max(np.abs(pts - pts[0] - np.arange(len(pts)) * period)) > 1.01:
         raise ValueError("Use a constant-rate preview with no timestamp gaps")
+    return width, height, len(pts), float(fps)
+
+
+def preview(video):
+    width, height, count, fps = probe(video)
     scale = min(1, 320 / width, 240 / height)
     w, h = max(1, round(width*scale)), max(1, round(height*scale))
-    rgb = _decode(video, f"scale={w}:{h}:flags=area", w, h, len(pts))
-    return rgb, [width, height], float(fps)
+    rgb = _decode(video, f"scale={w}:{h}:flags=area", w, h, count)
+    return rgb, [width, height], fps
 
 
 def _signature(rgb, size, fps):

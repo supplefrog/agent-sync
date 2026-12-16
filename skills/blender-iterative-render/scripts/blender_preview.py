@@ -1762,6 +1762,18 @@ def cmd_motion_scan(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_plate(args: argparse.Namespace) -> int:
+    import blender_plate_fit
+
+    if args.plate_op == "track":
+        import blender_plate_track
+        fn = blender_plate_track.track
+    else:
+        fn = blender_plate_fit.index_master if args.plate_op == "index" else blender_plate_fit.fit
+    print(json.dumps(fn(args, sys.modules[__name__]), indent=2))
+    return 0
+
+
 def cmd_blind_pair(args: argparse.Namespace) -> int:
     import blender_blind_pair
 
@@ -2159,6 +2171,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--overlap", action="append", nargs=2, default=[], metavar=("A", "B"), help="Mesh surface intersection candidates")
     p_scan.add_argument("--out", required=True, help="Motion trace JSON for motion-proof")
     p_scan.set_defaults(func=cmd_motion_scan)
+
+    p_index = sub.add_parser("plate-index", help="Raycast a matched scene render into a reusable 3D feature index")
+    p_index.add_argument("--blend", required=True)
+    p_index.add_argument("--master", required=True, help="Exact matching full-frame image")
+    p_index.add_argument("--frame", required=True, type=int)
+    p_index.add_argument("--exclude", action="append", default=[], help="Exact moving object to ignore; repeatable")
+    p_index.add_argument("--out", required=True, help="New .npz file")
+    p_index.add_argument("--blender")
+    p_index.set_defaults(func=cmd_plate, plate_op="index")
+
+    p_fit = sub.add_parser("plate-fit", help="Fit a perspective camera to a new plate from a scene index or manual landmarks")
+    p_fit.add_argument("--reference", required=True)
+    source = p_fit.add_mutually_exclusive_group(required=True)
+    source.add_argument("--index", help="plate-index .npz for this same set")
+    source.add_argument("--marks", help="JSON list of at least 16 [X,Y,Z,x,y] landmark rows")
+    p_fit.add_argument("--lens-mm", type=float, help="Known focal length on a 36mm horizontal film gate")
+    p_fit.add_argument("--out", required=True, help="New folder for camera.json and check.png")
+    p_fit.set_defaults(func=cmd_plate, plate_op="fit")
+
+    p_ptr = sub.add_parser("plate-track", help="Recover a fixed-lens camera move for a continuous matched shot")
+    p_ptr.add_argument("--index", required=True)
+    p_ptr.add_argument("--video", required=True, help="5–600 constant-rate frames of the indexed set")
+    p_ptr.add_argument("--first", type=int, default=1)
+    p_ptr.add_argument("--lens-mm", type=float, help="Known focal length on a 36mm horizontal film gate")
+    p_ptr.add_argument("--smooth", type=int, default=1, help="Optional odd local smoothing window in frames")
+    p_ptr.add_argument("--out", required=True, help="New .json file containing editable poses")
+    p_ptr.set_defaults(func=cmd_plate, plate_op="track")
 
     p_pair = sub.add_parser("blind-pair", help="Counterbalanced, anonymous review of two matched PNGs or MP4s")
     p_pair.add_argument("inputs", nargs=2, metavar="PATH")

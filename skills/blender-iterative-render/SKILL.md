@@ -49,6 +49,7 @@ Set the intended first read or action, camera, and approved invariants. Let the 
 
 | Question | Command and limits |
 |---|---|
+| Can I reproduce the camera from a reference? | Known 3D landmarks or the same textured set: `plate-fit`, `plate-index`, `plate-track`. [Solve, check and import an editable camera](references/reference-cameras.md) |
 | What's in camera? | `scene-index` for names and screen axes; `track` for trajectories. [Motion](references/motion-and-contact.md) |
 | Does the action read? | `motion-proof` for consecutive frames and native crops. `motion-scan` separates camera from subject motion, checks bones and mesh crossings, and feeds `CameraScout` for offline reframing. [Examples and limits](references/motion-and-contact.md) |
 | Do two objects touch? | Check evaluated surfaces over the interaction. `track --dist-to` samples vertex pairs; even touching faces can report a gap. |
