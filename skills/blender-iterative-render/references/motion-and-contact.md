@@ -55,6 +55,12 @@ set_curve(fcurve, recipe, channel=0, scale=units_per_pixel)
 - Keep both endpoints and at least two interior samples between beats. Specify `separation=gap` only for **ordered, common-axis** positions in the same units. This keeps control points apart; the nonnegative cubic weights preserve separation between keys if the channels share time, scale and offset. It isn't a collision test for shapes, different transforms or changing perspective.
 - Handles can overshoot; inspect subframes and tangents at peaks. When a contact needs an abrupt speed change, free handles can preserve it where standard ease-in/ease-out stops. Compare against an actual control, withhold interior samples when validating and verify evaluated Blender coordinates. Refit if changing beat times. Only transfer authorized motion; record source, license and modifications.
 
+## Retarget a facial beat
+
+Match the source rig's local axes, neutral pose, units and left/right signs. An eye control is not necessarily world-space gaze. Compare the head turn and eye darts at their actual frame offsets. Preserve intentional asymmetry and document authored accents separately from transferred channels.
+
+Applying a fixed bind-pose blink over an independently posed squint can drive lids through one another. A widened eye can stay open. For paired boundaries, [blender_aperture.py](../scripts/blender_aperture.py) computes `aperture(rest, offset, seal)` as the clamped **posed** gap times the unsealed fraction (normalized units). Distribute that opening over the actual upper/lower profiles. Check `seam_errors(signed_gaps, sealed, tolerance)` on evaluated corresponding edge samples in a common space. A negative gap indicates crossing, a positive gap during commanded closure indicates a leak. Check the lip press and jaw together as well. This does not solve corner correspondence, eyeball clearance or full skin contact.
+
 ## Preserve a planted foot after retargeting
 
 Use [blender_plant.py](../scripts/blender_plant.py) on **sampled XYZ tracks**, one meaningful contact at a time. Start from the stable part of the source heel, toe or paw pad, not the hip or an ankle that rolls. Express source and target in the same Z-up support space (subtract platform motion, or invert the platform transform for rotating supports). Confirm scale, sample alignment and clip trim.
