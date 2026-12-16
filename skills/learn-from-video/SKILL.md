@@ -5,14 +5,16 @@ license: MIT
 compatibility: "Use available video, audio, slides or captions. Optional local tools use Python, FFmpeg, ffprobe and Pillow."
 metadata:
   author: supplefrog
-  version: "2.5.0"
+  version: "2.5.1"
   hermes:
     tags: [video, lectures, learning, research, transcripts]
 ---
 
 # Learn from video
 
-If you can already see and hear everything needed, answer directly. Skip extraction and extra guides. Use the [file contract](references/output-contract.md) for saved lessons, [collection triage](references/source-triage.md) for study selection or multi-source synthesis, and the [AI LABS guide](references/ai-labs-workflow-extraction.md) for that workflow.
+For ordinary chat, use the source directly when you can see and hear what matters. Anchor the decisive evidence in source time. Check what changed, what persisted and what was only suggested. Test broad claims against one boundary case. If the answer depends on a fleeting or unclear detail, inspect just that detail before concluding. Stop here when the evidence is sufficient.
+
+Use the [file contract](references/output-contract.md) for saved lessons, [collection triage](references/source-triage.md) for study selection or multi-source synthesis, and the [AI LABS guide](references/ai-labs-workflow-extraction.md) for that workflow.
 
 ## Recover only what is missing
 
@@ -23,7 +25,7 @@ Check actual playback in the first relevant passage. A readable file can still l
 | Video + audio | Inspect both together. Revisit just the unclear detail. |
 | Video without audio | Keep the picture. Sync separate audio or timed captions. Transcribe missing speech in its language only where needed. |
 | Audio + stills | Listen alongside matching slides or frames. Skip duplicate transcription. |
-| Text + stills | Pair timed captions or ASR with slides and frames. Check terms and numbers on screen. |
+| Text + stills | Pair timed captions or ASR with slides and frames. Check terms and numbers on screen. Previews can skip entire scenes. Inspect gaps before claiming absence. For exact order, counts, timing or typed edits, narrow to the transition and **use `--every-frame`**. Pair distant regions with `--pair`. Match each change to the picture and source time. Distinguish typed values from accepted results. |
 | Speech or text alone | Use slide text, code, logs or local OCR. Flag missing visual evidence that matters. |
 
 ## Local shortcut for missing channels
