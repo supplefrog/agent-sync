@@ -16,6 +16,18 @@ python "$BP" assets search --source local --index review/index.json --query "act
 - Local search also returns source filenames. To find setups by purpose, put an optional `inventory.notes.json` beside `inventory.json` (same stem + `.notes.json`). Key entries by the **indexed** file digest, e.g. `{"<sha256>":{"tags":"mocap toe walk","rights":"see credits","test":"toe slip on longer legs"}}`. Use the source title, likely search terms, evidence, limitations and a rights pointer. Notes are searchable as one source hit and attached to matching component hits. They survive rebuilding the index but stop applying if a file's indexed digest changes. **Search uses the index, not live files**: check current hashes and rights before use. On this machine try `foot slip`, `copper braid` or `camera shake` on the private shelf.
 - Test the smallest decisive piece. Inspect in the delivery camera and a hard alternate angle. Test the extremes of the actual action under shot lighting, including contact and deformation. Regenerate evaluated copies after changing upstream controls. Compare with a simple custom baseline under matched budget and cameras. Count acquisition, license, adaptation, retarget/bake and revision cost, not just milliseconds of generation.
 
+## Transfer a baked surface without the solver
+
+Use a new folder, relative cache directory and explicit range for each bake. Verify a short take first. Record solver, version, frame rate, domain resolution, mesh scale, disk use and both source and staged hashes. Never let two workers write into one cache. For a changing-topology liquid, export only the evaluated surface to Alembic. Re-import into a clean scene with the same timebase and a **relative** path. Ship the cache beside the scene: packing images does not pack Alembic. Reopen from another folder and verify every frame against the bake.
+
+```python
+from blender_surface_track import record
+# Collect separately on the staged bake and the relocated playback. Compare dicts directly.
+receipt = record(bpy, mesh_obj, range(first, last + 1))
+```
+
+On baked, nonempty surfaces this records exact hashes of float32 world-space positions and ordered face corners per frame, including FPS. A mismatch can mean point reordering or rounding; inspect before rejecting the motion. Equality does not verify velocities, UVs, shading, motion blur, subdivisions at render time or subframes. A surface cache is not a resumable simulation.
+
 ## Is it a texture defect or a geometry defect?
 
 Inspect a 1:1 crop with the actual sun, background and alpha paths. Look for disconnected parts in silhouette, open stems, clipping and stretched or missing masks. Compare diffuse, alpha and geometry where useful. Leaf clusters that float against a bright sky may be missing branches, not UVs. On camera-facing cards, check grazing views, alpha data color space, coverage after packing and transparent bounce depth.
