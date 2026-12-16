@@ -18,8 +18,8 @@ python "$BP" <command> --help
 
 ## 1. Photoreal Scene Craft & Lookdev (Empirically Validated Loop)
 
-1. **Anchor on closest real references (or a 2D concept plate) first:**
-   - For real-world or specific art-direction targets, inspect authentic visual references before modeling to lock lighting hierarchy, shadow color temperature, saturation ceiling, and real-world density—never rely on verbal stereotypes.
+1. **Study a broad set of real references (or a 2D concept plate) first:**
+   - Before locking layout, equipment/furniture, hair/anatomy, framing, or lighting, inspect a **broad, diverse visual reference set (10–15+ real photographs and cinema stills across angles, poses, and lighting moods)** rather than stopping at 2–3 images—so spatial ergonomics, lighting hierarchy, shadow color temperature, saturation ceiling, and density come from real observation rather than narrow assumptions or verbal stereotypes. Prefer designing cleanly from first principles over patching legacy compromises when a ground-up design yields a stronger result.
    - For original hero concepts with no real photo reference, generating **one 16:9 concept plate first** (via ChatGPT Images per workspace rules) anchors framing, optical DOF, and radiometry cleanly; build full 3D geometry rather than projecting the plate as a 2D card.
 2. **Asset-first kitbashing + full-channel PBR (don't hand-code polygonal foliage, hero scans, or diffuse-only shaders):**
    ```powershell
