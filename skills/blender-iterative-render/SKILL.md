@@ -19,8 +19,8 @@ python "$BP" <command> --help
 ## 1. Photoreal Scene Craft & Lookdev (Empirically Validated Loop)
 
 1. **Anchor on closest real references (or a 2D concept plate) first:**
-   - For real-world or specific art-direction targets, inspect authentic visual references before modeling to lock lighting hierarchy, shadow color temperature, saturation ceiling, and real-world density—never rely on verbal stereotypes.
-   - For original hero concepts with no real photo reference, generating **one 16:9 concept plate first** (via ChatGPT Images per workspace rules) anchors framing, optical DOF, and radiometry cleanly; build full 3D geometry rather than projecting the plate as a 2D card.
+   - For real-world or specific art-direction targets, inspect authentic visual references before modeling to lock layout, silhouette, lighting hierarchy, shadow color temperature, saturation ceiling, and real-world density—never rely on verbal stereotypes. Choose references by the physical decision each settles, not by count: cover unseen angles, reflections, joinery close-ups, and gravity/load-bearing contact states that delivery cameras can reveal (such as back, crown, profile, and plan views), noting what to apply and what site-specific traits to reject; stop when another image would not change a consequential decision.
+   - For original hero concepts with no real photo reference, generating one concept plate at the delivery aspect ratio when it helps resolve composition or lighting anchors framing, optical DOF, and radiometry cleanly; build full 3D geometry rather than projecting the plate as a 2D card.
 2. **Asset-first kitbashing + full-channel PBR (don't hand-code polygonal foliage, hero scans, or diffuse-only shaders):**
    ```powershell
    python "$BP" assets search --source polyhaven --type model|hdri|texture --query "<terms>" --limit 8
