@@ -43,6 +43,25 @@ Optionally compare `--refine` in a second folder. It robustly fits relative rota
 
 Inspect both numbered overlays (possibly enlarged) for swapped features, movement and edge matches. In Blender with the scripts directory on the import path, run `from blender_stereo_layout import make_layout` then `make_layout(bpy, json.loads(Path(layout_json).read_bytes()))`. This adds two cameras and loose vertices in a new collection. In Edit Mode, vertex indices map to the overlays. Match each camera’s stored plate size when reviewing. Confirm the scale and depth against a dimension or third view **not** used to solve. A small reprojection error can coexist with wrong depth. The solver filters near-planar matches, narrow coverage and rays under 3° apart; this cannot guarantee correct correspondence. Treat it as blocking only, not surfaces, contact geometry or an automated scan.
 
+### Dense blocking when the stereo pair is rectified
+
+Use [blender_depth_mesh.py](../scripts/blender_depth_mesh.py) only when the images have already been undistorted and rectified, with equal size, common focal length, matching rows and nonnegative disparities. This is **not** the automatic next step after a sparse unrectified fit. Calibrate or rectify first. The OpenCV host computes geometry; Blender reads plain arrays:
+
+```python
+from blender_depth_mesh import disparity, surface
+# a,b: left/right 8-bit grayscale arrays. Count must cover the search, in multiples of 16.
+raw, checked = disparity(a, b, 128)
+xyz, uv, faces = surface(checked, fx=fx_pixels, baseline=spacing, principal=(cx_left, cy),
+                         offset=cx_right-cx_left, step=2)
+np.savez("surface.npz", xyz=xyz, uv=uv, faces=faces)
+# In a fresh Blender worker with the skill's scripts on the import path:
+from blender_depth_mesh import make_mesh
+with np.load("surface.npz") as model:
+    obj = make_mesh(bpy, **model, plate=rectified_left_path)
+```
+
+The left camera is at the origin looking down −Z. Baseline controls scale. Recompute intrinsics after resizing. The optional packed texture uses baked light, not a relightable material. Unknowns remain open; never fill a missing foreground/background boundary by stretching polygons or UVs. Check against a **third** view. Measure both error on mutually covered pixels and coverage. Opposite-direction consistency drops false matches but also coverage. Try `normalize=True` for lighting changes only with a control. Other baselines can cover disocclusions: register each surface to the same world first. Overlapping sheets can still flicker, so check motion and rebuild hero geometry.
+
 ### Make editable keys in a staged Blender process
 
 ```python
