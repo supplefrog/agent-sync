@@ -16,6 +16,21 @@ python "$BP" assets search --source local --index review/index.json --query "act
 - Local search also returns source filenames. To find setups by purpose, put an optional `inventory.notes.json` beside `inventory.json` (same stem + `.notes.json`). Key entries by the **indexed** file digest, e.g. `{"<sha256>":{"tags":"mocap toe walk","rights":"see credits","test":"toe slip on longer legs"}}`. Use the source title, likely search terms, evidence, limitations and a rights pointer. Notes are searchable as one source hit and attached to matching component hits. They survive rebuilding the index but stop applying if a file's indexed digest changes. **Search uses the index, not live files**: check current hashes and rights before use. On this machine try `foot slip`, `copper braid` or `camera shake` on the private shelf.
 - Test the smallest decisive piece. Inspect in the delivery camera and a hard alternate angle. Test the extremes of the actual action under shot lighting, including contact and deformation. Regenerate evaluated copies after changing upstream controls. Compare with a simple custom baseline under matched budget and cameras. Count acquisition, license, adaptation, retarget/bake and revision cost, not just milliseconds of generation.
 
+## Fit an existing drape before replacing it
+
+For an open skirt, bell or sleeve that encloses **one Z-up elliptical cross section per height**, try [blender_loft_fit.py](../scripts/blender_loft_fit.py). It keeps height and vertex order; work in one coordinate frame in millimetres. Fit a copy of the cage, not a thickened render mesh.
+
+```python
+import blender_loft_fit as lf
+# Nx3 NumPy rest and initial positions, Mx2 integer edge pairs. Add shear diagonals for relaxation.
+form = lf.Loft([[0,240,195,0,0], [300,205,178,4,0], [550,150,129,0,0]])  # z, rx, ry, cx, cy
+local = lf.fit(initial, edges, form, clearance=4.5)
+relaxed = lf.relax(local, rest, edges_and_diagonals, form, clearance=4.5)
+print(lf.report(relaxed, rest, edges, form))
+```
+
+Start with waist-scale and constant-clearance global-scale controls. Store the alternatives as mutually exclusive shape keys. Compare fit and edge-length changes separately. A radial vertex gap is not the shortest surface distance. Ignore samples outside the loft height. Check the evaluated subdivided shell against actual geometry, self-overlap, seam/hem continuity and the textile pattern. This geometric fit does not simulate cloth or cover limbs, concavities, axis crossings or moving contacts.
+
 ## Sources worth checking
 
 These are leads, not blanket clearance. Use the [demo index](https://www.blender.org/download/demo-files/), embedded credits, archive licenses and [Studio remix policy](https://studio.blender.org/remixing/) for the exact version. Keep author, source URL, hash, grant, required credit and changes with each staged file. Check rights for rendered output **and** editable distribution separately. BY needs attribution and license details; BY-SA carries share-alike conditions on adaptations; don't use NC for commercial work. Unclear or gated means reference only until resolved.
