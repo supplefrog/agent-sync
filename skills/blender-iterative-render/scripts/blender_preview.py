@@ -1349,7 +1349,7 @@ def _summarize_op_failure(op_name: str, payload: dict[str, Any] | None) -> dict[
 
 def cmd_batch(args: argparse.Namespace) -> int:
     """Execute a multi-step pipeline in ONE Blender open with strict phase isolation:
-    Phase 1 (Read-Only on untouched scene): lint, inspect, snapshot, xray, surface-profile, python-op
+    Phase 1 (Read-Only on untouched scene): lint, inspect, snapshot, xray, surface-profile, motion-scan, python-op
     Phase 2 (Mutating / Workbench): playblast-audit, ab-crop (full state restored in finally:)
     Phase 3 (Pure-Python post-ops): diff-audit (requires Phase 1 snapshot), golden-flip, qa-brief
     """
@@ -1373,7 +1373,7 @@ def cmd_batch(args: argparse.Namespace) -> int:
         _emit_result(verdict_e, out_path=eff_out_e, json_full=want_json_e, compact_summary="BATCH FAIL: empty ops list (0 ops)")
         return 2
 
-    READ_ONLY_OPS = {"lint", "inspect", "snapshot", "xray", "ray-probe", "surface-profile", "python-op"}
+    READ_ONLY_OPS = {"lint", "inspect", "snapshot", "xray", "ray-probe", "surface-profile", "python-op", "motion-scan"}
     MUTATING_OPS = {"playblast-audit", "ab-crop"}
     PURE_PY_OPS = {"diff-audit", "golden-flip", "qa-brief"}
 
@@ -1744,6 +1744,38 @@ def cmd_track(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_motion_scan(args: argparse.Namespace) -> int:
+    import blender_motion_scan
+
+    if not _in_blender():
+        if not args.blend:
+            raise ValueError("Pass --blend with the staged shot")
+        return _run_self_in_blender(
+            find_blender_executable(args.blender), Path(args.blend), _strip_host_flags(_cli_args(sys.argv)),
+            op_name="motion-scan", log_base=Path(args.out).resolve().parent, verbose=args.verbose,
+        ).returncode
+    data = blender_motion_scan.scan(_require_bpy(), args, _sha256_path)
+    summary = (f"Viewport scan f{data['first']}..{data['last']}, {len(data['tracks'])} tracks, "
+               f"overlap frames per pair: {[len(o['frames']) for o in data['overlaps']]}, "
+               f"warnings={data['warnings']} -> {args.out}")
+    _emit_result(data, out_path=args.out, json_full=args.json_out, compact_summary=summary)
+    return 0
+
+
+def cmd_motion_proof(args: argparse.Namespace) -> int:
+    import blender_motion_proof
+
+    result = blender_motion_proof.run(args, _sha256_path)
+    activity = result["activity"]
+    summary = (f"Inspect f{result['at']} in {args.out}/strip.png | {result['frames']} frames, "
+               f"quiet steps={activity['quiet_steps'][:8]} peak change=f{activity['largest_relative_step']} "
+               f"({activity['peak_ratio']}x local), cached={result['cache_hit']} ({result['elapsed_sec']}s)")
+    if args.scan:
+        summary += "\n" + json.dumps({k: result[k] for k in ("scene_size", "tracks", "overlaps", "warnings")})
+    _emit_result(result, json_full=args.json_out, compact_summary=summary)
+    return 0
+
+
 def cmd_ab_clip(args: argparse.Namespace) -> int:
     return int(blender_render_ops.cmd_ab_clip(sys.modules[__name__], args))
 
@@ -2108,6 +2140,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--frames", help="Comma-separated frame list")
     p_tr.add_argument("--step", type=int, default=1)
     p_tr.set_defaults(func=cmd_track)
+
+    p_scan = sub.add_parser("motion-scan", help="Sample several evaluated targets and mesh intersections in one scene pass")
+    _add_blender_host_flags(p_scan)
+    p_scan.add_argument("--range", required=True, help="Contiguous Blender frames, e.g. 40-111")
+    p_scan.add_argument("--object", action="append", default=[], help="Exact mesh (vertex mean) or object (origin) name")
+    p_scan.add_argument("--bone", action="append", nargs=2, default=[], metavar=("RIG", "BONE"), help="Pose bone tail")
+    p_scan.add_argument("--vertex", action="append", nargs=2, default=[], metavar=("MESH", "INDEX"), help="Evaluated vertex on a stable mesh")
+    p_scan.add_argument("--video", help="Bind this scan to the corresponding preview clip for motion-proof")
+    p_scan.add_argument("--overlap", action="append", nargs=2, default=[], metavar=("A", "B"), help="Mesh surface intersection candidates")
+    p_scan.add_argument("--out", required=True, help="Motion trace JSON for motion-proof")
+    p_scan.set_defaults(func=cmd_motion_scan)
+
+    p_proof = sub.add_parser("motion-proof", help="Inspect consecutive preview frames and optionally align a motion scan")
+    p_proof.add_argument("--video", required=True, help="One continuous constant-rate shot, 5–600 frames")
+    p_proof.add_argument("--out", required=True, help="Dedicated folder for preview cache, JSON and strip")
+    p_proof.add_argument("--first", type=int, help="First Blender frame of the preview (default 1)")
+    p_proof.add_argument("--scan", help="Optional motion-scan JSON for this shot")
+    p_proof.add_argument("--blend", help="Source of the scan, checked by SHA-256")
+    p_proof.add_argument("--at", type=int, help="Center strip on this Blender frame")
+    p_proof.add_argument("--crop", help="Add a native top-left x,y,width,height detail strip")
+    p_proof.add_argument("--stabilize", type=int, help="Move crop with camera drift at this scan track index (1-based)")
+    p_proof.add_argument("--json", dest="json_out", action="store_true")
+    p_proof.set_defaults(func=cmd_motion_proof)
 
     p_ab = sub.add_parser(
         "ab-clip", help="Side-by-side labelled preview clip (eevee | workbench | cycles)",

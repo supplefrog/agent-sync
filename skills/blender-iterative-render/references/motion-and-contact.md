@@ -1,5 +1,22 @@
 # Motion, Sign Cards & Continuous Contact Physics
 
+## Inspect a take before changing it
+
+Name the beat, what the viewer should notice, and what must stay still. Watch the whole shot once at speed without overlays. If your reader can't play video, say so and inspect timed frames instead. With Python, NumPy, Pillow, FFmpeg and ffprobe:
+
+```powershell
+# Fast path: just an existing clip. First use decodes a small RGB proxy; later visits reuse it.
+python "$BP" motion-proof --video shot.mp4 --first 40 --out review/take
+# Need to separate camera drift, deformation and a contact? One Blender open, all frames.
+python "$BP" motion-scan --blend stage.blend --range 40-111 --object Wall --vertex Cloth 42 --bone Rig Wrist --overlap Cloth Rail --video shot.mp4 --out review/trace.json
+python "$BP" motion-proof --video shot.mp4 --first 40 --scan review/trace.json --blend stage.blend --out review/take --at 85 --crop 60,120,220,160 --stabilize 1
+```
+
+- Open **strip.png**. Five consecutive frames show the whole shot plus the optional 1:1 crop (x,y,width,height from top left at the selected frame). Check the intended beat, not just the automatic pick. Revisit with `--at` around the onset, extrema, contact and settle. Each call replaces the strip and **motion.json**. Keep a separate output directory per take. A full-shot activity dip followed by a spike suggests a duplicate/catch-up, **not** proof. Intentional holds, cuts, noise and local motion can fool it.
+- **trace.json** stores per-frame world and pixel positions. Mesh mean, stable evaluated vertex index, pose bone tail, or other object origin; use exact names. Follow a meaningful point near the action, not just the centroid. Per step we project both world positions through the new camera. This isolates subject motion; the residual is camera drift at that depth. Spans are ranges of the integrated paths, in **scene** pixels, not additive. `--stabilize` uses the printed 1-based track index to translate the detail crop by that local drift only. It cannot undo rotation, parallax, lens distortion or post effects.
+- **Use one matched shot**: 5–600 contiguous constant-rate frames, one mono perspective/ortho camera, no retiming, borders or reframing. Bind the actual preview with `--video` at scan time and state its first scene frame explicitly. Hash checks detect later changes, not a bad initial pairing. Verify the render manifest, build and external inputs yourself. Re-scan after any asset, simulation, scene or preview change. A scan alone also works without video, including in the read-only phase of `batch`.
+- **Diagnostics, not clearance**: viewport evaluation, before compositing. Bake simulations first; targeted unbaked cloth/soft body is rejected. Check dependency bakes, modifier parity, vertex order and camera framing. Projections do not test occlusion; `hide_render` changes are not visibility verdicts. Triangle overlaps are candidate surface crossings, not distances or continuous penetration tests; containment and between-frame motion can escape them. Use project checks and inspect the actual render.
+
 ## 1. Camera Coordinate Sign Card (Zero Sign Inversions)
 Never guess whether `+X` is screen-left or screen-right, or whether `+rx` pitches a tip up or down.
 - Run `blender_preview.py scene-index --blend <staging.blend> --frame F` once and copy the 4-line sign card (`screen_right`, `screen_up`, `look_forward`, plus rig pitch/yaw sign) to the top of `SCENE_ARCHITECTURE.md`.
