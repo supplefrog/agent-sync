@@ -3,6 +3,7 @@
 Use the cheapest path that answers the visual question:
 
 - **No matching set yet**: start from measured dimensions, a rough blockout or a licensed model of the subject. For architectural perspectives with known parallel edges and a scale anchor, [fSpy](https://fspy.io/basics) is a useful alternative. Check verticals, silhouette and depth against another view. Don't infer real dimensions from a generated plate.
+- **Two calibrated views, no set**: try the sparse two-view layout below before building. You need translation and shared texture.
 - **Blockout or scan with identifiable landmarks**: pair known world points with the same points in the plate. Use `plate-fit --marks`. Spread points throughout the frame and over different depths, not all on one face.
 - **Same textured set in both views**: use `plate-index` on an existing full-frame render. This lifts SIFT features onto evaluated surfaces via Blender ray casts. Reuse the index for stills or one continuous, fixed-lens clip. Do not assume that unrelated artwork, a similar room or an approximate concept plate shares these features.
 
@@ -29,6 +30,16 @@ $py = "$env:LOCALAPPDATA/agent-sync/venvs/shot-lab/Scripts/python.exe"
 **Inputs:** undistorted perspective, square pixels, principal point at image center for target, no orientation tags, coordinates from top left (first pixel center 0.5,0.5). Use the same aspect, frame and exact scene revision for the master. Prefer opaque static surfaces and a clean unwarped render; exclude moving objects by exact name. Avoid composited backgrounds, reflections, lens effects and depth boundaries. Check viewport/render modifier parity. The index records hashes but does not check external dependencies or monitor edits: rebuild it whenever those inputs change. Treat stored feature data as private.
 
 **Check** `check.png`: circles are reserved observations, lines point to projections, green within tolerance, orange misses. A deterministic fifth (at least four) is reserved from fitting. Consensus and withheld-point checks reject weak solutions; correlated or repeated features can still agree on the wrong pose. Check a fresh render, a foreground edge, an independent landmark and silhouette. The fitter uses RANSAC and pinhole refinement; lens output is the equivalent on a **36 mm horizontal** gate, not EXIF truth. Supply `--lens-mm` if known; otherwise search 12–120 mm. No zooms, cuts or guesswork across missing frames. A failed fit means improve landmarks, split the shot, or use a different reference.
+
+### Sparse layout without a model
+
+```powershell
+& $py "$(Split-Path $BP)/blender_stereo_layout.py" a.png b.png --lenses 28 35 --baseline 1.2 --out review/layout
+```
+
+Use **known** focal lengths on a 36 mm horizontal gate, centered principal points, square pixels and undistorted views of the same static scene. Use physical camera-center distance as baseline in scene units; omit it for arbitrary unit scale. Camera one is at the Blender origin, looking down −Z. No prior world registration. Sideways motion with foreground and background is better than zooming, panning or moving straight ahead.
+
+Inspect both numbered overlays (possibly enlarged) for swapped features, movement and edge matches. In Blender with the scripts directory on the import path, run `from blender_stereo_layout import make_layout` then `make_layout(bpy, json.loads(Path(layout_json).read_bytes()))`. This adds two cameras and loose vertices in a new collection. In Edit Mode, vertex indices map to the overlays. Match each camera’s stored plate size when reviewing. Confirm the scale and depth against a dimension or third view **not** used to solve. A small reprojection error can coexist with wrong depth. The solver filters near-planar matches, narrow coverage and rays under 3° apart; this cannot guarantee correct correspondence. Treat it as blocking only, not surfaces, contact geometry or an automated scan.
 
 ### Make editable keys in a staged Blender process
 
