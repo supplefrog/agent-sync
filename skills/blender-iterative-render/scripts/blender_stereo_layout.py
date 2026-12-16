@@ -27,7 +27,48 @@ def pairs(first, second):
     return np.asarray(rows)
 
 
-def estimate(rows, sizes, lenses, baseline=1.):
+def _refine(a, b, rot, t, tol):
+    """Local five-DOF fit on consensus rays. Keep baseline length fixed."""
+    if len(a) < 16:
+        return rot, t
+    cv = _cv()
+    u, v = np.c_[a, np.ones(len(a))], np.c_[b, np.ones(len(b))]
+    plane = np.linalg.svd(t.T, full_matrices=True)[2][1:]
+
+    def pose(x):
+        direction = t.ravel() + x[3:] @ plane
+        return cv.Rodrigues(x[:3])[0] @ rot, (direction / np.linalg.norm(direction))[:, None]
+
+    def residual(x):
+        R, d = pose(x)
+        E = np.cross(d.ravel(), R.T).T
+        l, r = v @ E, u @ E.T
+        denom = np.sqrt((l[:, :2]**2 + r[:, :2]**2).sum(axis=1))
+        return (r*v).sum(axis=1)/np.maximum(denom, 1e-12)
+
+    # Reweighted least squares on signed Sampson distances, with a bounded local search.
+    x = np.zeros(5)
+    scale = tol/3
+    for _ in range(12):
+        e = residual(x)
+        jac = np.column_stack([(residual(x+dx)-e)/1e-7 for dx in np.eye(5)*1e-7])
+        weight = 1/np.sqrt(1+(e/scale)**2)
+        step, _, rank, _ = np.linalg.lstsq(jac*weight[:, None], -e*weight, rcond=None)
+        if rank < 5 or np.linalg.norm(step) < 1e-9:
+            break
+        cost = np.log1p((e/scale)**2).sum()
+        for factor in (1., .5, .25, .125):
+            trial = x + factor*step
+            if (np.linalg.norm(trial[:3]) < .05 and np.linalg.norm(trial[3:]) < .1 and
+                    np.log1p((residual(trial)/scale)**2).sum() < cost):
+                x = trial
+                break
+        else:
+            break
+    return pose(x)
+
+
+def estimate(rows, sizes, lenses, baseline=1., *, principal=None, refine=False):
     """Camera 1 is the world origin; return Blender coordinates in baseline units."""
     cv = _cv()
     rows = np.asarray(rows, dtype=float)
@@ -40,8 +81,11 @@ def estimate(rows, sizes, lenses, baseline=1.):
     focal = dims[:, 0] * np.array(lenses)/36
     if not np.isfinite([*focal, baseline]).all() or min(*focal, baseline) <= 0:
         raise ValueError("Use two positive 36mm-equivalent lenses and a positive baseline")
-    a = (rows[:, :2]-dims[0]/2)/focal[0]
-    b = (rows[:, 2:]-dims[1]/2)/focal[1]
+    center = dims/2 if principal is None else np.asarray(principal, dtype=float)
+    if center.shape != (2, 2) or not np.isfinite(center).all():
+        raise ValueError("Use a finite principal point per image")
+    a = (rows[:, :2]-center[0])/focal[0]
+    b = (rows[:, 2:]-center[1])/focal[1]
     tol = 1.6/min(focal)
     _, flat = cv.findHomography(a, b, cv.RANSAC, tol*1.5)
     if flat is None or flat.mean() > .85:
@@ -52,6 +96,9 @@ def estimate(rows, sizes, lenses, baseline=1.):
     if (flat[mask != 0] != 0).mean() > .85:
         raise ValueError("Inliers fit one plane or pure rotation; depth is ambiguous")
     _, rot, t, valid = cv.recoverPose(E, a, b, np.eye(3), mask=mask)
+    if refine:
+        keep = valid[:, 0] > 0
+        rot, t = _refine(a[keep], b[keep], rot, t, tol)
     points = cv.triangulatePoints(np.eye(3, 4), np.c_[rot, t], a.T, b.T)
     with np.errstate(divide="ignore", invalid="ignore"):
         xyz = (points[:3]/points[3]).T
@@ -60,7 +107,8 @@ def estimate(rows, sizes, lenses, baseline=1.):
         angle = np.rad2deg(np.arccos(np.clip(cosine, -1., 1.)))
         error = np.maximum(np.linalg.norm(xyz[:, :2]/xyz[:, 2:]-a, axis=1),
                            np.linalg.norm(right[:, :2]/right[:, 2:]-b, axis=1)) * min(focal)
-    ok = (valid[:, 0] > 0) & (angle > 3) & (error < 1.8) & np.isfinite(xyz).all(axis=1)
+    ok = ((valid[:, 0] > 0) & (angle > 3) & (error < 1.8) & np.isfinite(xyz).all(axis=1)
+          & (xyz[:, 2] > 0) & (right[:, 2] > 0))
     if ok.sum() < max(16, .15*len(rows)) or np.any(np.ptp(rows[ok], axis=0) < dims.reshape(-1)*.2):
         raise ValueError("Insufficient distributed matches with parallax; do not trust this reconstruction")
     axes = np.diag([1., -1., -1.])
@@ -68,7 +116,7 @@ def estimate(rows, sizes, lenses, baseline=1.):
     world[:3, :3] = axes @ rot.T @ axes
     world[:3, 3] = -baseline * axes @ rot.T @ t.ravel()
     return dict(sizes=dims.astype(int).tolist(), lenses_mm=list(map(float, lenses)), baseline=float(baseline),
-                camera_world=[np.eye(4).tolist(), world.tolist()],
+                principal=center.tolist(), refine=refine, camera_world=[np.eye(4).tolist(), world.tolist()],
                 vertices=(baseline*xyz[ok] @ axes).tolist(), pairs=rows[ok].tolist(),
                 parallax_deg=angle[ok].tolist(), matches=len(rows))
 
@@ -87,6 +135,10 @@ def make_layout(bpy, layout):
     for i, mat in enumerate(layout["camera_world"]):
         data = bpy.data.cameras.new(f"View {i+1}")
         data.sensor_fit, data.sensor_width, data.lens = "HORIZONTAL", 36., layout["lenses_mm"][i]
+        if "principal" in layout:
+            w, h = layout["sizes"][i]
+            cx, cy = layout["principal"][i]
+            data.shift_x, data.shift_y = (w/2-cx)/w, (cy-h/2)/w
         camera = bpy.data.objects.new(data.name, data)
         collection.objects.link(camera)
         camera.matrix_world = Matrix(mat)
@@ -101,6 +153,9 @@ def main():
     parser.add_argument("views", type=Path, nargs=2)
     parser.add_argument("--lenses", type=float, nargs=2, required=True, help="36 mm horizontal gate equivalents")
     parser.add_argument("--baseline", type=float, default=1., help="Camera separation in scene units; default unit scale")
+    parser.add_argument("--principal", type=float, nargs=4, metavar=("X1","Y1","X2","Y2"),
+                        help="Principal points from top left, in pixels. Defaults to frame centers.")
+    parser.add_argument("--refine", action="store_true", help="Try a robust local fit; compare with the raw pose")
     parser.add_argument("--out", type=Path, required=True, help="New output directory")
     args = parser.parse_args()
     if args.out.exists():
@@ -114,7 +169,9 @@ def main():
             if im.getexif().get(274, 1) != 1:
                 raise ValueError("Bake image orientation before matching")
             images.append(im.convert("RGB"))
-    result = estimate(pairs(*args.views), [im.size for im in images], args.lenses, args.baseline)
+    center = np.reshape(args.principal, (2, 2)) if args.principal else None
+    result = estimate(pairs(*args.views), [im.size for im in images], args.lenses, args.baseline,
+                      principal=center, refine=args.refine)
     if before != hashes():
         raise ValueError("Plate changed during measurement")
     result["sha256"] = before
