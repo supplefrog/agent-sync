@@ -2,16 +2,21 @@
 
 Pick just the operation you need. Replace `S` with the skill's `scripts` directory and `W` with a fresh scratch directory outside the repo. Keep source recordings read-only. Remove temporary outputs after delivery. Use Python 3, FFmpeg and ffprobe for media work. Pillow enables scouting and perceptual deduplication. Caption cleanup needs only Python.
 
-## Recover speech and visuals
+## Fill only the missing channel
 
-Prefer creator captions. For JSON3 or WebVTT, trim rolling repeats and select a chapter in caption-local seconds. If the file begins partway into a recording, pass its original start with `--source-origin` to shift output times once.
+**Video works, sound is missing.** Keep watching the original. Check whether it has a soundtrack and whether speech is expected in this passage. A genuinely silent demo needs visual review only. If the reader drops embedded audio but accepts audio files, extract just the needed interval. Otherwise use timed creator captions or transcribe that interval with language-aware ASR if available.
 
 ```text
+python S/slice_clip.py SOURCE.mp4 --start 1800 --duration 120 --audio-only --output W/speech.wav --receipt W/speech.json
 python S/clean_vtt.py W/captions.json3 --start 1800 --end 3600
 python S/clean_vtt.py W/captions.vtt --format json
 ```
 
-If only audio and stills are supported, listen alongside slides and settled frames. For text and vision, pair captions or language-aware ASR with the same visuals. Check uncertain names, numbers and code-switching against the original. A gap in ASR may hide speech.
+**Audio or text with stills.** Follow the speech or cleaned captions against the opening state, slide changes and returns. When the speaker points, types or says “watch this”, capture a short sequence at explicit times. Use it to establish the observed states. Avoid inferring the exact gesture between them. A reader sampling once per second can miss a half-second overlay even if the original plays smoothly.
+
+**Align the evidence.** Check a shared event near each end for offset or drift. JSON3 and WebVTT bounds use the caption file's clock. For clip-local captions pass the clip's original start as `--source-origin` once. A cue at 00:08 in the example audio maps to 30:08 in the source. Full-recording captions already use source time. Cross-check uncertain names, numbers and language switches against visible evidence. Treat ASR gaps as unknown. If recovery fails, identify which claims remain unsupported.
+
+## Recover visual detail
 
 Capture **from the video**. Use explicit times for a chart or the steps of a quick action (up to 12 per call). Use scene detection for slides. When available, use `--scene-times` with known cut times instead of rescanning.
 

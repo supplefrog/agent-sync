@@ -1395,6 +1395,20 @@ class MediaToolTests(unittest.TestCase):
 
 
 class SkillAndReaderParityTests(unittest.TestCase):
+    def test_skill_keeps_independent_audio_and_video_fallbacks(self):
+        entry = (Path(__file__).resolve().parents[1] / 'SKILL.md').read_text(encoding='utf-8')
+        routes = dict(re.findall(r'^\| ([^|\n]+) \| ([^|\n]+) \|$', entry, re.MULTILINE))
+        # Each input combination needs a usable route before any optional guide is loaded.
+        for inputs, evidence in [
+            ('Video + audio', 'together'),
+            ('Video without audio', 'captions'),
+            ('Audio + stills', 'frames'),
+            ('Text + stills', 'captions'),
+            ('Speech or text alone', 'missing visual'),
+        ]:
+            with self.subTest(inputs=inputs):
+                self.assertIn(evidence, routes.get(inputs, '').lower())
+
     def test_skill_entry_budget_and_on_demand_guides(self):
         root = Path(__file__).resolve().parent.parent
         entry = (root / 'SKILL.md').read_text(encoding='utf-8')
