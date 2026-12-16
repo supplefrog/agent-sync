@@ -134,18 +134,85 @@ def parse_vtt(path: Path, *, start=0.0, end=None, source_origin=0.0) -> list[dic
     return segments
 
 
-def compact_lines(segments):
-    """Group nearby cue starts for reading. Preserve all cleaned text and speaker changes."""
+def caption_intervals(path: Path, *, start=0.0, end=None, source_origin=0.0) -> list[tuple[float, float]]:
+    """Return merged (start, end) speech spans from raw VTT or JSON3 cues."""
+    if any(not math.isfinite(value) or value < 0 for value in (start, source_origin)):
+        raise ValueError("Start and source origin must be finite and nonnegative")
+    if end is not None and (not math.isfinite(end) or end <= start):
+        raise ValueError("End must be finite and later than start")
+    text = path.read_text(encoding="utf-8-sig")
+    raw_cues = list(json3_cues(text) if text.lstrip().startswith("{") else vtt_cues(text))
+    spans = []
+    for cue_start, cue_end, _speaker, content, _inline in sorted(raw_cues, key=lambda cue: cue[0]):
+        if not content or (cue_start < start and cue_end <= start):
+            continue
+        if end is not None and cue_start >= end:
+            break
+        left = round(max(start, cue_start) + source_origin, 6)
+        right_raw = cue_end if cue_end > cue_start else cue_start + 0.5
+        if end is not None:
+            right_raw = min(end, right_raw)
+        right = round(max(left, right_raw + source_origin), 6)
+        if right > left:
+            if spans and left <= spans[-1][1]:
+                spans[-1] = (spans[-1][0], max(spans[-1][1], right))
+            else:
+                spans.append((left, right))
+    return spans
+
+
+def compact_lines(segments, *, gap_threshold: float | None = 30.0, duration: float | None = None):
+    """Group nearby cue starts for reading, preserving words, speaker changes, and long silent gaps."""
+    if gap_threshold is not None and (not math.isfinite(gap_threshold) or gap_threshold <= 0):
+        raise ValueError("gap_threshold must be positive")
+    if duration is not None and (not math.isfinite(duration) or duration <= 0):
+        raise ValueError("duration must be positive")
+    if not segments:
+        if duration is not None and gap_threshold is not None and duration >= gap_threshold:
+            yield f"[gap 00:00:00–{stamp(duration)} ({int(round(duration))}s no captions)]"
+        return
+    if duration is not None and gap_threshold is not None and segments[0]["seconds"] >= gap_threshold:
+        lead = int(round(segments[0]["seconds"]))
+        yield f"[gap 00:00:00–{segments[0]['timestamp']} ({lead}s no captions)]"
     group = []
     for cue in segments:
+        gap = (cue["seconds"] - group[-1]["seconds"]) if group else 0.0
         if group and (cue["seconds"] - group[0]["seconds"] >= 30
-                      or cue["seconds"] - group[-1]["seconds"] > 8
+                      or gap > 8
                       or cue.get("speaker") != group[-1].get("speaker")):
             yield f"[{group[0]['timestamp']}] " + " ".join(item["text"] for item in group)
+            prev_ts = group[-1]["timestamp"]
             group.clear()
+            if gap_threshold is not None and gap >= gap_threshold:
+                yield f"[gap {prev_ts}–{cue['timestamp']} ({int(round(gap))}s no captions)]"
         group.append(cue)
     if group:
         yield f"[{group[0]['timestamp']}] " + " ".join(item["text"] for item in group)
+        if duration is not None and gap_threshold is not None:
+            tail = duration - group[-1]["seconds"]
+            if tail >= gap_threshold:
+                yield f"[gap {group[-1]['timestamp']}–{stamp(duration)} ({int(round(tail))}s no captions)]"
+
+
+def expand_context_windows(all_segments, hit_segments, context_seconds: float):
+    """Merge +/-context_seconds windows around hit cues into disjoint ordered cue lists."""
+    if not math.isfinite(context_seconds) or context_seconds < 0:
+        raise ValueError("Context seconds must be finite and nonnegative")
+    if not hit_segments:
+        return []
+    raw_bounds = sorted((max(0.0, h["seconds"] - context_seconds), h["seconds"] + context_seconds) for h in hit_segments)
+    merged = []
+    for left, right in raw_bounds:
+        if merged and left <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], right))
+        else:
+            merged.append((left, right))
+    windows = []
+    for left, right in merged:
+        window = [seg for seg in all_segments if left <= seg["seconds"] <= right]
+        if window:
+            windows.append(window)
+    return windows
 
 
 def find_cues(segments, terms, limit):
@@ -180,22 +247,49 @@ def main() -> None:
     parser.add_argument("--source-origin", type=float, default=0.0, help="Offset added to emitted timestamps")
     parser.add_argument("--find", nargs="+", help="Locate any case-insensitive literal phrase")
     parser.add_argument("--limit", type=int, default=12, help="Maximum matching cues shown with --find")
+    parser.add_argument("--context", type=float, default=0.0,
+                        help="Seconds of surrounding context on each side of --find hits (returns merged windows)")
+    parser.add_argument("--duration", type=float, default=None,
+                        help="Optional recording duration in seconds to mark leading/trailing silent gaps in compact mode")
     args = parser.parse_args()
     try:
-        segments = parse_vtt(args.vtt, start=args.start, end=args.end, source_origin=args.source_origin)
+        if args.context and not args.find:
+            parser.error("--context requires --find")
+        if not math.isfinite(args.context) or args.context < 0:
+            parser.error("--context must be finite and nonnegative")
+        all_segments = parse_vtt(args.vtt, start=args.start, end=args.end, source_origin=args.source_origin)
+        windows = None
+        segments = all_segments
         if args.find:
-            if args.format in {"text", "compact"}:
-                parser.error("--find needs per-cue timestamps. Use markdown or json.")
-            segments, total = find_cues(segments, args.find, args.limit)
-            print(f"Showing {len(segments)} of {total} matching cue starts. Check context in the source.",
+            if args.context == 0 and args.format in {"text", "compact"}:
+                parser.error("--find needs per-cue timestamps (or pass --context SECONDS). Use markdown or json.")
+            hits, total = find_cues(all_segments, args.find, args.limit)
+            print(f"Showing {len(hits)} of {total} matching cue starts. Check context in the source.",
                   file=sys.stderr)
+            if args.context > 0:
+                windows = expand_context_windows(all_segments, hits, args.context)
+                segments = [seg for window in windows for seg in window]
+            else:
+                segments = hits
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         parser.error(str(exc))
     sys.stdout.reconfigure(encoding="utf-8")
     if args.format == "json":
         print(json.dumps(segments, ensure_ascii=False, indent=2))
+    elif windows is not None:
+        for idx, window in enumerate(windows):
+            if idx:
+                print("---")
+            if args.format == "compact":
+                for line in compact_lines(window):
+                    print(line)
+            elif args.format == "text":
+                print(" ".join(str(segment["text"]) for segment in window))
+            else:
+                for segment in window:
+                    print(f"[{segment['timestamp']}] {segment['text']}")
     elif args.format == "compact":
-        for line in compact_lines(segments):
+        for line in compact_lines(segments, duration=args.duration):
             print(line)
     elif args.format == "text":
         print(" ".join(str(segment["text"]) for segment in segments))

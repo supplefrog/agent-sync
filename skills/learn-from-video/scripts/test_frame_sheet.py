@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from clean_vtt import compact_lines, find_cues
+from clean_vtt import caption_intervals, compact_lines, expand_context_windows, find_cues
 from frame_sheet import make_sheet, stamp
 
 
@@ -48,6 +48,65 @@ class CaptionSearchTests(unittest.TestCase):
             ], check=True, capture_output=True, text=True)
             self.assertEqual([r['seconds'] for r in json.loads(proc.stdout)], [3605.75])
             self.assertIn('1 of 1', proc.stderr)
+
+    def test_compact_marks_long_silent_gaps_and_duration_tails(self):
+        cues = [
+            dict(seconds=45.0, timestamp='00:00:45', text='Start'),
+            dict(seconds=50.0, timestamp='00:00:50', text='continues'),
+            dict(seconds=110.0, timestamp='00:01:50', text='After silent demo'),
+        ]
+        lines = list(compact_lines(cues, duration=180.0))
+        self.assertEqual(lines, [
+            '[gap 00:00:00–00:00:45 (45s no captions)]',
+            '[00:00:45] Start continues',
+            '[gap 00:00:50–00:01:50 (60s no captions)]',
+            '[00:01:50] After silent demo',
+            '[gap 00:01:50–00:03:00 (70s no captions)]',
+        ])
+
+    def test_find_with_context_and_caption_intervals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            vtt = Path(tmp) / 'lecture.vtt'
+            vtt.write_text(
+                'WEBVTT\n\n'
+                '00:00:05.000 --> 00:00:08.000\nIntro line\n\n'
+                '00:00:20.000 --> 00:00:25.000\nKey pressure drop here\n\n'
+                '00:00:35.000 --> 00:00:38.000\nFollowup detail\n\n'
+                '00:02:00.000 --> 00:02:04.000\nFar away topic\n',
+                encoding='utf-8',
+            )
+            proc = subprocess.run([
+                sys.executable, str(Path(__file__).with_name('clean_vtt.py')), str(vtt),
+                '--find', 'pressure drop', '--context', '16', '--format', 'compact',
+            ], check=True, capture_output=True, text=True, encoding='utf-8')
+            self.assertIn('Intro line', proc.stdout)
+            self.assertIn('Key pressure drop here', proc.stdout)
+            self.assertIn('Followup detail', proc.stdout)
+            self.assertNotIn('Far away topic', proc.stdout)
+
+            bad = subprocess.run([
+                sys.executable, str(Path(__file__).with_name('clean_vtt.py')), str(vtt),
+                '--context', '10',
+            ], capture_output=True, text=True, encoding='utf-8')
+            self.assertNotEqual(bad.returncode, 0)
+
+            spans = caption_intervals(vtt, source_origin=10.0)
+            self.assertEqual(spans, [(15.0, 18.0), (30.0, 35.0), (45.0, 48.0), (130.0, 134.0)])
+
+            j3 = Path(tmp) / 'caps.json3'
+            j3.write_text(json.dumps({
+                'events': [
+                    {'tStartMs': 1000, 'dDurationMs': 2000, 'segs': [{'utf8': 'Hello'}]},
+                    {'tStartMs': 2500, 'dDurationMs': 2000, 'segs': [{'utf8': 'world'}]},
+                    {'tStartMs': 20000, 'dDurationMs': 0, 'segs': [{'utf8': 'instant'}]},
+                ],
+            }), encoding='utf-8')
+            self.assertEqual(caption_intervals(j3), [(1.0, 4.5), (20.0, 20.5)])
+            self.assertEqual(len(expand_context_windows(
+                [{'seconds': 10}, {'seconds': 20}, {'seconds': 90}],
+                [{'seconds': 20}],
+                15.0,
+            )), 1)
 
 
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'local media tools required')
@@ -139,6 +198,22 @@ class SheetTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 make_sheet(source, target)
         self.assertEqual(self.output.read_text(encoding='utf-8'), 'keep')
+
+    def test_cli_prints_source_resolution_and_mode_specific_budget_error(self):
+        source = self.video()
+        proc = subprocess.run([
+            sys.executable, str(Path(__file__).with_name('frame_sheet.py')),
+            str(source), '--start', '0', '--end', '1', '--tiles', '3', '--output', str(self.output),
+        ], check=True, capture_output=True, text=True, encoding='utf-8')
+        self.assertIn('source 320x180 | sheet ', proc.stdout)
+
+        over = subprocess.run([
+            sys.executable, str(Path(__file__).with_name('frame_sheet.py')),
+            str(source), '--start', '0', '--end', '1', '--tiles', '4', '--every-frame',
+            '--output', str(self.root / 'over.png'),
+        ], capture_output=True, text=True, encoding='utf-8')
+        self.assertNotEqual(over.returncode, 0)
+        self.assertIn('raise --tiles', over.stderr)
 
 
 if __name__ == '__main__':

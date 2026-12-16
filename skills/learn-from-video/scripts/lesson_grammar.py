@@ -62,7 +62,7 @@ PROSE_LEAK_RE = re.compile(
     r'\bpacket-\d+\.(?:mp4|wav|m4a|opus|mp3|ogg|flac)\b|'
     r'\bframe-\d+\.(?:png|jpe?g|webp)\b|'
     r'\b(?:scout[_-]?manifest|capture|readiness)\.json\b|'
-    r'\b(?:capture_frames|check_reader|clean_vtt|lesson_grammar|lint_lesson|map_timeline|'
+    r'\b(?:capture_frames|check_reader|clean_vtt|frame_sheet|lesson_grammar|lint_lesson|map_timeline|'
     r'media_common|render_lesson|scout_video|slice_clip|source_ready)\.py\b|'
     r'\b(?:at|around)\s+\d{1,2}:[0-5]\d(?::[0-5]\d)?\s+(?:in|of)\s+(?:the\s+)?(?:clip|packet|slice)\b|'
     r'\b(?:extracted|captured|inspected|sampled)\s+\d+\s+(?:frames?|tiles?|keyframes?)\b',

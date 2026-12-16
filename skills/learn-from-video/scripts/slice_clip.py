@@ -19,6 +19,8 @@ import tempfile
 
 from capture_frames import capture as capture_frames
 from media_common import (
+    DEFAULT_BATCH_AUDIO_EXT,
+    DEFAULT_PACKET_MAX_BYTES,
     MEDIA_INPUT_OPTIONS,
     commit_staged_exclusive,
     parse_rate,
@@ -67,7 +69,7 @@ def _duration_floor_tolerance(stream, audio_only, fps_override):
 
 
 def slice_media(media, output, start, duration, height=720, crf=28,
-                audio_bitrate='64k', audio_only=False, max_bytes=50_000_000,
+                audio_bitrate='64k', audio_only=False, max_bytes=DEFAULT_PACKET_MAX_BYTES,
                 source_origin=0.0, timeout=240, fps=None, mono=False):
     media, output = Path(media).resolve(), Path(output).resolve()
     if protects_alias(media, output):
@@ -266,7 +268,7 @@ def _check_manifest_coverage(manifest_data, packets):
 
 def slice_batch(media, manifest, output_dir, *, workers=4, overlap=0.0,
                 receipt=None, audio_only=False, force_video=False,
-                audio_ext='.wav', with_keyframes=False, max_frames=12,
+                audio_ext=DEFAULT_BATCH_AUDIO_EXT, with_keyframes=False, max_frames=12,
                 min_gap=3.0, settle_seconds=0.5, **encoding):
     if workers < 1 or not math.isfinite(overlap) or overlap < 0:
         raise ValueError('Workers must be positive and overlap must be finite and nonnegative')
@@ -446,8 +448,8 @@ def main():
     parser.add_argument('--height', type=int, default=720)
     parser.add_argument('--crf', type=int, default=28)
     parser.add_argument('--audio-bitrate', default='64k')
-    parser.add_argument('--audio-ext', default='.wav', choices=sorted(AUDIO_EXTENSIONS),
-                        help='Audio extension for batch audio_plus_keyframes / --audio-only packets (.m4a or .opus cuts upload size ~5x)')
+    parser.add_argument('--audio-ext', default=DEFAULT_BATCH_AUDIO_EXT, choices=sorted(AUDIO_EXTENSIONS),
+                        help='Audio extension for batch audio_plus_keyframes / --audio-only packets (default .m4a; ~5x smaller than .wav)')
     parser.add_argument('--with-keyframes', action='store_true',
                         help='For batch audio_plus_keyframes packets, also extract settled keyframes + slide timeline reusing manifest scene_changes')
     parser.add_argument('--max-frames', type=int, default=12, help='Keyframe cap per middle-tier packet (with --with-keyframes)')
@@ -458,7 +460,8 @@ def main():
     parser.add_argument('--audio-only', action='store_true')
     parser.add_argument('--force-video', action='store_true',
                         help='Encode all batch packets as MP4 video even when manifest recommends audio_plus_keyframes')
-    parser.add_argument('--max-bytes', type=int, default=50_000_000)
+    parser.add_argument('--max-bytes', type=int, default=DEFAULT_PACKET_MAX_BYTES,
+                        help=f'Maximum output packet size in bytes (default {DEFAULT_PACKET_MAX_BYTES})')
     parser.add_argument('--source-origin', type=float, default=0.0)
     parser.add_argument('--receipt', type=Path, default=None)
     args = parser.parse_args()

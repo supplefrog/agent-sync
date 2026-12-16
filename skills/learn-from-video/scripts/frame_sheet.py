@@ -62,7 +62,9 @@ def decode(media, tmp, start, end, slow_seek, crop, pair, size, every_frame, til
     times = [int(t) / 1_000_000 for t in re.findall(r'showinfo[^\r\n]*\bpts:\s*(-?\d+)', result.stderr)]
     paths = sorted(tmp.glob(f'*.{ext}'))
     if len(paths) > bound:
-        raise ValueError('Frame budget exceeded. Narrow the interval or raise --tiles for every-frame mode.')
+        if every_frame:
+            raise ValueError(f'Frame budget exceeded ({bound} frames max). Narrow the interval or raise --tiles.')
+        raise ValueError(f'Sampled frame budget exceeded ({bound} frames max). Narrow the interval.')
     if not paths or len(times) != len(paths) or times != sorted(times):
         raise ValueError('Could not match decoded images to ordered frame timestamps')
     return list(zip(times, paths))
@@ -121,8 +123,8 @@ def compose(frames, origin):
     return sheet
 
 
-def make_sheet(media, output, *, start=0, end=None, source_origin=0, crop=None, pair=None,
-               size=320, tiles=12, every_frame=False):
+def _make_sheet(media, output, *, start=0, end=None, source_origin=0, crop=None, pair=None,
+                size=320, tiles=12, every_frame=False):
     media, output = Path(media).resolve(), Path(output)
     if protects_alias(media, output) or output.exists() or output.is_symlink():
         raise FileExistsError('Choose a new output path distinct from the source')
@@ -156,7 +158,16 @@ def make_sheet(media, output, *, start=0, end=None, source_origin=0, crop=None, 
         if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
             raise ValueError('Source changed during extraction')
         commit_staged_exclusive(staged, output)
-    return [t + source_origin for t, _ in frames], len(candidates), sheet.size
+    return [t + source_origin for t, _ in frames], len(candidates), sheet.size, (width, height)
+
+
+def make_sheet(media, output, *, start=0, end=None, source_origin=0, crop=None, pair=None,
+               size=320, tiles=12, every_frame=False):
+    times, count, sheet_size, _source_size = _make_sheet(
+        media, output, start=start, end=end, source_origin=source_origin,
+        crop=crop, pair=pair, size=size, tiles=tiles, every_frame=every_frame,
+    )
+    return times, count, sheet_size
 
 
 def main():
@@ -174,12 +185,12 @@ def main():
     parser.add_argument('--every-frame', action='store_true', help='Fail if all frames cannot fit')
     args = parser.parse_args()
     try:
-        times, count, (w, h) = make_sheet(**vars(args))
+        times, count, (w, h), (src_w, src_h) = _make_sheet(**vars(args))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))
     mode = 'all decoded frames' if args.every_frame else 'sampled change preview, gaps possible'
     print(f'{mode} | {len(times)}/{count} candidates | {stamp(times[0])} to {stamp(times[-1])} | '
-          f'{w}x{h} | {args.output.stat().st_size} bytes')
+          f'source {src_w}x{src_h} | sheet {w}x{h} | {args.output.stat().st_size} bytes')
 
 
 if __name__ == '__main__':

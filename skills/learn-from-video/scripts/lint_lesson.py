@@ -3,6 +3,7 @@
 import argparse
 from collections import defaultdict
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -21,6 +22,7 @@ from lesson_grammar import (
     slugify_heading,
     strip_frontmatter,
 )
+from media_common import format_stamp
 
 # Match Python-Markdown's fenced_code extension (column-0 fences only) so 1-3 space indented
 # lines inside list continuations are never falsely treated as opening a code fence.
@@ -335,7 +337,424 @@ def scan(path, report):
     return definitions, citations, saw_sources, styles, h1_lines, has_checks
 
 
-def lint(paths):
+def _normalize_label(label):
+    return ' '.join(str(label).strip().casefold().split())
+
+
+def _parse_time_seconds(raw, *, allow_zero=True):
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        val = float(raw)
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            raise ValueError('Time value cannot be empty')
+        if ':' in text and re.fullmatch(r'\d{1,2}:[0-5]\d(?::[0-5]\d)?', text):
+            val = float(parse_timestamp_seconds(text))
+        else:
+            val = float(text)
+    else:
+        raise ValueError(f'Invalid time value: {raw!r}')
+    if not math.isfinite(val) or val < 0 or (not allow_zero and val <= 0):
+        raise ValueError(f'Invalid duration/time value: {raw!r}')
+    return val
+
+
+def _format_duration_human(seconds):
+    total = max(0, int(round(seconds)))
+    h, rem = divmod(total, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f'{h}h {m:02d}m {s:02d}s'
+    if m:
+        return f'{m}m {s:02d}s'
+    return f'{s}s'
+
+
+def _merge_spans(spans):
+    ordered = sorted((float(s), float(e)) for s, e in spans if e > s)
+    merged = []
+    for start, end in ordered:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _parse_coverage_specs(raw_specs, manuscripts):
+    specs = []
+    resolved_files = [(p, p.resolve()) for p in manuscripts]
+    for raw in raw_specs:
+        if '=' in raw:
+            target, value = raw.split('=', 1)
+            target, value = target.strip(), value.strip()
+            if not target or not value:
+                raise ValueError(f'Invalid --coverage spec (expected TARGET=DURATION_OR_TIMELINE): {raw!r}')
+        else:
+            target, value = None, raw.strip()
+            if not value:
+                raise ValueError('Empty --coverage spec')
+
+        val_path = Path(value)
+        skipped_spans = []
+        if val_path.is_file() or value.lower().endswith('.json'):
+            if not val_path.is_file():
+                raise ValueError(f'Coverage timeline file not found: {value}')
+            data = json.loads(val_path.read_text(encoding='utf-8-sig'))
+            duration = _parse_time_seconds(data.get('duration_seconds'), allow_zero=False)
+            for span in data.get('skipped_spans', []):
+                if span.get('reason') == 'silence_visuals_not_scanned':
+                    continue
+                s = _parse_time_seconds(span['start'], allow_zero=True)
+                e = _parse_time_seconds(span['end'], allow_zero=True)
+                if e > s:
+                    skipped_spans.append((max(0.0, s), min(duration, e)))
+        else:
+            duration = _parse_time_seconds(value, allow_zero=False)
+
+        if target is None:
+            specs.append({
+                'scope': 'all',
+                'target_path': None,
+                'label': None,
+                'norm_label': None,
+                'duration': duration,
+                'skipped_spans': skipped_spans,
+            })
+            continue
+
+        # Match target to a passed manuscript path (exact, resolved, or unique basename), else treat as recording label.
+        target_path = None
+        target_norm = target.casefold()
+        for orig, res in resolved_files:
+            if str(orig).casefold() == target_norm or str(res).casefold() == target_norm:
+                target_path = orig
+                break
+        if target_path is None:
+            by_name = [orig for orig, _ in resolved_files if orig.name.casefold() == target_norm]
+            if len(by_name) == 1:
+                target_path = by_name[0]
+            elif len(by_name) > 1:
+                raise ValueError(f'Ambiguous manuscript basename in --coverage target {target!r}; use a fuller path')
+
+        if target_path is not None:
+            specs.append({
+                'scope': 'file',
+                'target_path': target_path,
+                'label': target_path.name,
+                'norm_label': _normalize_label(target_path.name),
+                'duration': duration,
+                'skipped_spans': skipped_spans,
+            })
+        else:
+            specs.append({
+                'scope': 'label',
+                'target_path': None,
+                'label': target,
+                'norm_label': _normalize_label(target),
+                'duration': duration,
+                'skipped_spans': skipped_spans,
+            })
+    return specs
+
+
+def _load_allow_gaps(path):
+    raw = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+    entries = raw.get('gaps', []) if isinstance(raw, dict) else raw
+    if not isinstance(entries, list):
+        raise ValueError('--allow-gaps JSON must be a list or an object with a "gaps" list')
+    allowed = []
+    for idx, item in enumerate(entries, 1):
+        if not isinstance(item, dict):
+            raise ValueError(f'--allow-gaps entry {idx} must be an object')
+        start = _parse_time_seconds(item.get('start'), allow_zero=True)
+        end = _parse_time_seconds(item.get('end'), allow_zero=True)
+        reason = str(item.get('reason', '')).strip()
+        if end <= start:
+            raise ValueError(f'--allow-gaps entry {idx} must have end > start')
+        if not reason:
+            raise ValueError(f'--allow-gaps entry {idx} requires a non-empty reason')
+        source = item.get('source')
+        allowed.append({
+            'start': start,
+            'end': end,
+            'reason': reason,
+            'source': _normalize_label(source) if source else None,
+        })
+    return allowed
+
+
+def _match_label_in_text(text, label_patterns, *, at_end=False):
+    for norm_label, pat, end_pat in label_patterns:
+        if (end_pat if at_end else pat).search(text):
+            return norm_label
+    return None
+
+
+def _extract_coverage_refs(path, known_labels):
+    raw_text = path.read_text(encoding='utf-8-sig')
+    _meta, body_text, line_offset = strip_frontmatter(raw_text)
+    lines = list(unfenced(body_text.splitlines()))
+    ordered_labels = sorted(set(known_labels), key=len, reverse=True)
+    label_patterns = [
+        (
+            lbl,
+            re.compile(rf'(?<![A-Za-z0-9]){re.escape(lbl)}(?![A-Za-z0-9])', re.I),
+            re.compile(rf'(?<![A-Za-z0-9]){re.escape(lbl)}[\s:,\-–—()\[\]]*$', re.I),
+        )
+        for lbl in ordered_labels
+    ]
+
+    refs = []
+    sources_level = None
+    heading_labels = []
+
+    def emit_from_chunk(chunk_text, line_no, prefix_before, inherited_label, *, is_code):
+        range_spans = []
+        for rmatch in TS_RANGE_RE.finditer(chunk_text):
+            t1 = parse_timestamp_seconds(rmatch[1])
+            t2 = parse_timestamp_seconds(rmatch[2])
+            range_spans.append((rmatch.start(), rmatch.end()))
+            if t1 > t2:
+                continue
+            lbl = None
+            if label_patterns:
+                local_prefix = chunk_text[:rmatch.start()]
+                if is_code:
+                    lbl = _match_label_in_text(local_prefix, label_patterns, at_end=True)
+                if lbl is None:
+                    context_before = prefix_before if is_code else local_prefix[-60:]
+                    lbl = _match_label_in_text(context_before, label_patterns, at_end=True)
+                if lbl is None:
+                    lbl = inherited_label
+            refs.append({
+                'kind': 'range',
+                'start': float(t1),
+                'end': float(t2),
+                'path': path,
+                'line': line_no,
+                'norm_label': lbl,
+                'raw': rmatch[0],
+            })
+        for tmatch in TS_INLINE_RE.finditer(chunk_text):
+            if any(rs <= tmatch.start() and tmatch.end() <= re_ for rs, re_ in range_spans):
+                continue
+            t = parse_timestamp_seconds(tmatch[1])
+            lbl = None
+            if label_patterns:
+                local_prefix = chunk_text[:tmatch.start()]
+                if is_code:
+                    lbl = _match_label_in_text(local_prefix, label_patterns, at_end=True)
+                if lbl is None:
+                    context_before = prefix_before if is_code else local_prefix[-60:]
+                    lbl = _match_label_in_text(context_before, label_patterns, at_end=True)
+                if lbl is None:
+                    lbl = inherited_label
+            refs.append({
+                'kind': 'point',
+                'start': float(t),
+                'end': float(t),
+                'path': path,
+                'line': line_no,
+                'norm_label': lbl,
+                'raw': tmatch[1],
+            })
+
+    for index, line in enumerate(lines):
+        number = index + 1 + line_offset
+        heading = HEADING.match(line)
+        if heading:
+            level = len(heading[1])
+            heading_text = plain_heading_text(heading[2])
+            if sources_level is not None and level <= sources_level:
+                sources_level = None
+            if level in {2, 3} and SOURCES_HEADING_RE.match(heading_text):
+                sources_level = level
+            if label_patterns:
+                while heading_labels and heading_labels[-1][0] >= level:
+                    heading_labels.pop()
+                hlbl = _match_label_in_text(heading_text, label_patterns, at_end=False)
+                if hlbl is not None:
+                    heading_labels.append((level, hlbl))
+        if sources_level is not None:
+            continue
+
+        inherited = heading_labels[-1][1] if heading_labels else None
+        code_ranges = []
+        for cmatch in INLINE_CODE.finditer(line):
+            code_ranges.append((cmatch.start(), cmatch.end()))
+            prefix = line[max(0, cmatch.start() - 60):cmatch.start()]
+            emit_from_chunk(cmatch[2], number, prefix, inherited, is_code=True)
+
+        if code_ranges:
+            chars = list(line)
+            for s_idx, e_idx in code_ranges:
+                for pos in range(s_idx, e_idx):
+                    chars[pos] = ' '
+            prose_line = ''.join(chars)
+        else:
+            prose_line = line
+        emit_from_chunk(prose_line, number, '', inherited, is_code=False)
+    return refs
+
+
+def _evaluate_coverage(specs, all_refs, manuscripts, allow_gaps, *,
+                       min_gap, max_range, point_pad, report):
+    if not math.isfinite(min_gap) or min_gap <= 0:
+        raise ValueError('--min-gap must be finite and positive')
+    if not math.isfinite(max_range) or max_range <= 0:
+        raise ValueError('--max-range must be finite and positive')
+    if not math.isfinite(point_pad) or point_pad < 0:
+        raise ValueError('--point-pad must be finite and nonnegative')
+
+    summary = []
+    default_file = manuscripts[0]
+    single_spec = len(specs) == 1
+
+    for spec in specs:
+        duration = spec['duration']
+        scope = spec['scope']
+        if scope == 'all':
+            refs = list(all_refs)
+            fallback_path = default_file
+        elif scope == 'file':
+            refs = [r for r in all_refs if r['path'] == spec['target_path']]
+            fallback_path = spec['target_path']
+        else:
+            refs = [r for r in all_refs if r['norm_label'] == spec['norm_label']]
+            fallback_path = refs[0]['path'] if refs else default_file
+
+        credited = list(spec['skipped_spans'])
+        for entry in allow_gaps:
+            esrc = entry['source']
+            if esrc is None and single_spec:
+                matched = True
+            elif esrc is None:
+                matched = False
+            elif spec['norm_label'] is not None and esrc == spec['norm_label']:
+                matched = True
+            elif spec['target_path'] is not None and esrc in {
+                _normalize_label(spec['target_path'].name),
+                _normalize_label(str(spec['target_path'])),
+            }:
+                matched = True
+            else:
+                matched = False
+            if matched:
+                s = max(0.0, min(duration, entry['start']))
+                e = max(0.0, min(duration, entry['end']))
+                if e > s:
+                    credited.append((s, e))
+
+        for ref in refs:
+            t1, t2 = ref['start'], ref['end']
+            if t1 > duration + 1.0 or t2 > duration + 1.0:
+                report(ref['path'], ref['line'], 'warning', 'timestamp_out_of_bounds',
+                       f"Timestamp {ref['raw']} exceeds source duration {format_stamp(duration, always_hours=duration >= 3600)}")
+            if ref['kind'] == 'range':
+                span_dur = t2 - t1
+                if span_dur > max_range:
+                    report(
+                        ref['path'], ref['line'], 'warning', 'overbroad_range',
+                        f"Range {ref['raw']} ({_format_duration_human(span_dur)}) exceeds --max-range "
+                        f"({_format_duration_human(max_range)}); only endpoints credited for coverage",
+                    )
+                    for edge in (t1, t2):
+                        s = max(0.0, edge - point_pad)
+                        e = min(duration, edge + point_pad)
+                        if e > s:
+                            credited.append((s, e))
+                else:
+                    s = max(0.0, min(duration, t1))
+                    e = max(0.0, min(duration, t2))
+                    if e > s:
+                        credited.append((s, e))
+                    elif point_pad > 0:
+                        s_p = max(0.0, t1 - point_pad)
+                        e_p = min(duration, t1 + point_pad)
+                        if e_p > s_p:
+                            credited.append((s_p, e_p))
+            else:
+                s = max(0.0, t1 - point_pad)
+                e = min(duration, t1 + point_pad)
+                if e > s:
+                    credited.append((s, e))
+
+        merged = _merge_spans(credited)
+        covered_seconds = sum(e - s for s, e in merged)
+        uncovered = []
+        cursor = 0.0
+        for s, e in merged:
+            if s > cursor:
+                uncovered.append((cursor, s))
+            cursor = max(cursor, e)
+        if cursor < duration:
+            uncovered.append((cursor, duration))
+
+        gaps = [
+            (g_start, g_end, g_end - g_start)
+            for g_start, g_end in uncovered
+            if (g_end - g_start) >= min_gap
+        ]
+        gaps.sort(key=lambda item: (-item[2], item[0]))
+
+        always_hours = duration >= 3600
+        gap_records = []
+        for g_start, g_end, g_dur in gaps:
+            if g_start <= 1.0 and g_end >= duration - 1.0:
+                position = 'full'
+            elif g_start <= 1.0:
+                position = 'head'
+            elif g_end >= duration - 1.0:
+                position = 'tail'
+            else:
+                position = 'interior'
+
+            before_refs = [r for r in refs if r['end'] <= g_start + point_pad + 1e-6]
+            after_refs = [r for r in refs if r['start'] >= g_end - point_pad - 1e-6]
+            prev_ref = max(before_refs, key=lambda r: (r['end'], r['line'])) if before_refs else None
+            next_ref = min(after_refs, key=lambda r: (r['start'], r['line'])) if after_refs else None
+
+            if prev_ref and next_ref:
+                neighbor_desc = f"between {prev_ref['path'].name}:{prev_ref['line']} and {next_ref['path'].name}:{next_ref['line']}"
+                anchor_path, anchor_line = prev_ref['path'], prev_ref['line']
+            elif prev_ref:
+                neighbor_desc = f"after {prev_ref['path'].name}:{prev_ref['line']}"
+                anchor_path, anchor_line = prev_ref['path'], prev_ref['line']
+            elif next_ref:
+                neighbor_desc = f"before {next_ref['path'].name}:{next_ref['line']}"
+                anchor_path, anchor_line = next_ref['path'], next_ref['line']
+            else:
+                neighbor_desc = 'no timestamps found'
+                anchor_path, anchor_line = fallback_path, 1
+
+            label_note = f" for {spec['label']}" if spec['label'] else ''
+            start_s = format_stamp(g_start, always_hours=always_hours)
+            end_s = format_stamp(g_end, always_hours=always_hours)
+            report(
+                anchor_path, anchor_line, 'warning', 'coverage_gap',
+                f"Uncovered {position} gap {start_s}–{end_s} ({_format_duration_human(g_dur)}){label_note} ({neighbor_desc})",
+            )
+            gap_records.append({
+                'start_seconds': round(g_start, 3),
+                'end_seconds': round(g_end, 3),
+                'duration_seconds': round(g_dur, 3),
+                'span': f'{start_s}–{end_s}',
+                'position': position,
+                'neighbor': neighbor_desc,
+            })
+
+        summary.append({
+            'source': spec['label'] or 'all',
+            'duration_seconds': round(duration, 3),
+            'covered_seconds': round(covered_seconds, 3),
+            'coverage_ratio': round(covered_seconds / duration, 4) if duration > 0 else 0.0,
+            'gaps': gap_records,
+        })
+    return summary
+
+
+def lint_report(paths, *, coverage=None, allow_gaps=None, min_gap=120.0, max_range=600.0, point_pad=30.0):
     issues = []
 
     def report(path, line, severity, code, message):
@@ -398,7 +817,30 @@ def lint(paths):
         for source_id, number in definitions.items():
             if (path, source_id) not in used:
                 report(path, number, 'error', 'orphan_source', f'Source [{source_id}] is never cited')
-    return sorted(issues, key=lambda item: (item['file'], item['line'], item['code']))
+
+    coverage_summary = None
+    if coverage and documents:
+        readable = list(documents.keys())
+        specs = _parse_coverage_specs(coverage, readable)
+        known_labels = [s['norm_label'] for s in specs if s['scope'] == 'label' and s['norm_label']]
+        all_refs = []
+        for path in readable:
+            all_refs.extend(_extract_coverage_refs(path, known_labels))
+        allowed = _load_allow_gaps(allow_gaps) if allow_gaps else []
+        coverage_summary = _evaluate_coverage(
+            specs, all_refs, readable, allowed,
+            min_gap=min_gap, max_range=max_range, point_pad=point_pad, report=report,
+        )
+
+    return sorted(issues, key=lambda item: (item['file'], item['line'], item['code'])), coverage_summary
+
+
+def lint(paths, *, coverage=None, allow_gaps=None, min_gap=120.0, max_range=600.0, point_pad=30.0):
+    issues, _summary = lint_report(
+        paths, coverage=coverage, allow_gaps=allow_gaps,
+        min_gap=min_gap, max_range=max_range, point_pad=point_pad,
+    )
+    return issues
 
 
 def main():
@@ -406,12 +848,35 @@ def main():
     parser.add_argument('manuscripts', type=Path, nargs='+')
     parser.add_argument('--json', action='store_true', help='Emit a machine-readable report')
     parser.add_argument('--strict', action='store_true', help='Fail on warnings as well as errors')
+    parser.add_argument('--coverage', action='append', default=None,
+                        help='Verify manuscript timestamp coverage against SECONDS|HH:MM:SS|timeline.json or TARGET=SPEC (repeatable)')
+    parser.add_argument('--allow-gaps', type=Path, default=None,
+                        help='JSON file listing verified intentional gaps [{start, end, reason, source?}]')
+    parser.add_argument('--min-gap', type=float, default=120.0,
+                        help='Minimum uncovered interval in seconds reported as coverage_gap (default 120)')
+    parser.add_argument('--max-range', type=float, default=600.0,
+                        help='Maximum single cited range credited in full; longer spans credit endpoints only (default 600)')
+    parser.add_argument('--point-pad', type=float, default=30.0,
+                        help='Half-width in seconds credited around a point timestamp (default 30)')
     args = parser.parse_args()
-    issues = lint(args.manuscripts)
+    try:
+        issues, coverage_summary = lint_report(
+            args.manuscripts,
+            coverage=args.coverage,
+            allow_gaps=args.allow_gaps,
+            min_gap=args.min_gap,
+            max_range=args.max_range,
+            point_pad=args.point_pad,
+        )
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        parser.error(str(exc))
     errors = sum(item['severity'] == 'error' for item in issues)
     warnings = len(issues) - errors
     if args.json:
-        print(json.dumps({'errors': errors, 'warnings': warnings, 'issues': issues}, indent=2))
+        payload = {'errors': errors, 'warnings': warnings, 'issues': issues}
+        if coverage_summary is not None:
+            payload['coverage'] = coverage_summary
+        print(json.dumps(payload, indent=2))
     else:
         for item in issues:
             print('{file}:{line}: {severity} [{code}] {message}'.format(**item))

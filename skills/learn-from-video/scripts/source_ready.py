@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 from media_common import (
+    DEFAULT_PACKET_MAX_BYTES,
     MEDIA_INPUT_OPTIONS,
     parse_rate,
     probe_media,
@@ -45,7 +46,7 @@ def _stream_start_offset(stream, format_start):
     return max(0.0, val - format_start)
 
 
-def check(media, duration, min_height=1, require_audio=False, max_bytes=250_000_000,
+def check(media, duration, min_height=1, require_audio=False, max_bytes=DEFAULT_PACKET_MAX_BYTES,
           *, audio_only=False):
     media = Path(media).resolve()
     if not math.isfinite(duration) or not 0 < duration <= 600:
@@ -151,7 +152,7 @@ def main():
     parser.add_argument('--min-height', type=int, default=1)
     parser.add_argument('--require-audio', action='store_true')
     parser.add_argument('--audio-only', action='store_true', help='Validate the audio track alone')
-    parser.add_argument('--max-bytes', type=int, default=250_000_000)
+    parser.add_argument('--max-bytes', type=int, default=DEFAULT_PACKET_MAX_BYTES)
     parser.add_argument('--receipt', type=Path, required=True)
     args = parser.parse_args()
     if protects_alias(args.media, args.receipt):

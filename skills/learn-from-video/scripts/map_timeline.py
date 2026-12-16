@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from capture_frames import scene_seconds
+from clean_vtt import caption_intervals
 from media_common import (
     MEDIA_INPUT_OPTIONS,
     container_duration_seconds,
@@ -253,9 +254,63 @@ def recommend_packets(active, native_windows, packet_duration, overlap, *,
     return emitted
 
 
-def map_timeline(media, *, silence_db=-40, min_silence=15, scene_threshold=.30,
+def analyze_video_activity(media, video_start, video_end, *, scene_threshold=0.30,
+                           freeze_noise=0.002, freeze_duration=2.0, timeout=180):
+    """Detect 1 fps scene cuts and 2 fps frozen spans in a single FFmpeg video decode pass."""
+    if not math.isfinite(scene_threshold) or not 0 <= scene_threshold <= 1:
+        raise ValueError('Scene threshold must be between 0 and 1')
+    filter_graph = (
+        f"[0:v:0]setpts=PTS-STARTPTS,split[s][f];"
+        f"[s]fps=1:round=up,scale=min(320\\,iw):-2,select='gt(scene,{scene_threshold})',settb=AVTB,showinfo,nullsink;"
+        f"[f]fps=2,scale=min(320\\,iw):-2,freezedetect=n={freeze_noise}:d={freeze_duration}[out]"
+    )
+    result = run_media(
+        ['ffmpeg', '-nostdin', '-hide_banner', '-v', 'info', '-nostats', '-xerror',
+         *MEDIA_INPUT_OPTIONS, '-i', str(media), '-an', '-sn',
+         '-filter_complex', filter_graph, '-map', '[out]', '-f', 'null', '-'],
+        timeout=timeout,
+        check=True,
+    )
+    raw_scenes = {
+        round(video_start + int(match) / 1_000_000, 6)
+        for match in re.findall(r'showinfo[^\r\n]*\bpts:\s*(-?\d+)', result.stderr)
+    }
+    changes = sorted(sec for sec in raw_scenes if video_start <= sec < video_end)
+
+    # Preserve brief closing slides in the <1s tail past the final 1 fps tick (parity with capture_frames.scene_seconds).
+    span = video_end - video_start
+    last_tick = video_start + math.floor(max(0.0, span - 1e-6))
+    if video_end - last_tick > 0.05:
+        tail_start = max(video_start, last_tick - 0.25)
+        tail_hits = scene_seconds(
+            media, scene_threshold, start=tail_start, end=video_end,
+            sample_fps=None, timeout=min(timeout, 30),
+        )
+        merged = set(changes)
+        for hit in tail_hits:
+            if hit >= last_tick - 1e-6 and all(abs(hit - existing) > 0.15 for existing in merged):
+                merged.add(hit)
+        changes = sorted(sec for sec in merged if video_start <= sec < video_end)
+
+    frozen = []
+    start = None
+    for edge, value in re.findall(r'\bfreeze_(start|end):\s+([-+\d.eE]+)', result.stderr):
+        second = min(video_end, max(video_start, video_start + float(value)))
+        if edge == 'start':
+            start = second
+        elif start is not None:
+            if second > start:
+                frozen.append(interval(start, second))
+            start = None
+    if start is not None and start < video_end:
+        frozen.append(interval(start, video_end))
+    return changes, frozen
+
+
+def map_timeline(media, *, silence_db=-48, min_silence=15, scene_threshold=.30,
                  packet_duration=480, overlap=10, skip_scene=False,
-                 freeze_noise=0.002, freeze_duration=2.0, timeout=None):
+                 freeze_noise=0.002, freeze_duration=2.0, timeout=None,
+                 captions=None, captions_origin=0.0):
     media = Path(media).resolve()
     if not math.isfinite(silence_db) or not math.isfinite(min_silence) or min_silence <= 0:
         raise ValueError('Silence threshold must be finite and minimum silence must be positive')
@@ -314,6 +369,14 @@ def map_timeline(media, *, silence_db=-40, min_silence=15, scene_threshold=.30,
         elif silent and audio_end is not None and 0 < duration - audio_end <= 0.25 and silent[-1]['end'] >= audio_end - 1e-6:
             silent[-1] = interval(silent[-1]['start'], duration)
     active = list(active_intervals(silent, duration))
+    if captions is not None:
+        cap_spans = [
+            interval(max(0.0, s), min(duration, e))
+            for s, e in caption_intervals(Path(captions), source_origin=captions_origin)
+            if min(duration, e) > max(0.0, s)
+        ]
+        if cap_spans:
+            active = merge_intervals([*active, *cap_spans])
 
     changes = []
     frozen = []
@@ -321,13 +384,12 @@ def map_timeline(media, *, silence_db=-40, min_silence=15, scene_threshold=.30,
     v_start = video_start or 0.0
     v_end = video_end if video_end is not None else duration
     if not skip_scene and has_video and v_end > v_start:
-        changes = [
-            second for second in scene_seconds(media, scene_threshold, sample_fps=1, timeout=effective_timeout)
-            if v_start <= second < v_end
-        ]
-        frozen = freeze_intervals(
-            media, v_start, v_end, freeze_noise=freeze_noise,
-            freeze_duration=freeze_duration, timeout=effective_timeout,
+        changes, frozen = analyze_video_activity(
+            media, v_start, v_end,
+            scene_threshold=scene_threshold,
+            freeze_noise=freeze_noise,
+            freeze_duration=freeze_duration,
+            timeout=effective_timeout,
         )
         # Clamp motion_windows strictly to [v_start, v_end] so an audio-only tail past video_end
         # is never misclassified as video motion!
@@ -385,6 +447,7 @@ def map_timeline(media, *, silence_db=-40, min_silence=15, scene_threshold=.30,
             'audio_duration_seconds': round(audio_end - (audio_start or 0.0), 6) if audio_end is not None else None,
         },
         'scene_scanned': bool(not skip_scene and has_video),
+        'captions_applied': bool(captions is not None),
         'silent_breaks': silent,
         'active_segments': active,
         'scene_changes': changes,
@@ -399,13 +462,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('media', type=Path)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--silence-db', type=float, default=-40)
+    parser.add_argument('--silence-db', type=float, default=-48,
+                        help='Silence detection floor in dB (default -48 preserves quiet off-mic Q&A)')
     parser.add_argument('--min-silence', type=float, default=15)
     parser.add_argument('--scene-threshold', type=float, default=.30)
     parser.add_argument('--packet-duration', type=float, default=480)
     parser.add_argument('--overlap', type=float, default=10)
     parser.add_argument('--freeze-noise', type=float, default=0.002)
     parser.add_argument('--freeze-duration', type=float, default=2.0)
+    parser.add_argument('--captions', type=Path, default=None,
+                        help='Optional VTT/JSON3 captions file; captioned spans are never marked silent/skipped')
+    parser.add_argument('--captions-origin', type=float, default=0.0,
+                        help='Offset in seconds added to --captions timestamps')
     parser.add_argument('--timeout', type=int, default=None,
                         help='Per-pass FFmpeg timeout in seconds (defaults to max(180, duration * 0.35))')
     parser.add_argument('--skip-scene', action='store_true')
@@ -420,7 +488,7 @@ def main():
             scene_threshold=args.scene_threshold, packet_duration=args.packet_duration,
             overlap=args.overlap, skip_scene=args.skip_scene,
             freeze_noise=args.freeze_noise, freeze_duration=args.freeze_duration,
-            timeout=args.timeout,
+            timeout=args.timeout, captions=args.captions, captions_origin=args.captions_origin,
         )
         write_json_exclusive(args.output, result)
         return 0

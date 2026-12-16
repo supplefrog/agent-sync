@@ -15,6 +15,10 @@ MEDIA_INPUT_OPTIONS = [
     '-format_whitelist', 'mov,matroska,webm,avi,mpegts,mpeg,flv,ogg,wav,mp3,aac,flac,asf',
 ]
 
+# Single source of truth for bounded packet limits (keeps headroom under 24 MiB attachment caps).
+DEFAULT_PACKET_MAX_BYTES = 23_000_000
+DEFAULT_BATCH_AUDIO_EXT = '.m4a'
+
 
 def run_media(cmd, *, timeout=None, check=True):
     """Run an ffmpeg/ffprobe command with explicit UTF-8 decoding (safe on Windows cp1252)."""
