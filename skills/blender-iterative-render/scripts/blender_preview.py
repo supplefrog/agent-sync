@@ -1622,6 +1622,16 @@ def cmd_qa_brief(args: argparse.Namespace) -> int:
 
 
 def cmd_assets(args: argparse.Namespace) -> int:
+    if args.action == "inventory" or args.source == "local":
+        import blender_asset_shelf
+        if args.action == "inventory":
+            report = blender_asset_shelf.inventory(args, sys.modules[__name__])
+        elif args.action == "search" and args.index:
+            report = blender_asset_shelf.search(args.index, args.query, args.limit)
+        else:
+            raise ValueError("Local search requires --index; fetch is for online sources")
+        print(json.dumps(report, indent=2))
+        return 0
     if args.action == "search":
         results: list[dict[str, Any]] = []
         if args.source in ("all", "polyhaven"):
@@ -2116,9 +2126,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_qa.add_argument("--json", dest="json_out", action="store_true")
     p_qa.set_defaults(func=cmd_qa_brief)
 
-    p_as = sub.add_parser("assets", help="Search and fetch free CC0 Blender assets (Poly Haven, ambientCG, Blender Extensions)")
-    p_as.add_argument("action", choices=("search", "fetch"))
-    p_as.add_argument("--source", default="polyhaven", choices=("all", "polyhaven", "ambientcg", "extensions"))
+    p_as = sub.add_parser("assets", help="Search public assets or inventory trusted local Blender, GLB and BVH files")
+    p_as.add_argument("action", choices=("search", "fetch", "inventory"))
+    p_as.add_argument("--source", default="polyhaven", choices=("all", "polyhaven", "ambientcg", "extensions", "local"))
+    p_as.add_argument("--paths", nargs="+", help="Inventory these trusted files, replacing the index file list")
+    p_as.add_argument("--index", help="Local inventory JSON to search")
+    p_as.add_argument("--refresh", action="store_true", help="Reinspect even unchanged root files")
     p_as.add_argument("--query", default="")
     p_as.add_argument("--type", dest="asset_type", default="all")
     p_as.add_argument("--limit", type=int, default=12)
