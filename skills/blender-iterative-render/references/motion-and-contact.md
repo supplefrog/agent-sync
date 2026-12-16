@@ -37,6 +37,24 @@ for lens in (24, 35, 50):
 
 Use absolute **world** `location` triples, `rotation_xyz` Blender XYZ Euler triples in radians and/or `lens_mm` for perspective. Each can be constant or one value per scene frame. Omit unchanged channels. Returns frame × track × (x,y), depth-clipped points as NaN. Film gate, shift and pixel aspect come from Blender. Reuse the same path function when setting camera keys. This is a geometric rehearsal **only**: points are held fixed to their recorded world trajectories. Camera-dependent rigs, billboards, culling, visibility, focus, image-space effects, collisions and blur require a new Blender check. Reopen and compare actual previews of the finalists.
 
+## Transfer timing from measured motion
+
+Check actual frame timestamps, not just the container rate. Track a specific point against a stable reference at comparable depth and inspect the track through blur and occlusion. Mark events such as impacts and extreme reaches. Don't infer 3D forces from a projected path. For a simple movement, try a keyed or periodic control first. Compare the timing of departures and settling, not only key poses.
+
+[blender_beat_fit.py](../scripts/blender_beat_fit.py) fits independent incoming and outgoing Bézier handles to measured per-frame values at shared beat times. It does **not** track pixels. With the skill's scripts on the Python path:
+
+```python
+from blender_beat_fit import fit, set_curve
+# rows: one per contiguous frame 10–30; columns: simultaneous scalar channels
+recipe = fit(rows, beats=[10, 16, 24, 30], first=10)
+print(recipe["fitted_rms"], recipe["ease_rms"], recipe["worst_frame"])
+# Inside Blender only, using an empty channel on a staged action:
+set_curve(fcurve, recipe, channel=0, scale=units_per_pixel)
+```
+
+- Keep both endpoints and at least two interior samples between beats. Specify `separation=gap` only for **ordered, common-axis** positions in the same units. This keeps control points apart; the nonnegative cubic weights preserve separation between keys if the channels share time, scale and offset. It isn't a collision test for shapes, different transforms or changing perspective.
+- Handles can overshoot; inspect subframes and tangents at peaks. When a contact needs an abrupt speed change, free handles can preserve it where standard ease-in/ease-out stops. Compare against an actual control, withhold interior samples when validating and verify evaluated Blender coordinates. Refit if changing beat times. Only transfer authorized motion; record source, license and modifications.
+
 ## 1. Camera Coordinate Sign Card (Zero Sign Inversions)
 Never guess whether `+X` is screen-left or screen-right, or whether `+rx` pitches a tip up or down.
 - Run `blender_preview.py scene-index --blend <staging.blend> --frame F` once and copy the 4-line sign card (`screen_right`, `screen_up`, `look_forward`, plus rig pitch/yaw sign) to the top of `SCENE_ARCHITECTURE.md`.

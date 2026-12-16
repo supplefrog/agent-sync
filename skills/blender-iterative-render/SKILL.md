@@ -52,7 +52,7 @@ Set the intended first read or action, camera, and approved invariants. Let the 
 |---|---|
 | Can I reproduce the camera from a reference? | Known 3D landmarks or the same textured set: `plate-fit`, `plate-index`, `plate-track`. [Solve, check and import an editable camera](references/reference-cameras.md) |
 | What's in camera? | `scene-index` for names and screen axes; `track` for trajectories. [Motion](references/motion-and-contact.md) |
-| Does the action read? | `motion-proof` for consecutive frames and native crops. `motion-scan` separates camera from subject motion, checks bones and mesh crossings, and feeds `CameraScout` for offline reframing. [Examples and limits](references/motion-and-contact.md) |
+| Does the action read? | `motion-proof` for consecutive frames; `motion-scan` for bones, intersections and camera vs subject; `CameraScout` for offline reframing; `blender_beat_fit.py` for measured timing. [Examples and limits](references/motion-and-contact.md) |
 | Do two objects touch? | Check evaluated surfaces over the interaction. `track --dist-to` samples vertex pairs; even touching faces can report a gap. |
 | What's responsible for a pixel or crease? | `xray`, `ab-crop`, `surface-profile`. [Diagnostics and regression gates](references/diagnostics-and-gates.md) |
 | What changed? | Compare a fresh `style-preview` or `ab-clip` with the approved baseline. Supply cached videos already aligned. Cycles A/B uses fast settings and permits CPU fallback even at 100% scale. |
