@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Which take?</title>
+<style>
+:root{color-scheme:dark;font:16px/1.45 system-ui,sans-serif;background:#101214;color:#f0f2ee;--lime:#c2f391}
+body{margin:0 auto;max-width:1600px;padding:clamp(14px,3vw,42px)}
+header,.actions,.step{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;padding-bottom:12px;border-bottom:1px solid #35393c;color:#bcc1c1}
+#count{font:14px ui-monospace,monospace;color:var(--lime)}
+h1{font-weight:560;letter-spacing:-.035em;line-height:1.2;font-size:clamp(20px,2.5vw,31px);margin:.95em 0 .75em}
+#pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+button,input,textarea{font:inherit;color:inherit;background:#1a1d20;border-radius:6px;border:1px solid #41484c;box-sizing:border-box;padding:10px 18px}
+button{cursor:pointer;font-weight:540}
+button:hover{border-color:#c2f391}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
+button:disabled{opacity:.36;cursor:default}
+button[aria-pressed=true],#next:not(:disabled),#save{background:var(--lime);color:#122011;border-color:var(--lime)}
+#pair button{padding:0;overflow:hidden}
+#pair img{display:block;width:100%;object-fit:contain;max-height:54vh;background:#090a0b}
+#pair span{display:block;padding:9px}
+.actions{margin:16px 0}.actions input{flex:1;min-width:200px}
+.step{justify-content:space-between;margin-top:18px}
+small,p{color:#aab2b6}small{font-size:13px}
+textarea{width:100%;min-height:260px;display:block;margin-bottom:16px;font:14px/1.55 ui-monospace,monospace}
+#results{max-width:820px;margin:auto}
+@media(max-width:700px){#pair{grid-template-columns:1fr;gap:8px}#pair img{max-height:27vh}.actions{gap:8px;margin:10px 0}.actions input{flex-basis:100%}button{padding:9px 15px}small{order:3;flex-basis:100%}#pair span{padding:5px}h1{margin:13px 0}header{font-size:13px}}
+</style>
+<header><span>Studio selects &nbsp; / &nbsp; Private session</span><span id="count"></span></header>
+<main id="review">
+<h1 id="prompt"></h1>
+<div id="pair"><button data-v="0"><img alt="Take A"><span>Choose A</span></button><button data-v="1"><img alt="Take B"><span>Choose B</span></button></div>
+<div class="actions"><button data-v="tie">Tie</button><button data-v="neither">Neither</button><input id="note" maxlength="400" placeholder="Optional: what should we keep or change?" aria-label="Decision note"></div>
+<div class="step"><button id="prev">Back</button><small>Pick a take, then continue. Nothing is uploaded or saved automatically.</small><button id="next">Next</button></div>
+</main>
+<section id="results" hidden><h1>Your selections</h1><p id="consistency"></p>
+<p>Send back the saved file or paste the text. These choices are feedback for this set, not permanent preferences.</p>
+<textarea id="answers" readonly aria-label="Selections"></textarea><div class="actions"><button id="revise">Review</button><button id="save">Save selections</button></div></section>
+<script>
+const data=/*PACK*/null;
+const $=id=>document.getElementById(id);
+const choices=[...document.querySelectorAll('[data-v]')];
+let k=0;
+const votes=data.questions.map(()=>({value:null,note:''}));
+function status(){
+ const v=votes[k].value;
+ for(const b of choices)b.setAttribute("aria-pressed",String(b.dataset.v===v));
+ $('next').disabled=v===null;
+}
+function paint(){
+ $('review').hidden=false;$('results').hidden=true;
+ const q=data.questions[k];
+ $('count').textContent=(k+1)+' / '+votes.length;
+ $('prompt').textContent=q.prompt;
+ q.codes.forEach((code,i)=>choices[i].querySelector('img').src=data.images[code]);
+ $('note').value=votes[k].note;
+ $('prev').disabled=k===0;
+ $('next').textContent=k===votes.length-1?'Finish':'Next';
+ status();
+}
+function finish(){
+ const selections=data.questions.map(({id,codes,prompt},i)=>({id,prompt,choice:codes[votes[i].value]||votes[i].value,note:votes[i].note}));
+ const b=selections.find((v,i)=>i>0 && v.id===selections[0].id);
+ $('consistency').textContent='One pair was shown twice in reverse order. '+(b.choice===selections[0].choice?'Your responses agreed.':'Your responses differed. Keep that decision open.');
+ $('answers').value=JSON.stringify(selections,null,2);
+ $('count').textContent='Complete';$('review').hidden=true;$('results').hidden=false;
+}
+choices.forEach(b=>b.onclick=()=>{votes[k].value=b.dataset.v;status()});
+$('note').oninput=e=>votes[k].note=e.target.value;
+$('next').onclick=()=>{if(k<votes.length-1){++k;paint()}else finish();window.scrollTo(0,0)};
+$('prev').onclick=()=>{if(k>0){--k;paint()}};
+$('revise').onclick=paint;
+$('save').onclick=()=>{
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([$('answers').value],{type:'application/json'}));
+ a.download='selections.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+};
+paint();
+</script></html>
