@@ -16,7 +16,8 @@ Blind 1:1 native-crop reviews consistently fail two extremes:
 2. **Procedural noise blotches:** Isotropic mid-frequency noise painted over painted steel (e.g., yellow cranes) or brick-plaster blends—immediately reads as CG "leopard spots" and erases real mortar relief.
 
 Use **directional, physically anchored weathering** instead:
-- **Preserve source micro-relief:** Keep real brick mortar depth, concrete aggregate, and wood grain intact; layer patina multiplicatively rather than smearing noise over it.
+- **Preserve source micro-relief & metallic anisotropy:** Keep real brick mortar depth, concrete aggregate, wood grain, and corrugated/louvered sheet-metal slat specular intact; layer grime multiplicatively along crevices and lower splash bands rather than smearing roughness/tint globally (global orange/brown oxidation washes make painted AC housings read like clay and turn metal shutters blotchy).
+- **Break clone stamps across adjacent assets:** Never repeat the exact same stencil ID (e.g., identical crate markings) or identical mottling tile across neighboring structural bays/girders; offset world-space coordinates per bay and vary stencil plates across stacked props.
 - **Reusable geometry-driven node stack:** Combine `ShaderNodeAmbientOcclusion` (local crevice/contact darkening), `Bevel` / `Pointiness` (edge wear), a `0–0.6 m` world-Z ground splash/damp band, and very low-frequency macro variation (`~0.4–0.6 / m`) to kill tiling without creating spots.
 - **Gravity-anchored runoff streaks:** Place explicit vertical water, soot, and rust-runoff decals (`Leaking*` or custom alpha streaks) directly *beneath* roof gutters, lintels, window sills, AC brackets, and pipe clamps—never randomly on open walls.
 - **Gravity-settled contact debris:** Bank gravel, concrete chips, and wind-trapped grit strictly along barrier bases, wall curbs, and tire/crate contact seams. Never scatter debris uniformly across open floors.
