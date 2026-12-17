@@ -280,10 +280,13 @@ def fetch_ambientcg(asset_id: str, out_dir: Path, resolution: str = "1K", extrac
     if not chosen_url:
         raise RuntimeError(f"No download link found for ambientCG asset {asset_id!r}")
     target_dir = (out_dir / "ambientcg" / asset_id).resolve()
-    fname = Path(urllib.parse.urlparse(chosen_url).path).name or f"{asset_id}.zip"
+    parsed = urllib.parse.urlparse(chosen_url)
+    qs_file = (urllib.parse.parse_qs(parsed.query).get("file") or [""])[0]
+    raw_name = Path(qs_file).name if qs_file else Path(parsed.path).name
+    fname = raw_name if raw_name and "." in raw_name else f"{asset_id}.zip"
     saved, was_cached = _download_file(chosen_url, _safe_subpath(target_dir, fname))
     extracted: list[Path] = []
-    if extract and saved.suffix.lower() == ".zip":
+    if extract and (saved.suffix.lower() == ".zip" or zipfile.is_zipfile(saved)):
         maps_dir = (target_dir / "maps").resolve()
         maps_dir.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(saved, "r") as zf:

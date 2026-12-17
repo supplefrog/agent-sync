@@ -1007,7 +1007,7 @@ def test_7_assets_and_crop_check() -> None:
         if "/files/evil_asset" in url:
             return {"blend": {"1k": {"blend": {"url": "https://dl.polyhaven.org/a.blend", "include": {"../escape.png": {"url": "https://dl.polyhaven.org/x.png"}}}}}}
         if "ambientcg.com" in url:
-            return {"foundAssets": [{"assetId": "Concrete049", "downloadFolders": {"default": {"downloadFiletypeCategories": {"zip": {"downloads": [{"attribute": "1K-PNG", "downloadLink": "https://ambientcg.com/Concrete049_1K-PNG.zip"}]}}}}}]}
+            return {"foundAssets": [{"assetId": "Concrete049", "downloadFolders": {"default": {"downloadFiletypeCategories": {"zip": {"downloads": [{"attribute": "1K-PNG", "downloadLink": "https://ambientcg.com/get?file=Concrete049_1K-PNG.zip"}]}}}}}]}
         raise AssertionError(f"Unexpected URL: {url}")
 
     def _fake_dl(url: str, dest: Path, timeout: int = 60):
