@@ -66,6 +66,12 @@ class TestSignal7WebExport(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             info = web_export.bundle_viewer(Path(td), title="UnitTest", vendor_dir=None, force_cdn=True)
             html = Path(info["index_html"]).read_text(encoding="utf-8")
+            # v3 viewer invariants: planar reflection system, UV2 lightmaps, non-deprecated PCFShadowMap
+            self.assertIn("setupPlanarReflections", html)
+            self.assertIn("planarSystem", html)
+            self.assertIn("lightMap", html)
+            self.assertIn("THREE.PCFShadowMap", html)
+            self.assertNotIn("PCFSoftShadowMap", html)
             m = re.search(r'<script type="module">(.*?)</script>', html, re.S)
             self.assertIsNotNone(m, "Missing ES module script in viewer_template.html")
             js_path = Path(td) / "check.mjs"
@@ -73,8 +79,30 @@ class TestSignal7WebExport(unittest.TestCase):
             chk = subprocess.run(["node", "--check", str(js_path)], capture_output=True, text=True)
             self.assertEqual(chk.returncode, 0, chk.stderr)
 
+    def test_v3_tiling_pbr_and_material_overrides_cli_flags(self):
+        parser = web_export.build_parser()
+        args = parser.parse_args(["--blend", "in.blend", "--out", "out_dir", "--bake-lightmap"])
+        self.assertTrue(args.tiling_pbr)
+        self.assertTrue(args.merge_by_material)
+        self.assertIsNone(args.material_overrides)
+        args2 = parser.parse_args([
+            "--blend", "in.blend", "--out", "out_dir",
+            "--no-tiling-pbr", "--material-overrides", "ov.json",
+        ])
+        self.assertFalse(args2.tiling_pbr)
+        self.assertEqual(args2.material_overrides, "ov.json")
+
 
 class TestSignal8MotionShot(unittest.TestCase):
+    def test_v2_presets_and_anchored_cable_support(self):
+        self.assertIn("check", motion_shot.PRESETS)
+        self.assertIn("final", motion_shot.PRESETS)
+        self.assertEqual(motion_shot.PRESETS["check"]["engine"], "EEVEE")
+        self.assertEqual(motion_shot.PRESETS["check"]["res"], "960x540")
+        self.assertLessEqual(motion_shot.PRESETS["check"]["samples"], 16)
+        inj = (SCRIPTS_DIR / "motion_shot" / "motion_inject_blender.py").read_text(encoding="utf-8")
+        self.assertIn("_MOT_AnchoredCable", inj)
+
     def test_synthesize_and_optical_flow_recovery(self):
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)

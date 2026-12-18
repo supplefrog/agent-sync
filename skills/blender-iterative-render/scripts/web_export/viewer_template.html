@@ -342,6 +342,8 @@ __IMPORT_MAP__
         <span class="hud-k">Textures</span><span class="hud-v" id="hud-tex">--</span>
         <span class="hud-k">Camera</span><span class="hud-v" id="hud-cam">--</span>
         <span class="hud-k">ToneMap</span><span class="hud-v" id="hud-tm">AgX</span>
+        <span class="hud-k">Planar Refl</span><span class="hud-v" id="hud-refl">ON</span>
+        <span class="hud-k">GI Lightmaps</span><span class="hud-v" id="hud-lm">0</span>
         <span class="hud-k">Bloom</span><span class="hud-v" id="hud-bloom">OFF</span>
       </div>
     </div>
@@ -350,7 +352,8 @@ __IMPORT_MAP__
       <button class="btn active" id="btn-hero" title="Snap to CAM_Hero (1)"><span class="kbd">1</span>Hero</button>
       <button class="btn" id="btn-alt" title="Snap to CAM_Alt (2)"><span class="kbd">2</span>Alt</button>
       <button class="btn" id="btn-walk" title="Toggle Free Walkthrough / Orbit (3)"><span class="kbd">3</span>Walk</button>
-      <button class="btn" id="btn-bloom" title="Toggle UnrealBloom Halation (B)"><span class="kbd">B</span>Bloom</button>
+      <button class="btn active" id="btn-refl" title="Toggle Planar Wet-Road Reflections (R)"><span class="kbd">R</span>Refl</button>
+      <button class="btn" id="btn-bloom" title="Toggle Subtle Emitter Bloom (B)"><span class="kbd">B</span>Bloom</button>
       <button class="btn" id="btn-tm" title="Toggle AgX / ACESFilmic (T)"><span class="kbd">T</span>AgX</button>
       <button class="btn" id="btn-wipe" title="Split-Wipe vs Cycles Reference (W)"><span class="kbd">W</span>Ref Wipe</button>
       <button class="btn" id="btn-hud" title="Toggle HUD (H)"><span class="kbd">H</span>HUD</button>
@@ -396,11 +399,14 @@ __IMPORT_MAP__
     const hudTex = document.getElementById('hud-tex');
     const hudCam = document.getElementById('hud-cam');
     const hudTm = document.getElementById('hud-tm');
+    const hudRefl = document.getElementById('hud-refl');
+    const hudLm = document.getElementById('hud-lm');
     const hudBloom = document.getElementById('hud-bloom');
 
     const btnHero = document.getElementById('btn-hero');
     const btnAlt = document.getElementById('btn-alt');
     const btnWalk = document.getElementById('btn-walk');
+    const btnRefl = document.getElementById('btn-refl');
     const btnBloom = document.getElementById('btn-bloom');
     const btnTm = document.getElementById('btn-tm');
     const btnWipe = document.getElementById('btn-wipe');
@@ -439,7 +445,7 @@ __IMPORT_MAP__
     renderer.toneMapping = THREE.AgXToneMapping;
     renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x101318);
@@ -458,7 +464,7 @@ __IMPORT_MAP__
     controls.maxDistance = 500;
     controls.screenSpacePanning = true;
 
-    // Post-processing pipeline (HalfFloat MSAA -> RenderPass -> UnrealBloomPass -> OutputPass)
+    // Post-processing pipeline (HalfFloat MSAA -> RenderPass -> Subtle Emitter-Only Bloom -> OutputPass)
     const rt = new THREE.WebGLRenderTarget(
       Math.max(1, stage.clientWidth),
       Math.max(1, stage.clientHeight),
@@ -469,11 +475,12 @@ __IMPORT_MAP__
     );
     const composer = new EffectComposer(renderer, rt);
     const renderPass = new RenderPass(scene, camera);
+    // High threshold (> 1.15) keeps bloom strictly on physical emitters & reflections — ZERO wash on diffuse surfaces!
     const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, stage.clientWidth), Math.max(1, stage.clientHeight)),
-      0.18,
-      0.42,
-      1.05
+      0.15,
+      0.36,
+      1.20
     );
     const outputPass = new OutputPass();
     composer.addPass(renderPass);
@@ -488,6 +495,7 @@ __IMPORT_MAP__
       activeCamName: 'Orbit',
       activePose: null,
       walkMode: false,
+      planarReflEnabled: true,
       bloomEnabled: false,
       toneMappingName: 'AgX',
       wipeEnabled: false,
@@ -503,6 +511,145 @@ __IMPORT_MAP__
       hasRefRender: false,
       lockedAspect: null,
       defaultFog: null,
+      lightmapCount: 0,
+    };
+
+    // Real-Time Half-Res HDR Planar Wet-Road Reflection System (oblique near-plane clip + roughness/puddle/Fresnel modulation)
+    const planarSystem = {
+      active: false,
+      planeY: 0.0,
+      renderTarget: null,
+      virtualCamera: new THREE.PerspectiveCamera(),
+      textureMatrix: new THREE.Matrix4(),
+      reflectorMeshes: [],
+      shaderUniformSets: [],
+      _biasMatrix: new THREE.Matrix4().set(
+        0.5, 0.0, 0.0, 0.5,
+        0.0, 0.5, 0.0, 0.5,
+        0.0, 0.0, 0.5, 0.5,
+        0.0, 0.0, 0.0, 1.0
+      ),
+      _normal: new THREE.Vector3(0, 1, 0),
+      _planePos: new THREE.Vector3(),
+      _camPos: new THREE.Vector3(),
+      _camQuat: new THREE.Quaternion(),
+      _view: new THREE.Vector3(),
+      _lookAt: new THREE.Vector3(),
+      _up: new THREE.Vector3(),
+      _target: new THREE.Vector3(),
+      _rotMat: new THREE.Matrix4(),
+      _clipPlane: new THREE.Plane(),
+      _clipVec: new THREE.Vector4(),
+      _q: new THREE.Vector4(),
+      ensureRenderTarget(viewW, viewH) {
+        const rw = Math.max(256, Math.min(1024, Math.round(viewW * 0.5)));
+        const rh = Math.max(256, Math.min(1024, Math.round(viewH * 0.5)));
+        if (!this.renderTarget) {
+          this.renderTarget = new THREE.WebGLRenderTarget(rw, rh, {
+            type: THREE.HalfFloatType,
+            minFilter: THREE.LinearFilter,
+            magFilter: THREE.LinearFilter,
+            generateMipmaps: false,
+            depthBuffer: true,
+          });
+        } else if (this.renderTarget.width !== rw || this.renderTarget.height !== rh) {
+          this.renderTarget.setSize(rw, rh);
+        }
+      },
+      setEnabled(enabled) {
+        for (const u of this.shaderUniformSets) {
+          u.uPlanarEnabled.value = enabled && this.active ? 1.0 : 0.0;
+        }
+      },
+      render() {
+        if (!this.active || !state.planarReflEnabled || !this.renderTarget || this.reflectorMeshes.length === 0) {
+          return;
+        }
+        camera.updateMatrixWorld();
+        this._camPos.setFromMatrixPosition(camera.matrixWorld);
+        if (this._camPos.y <= this.planeY + 0.03) {
+          for (const u of this.shaderUniformSets) u.uPlanarEnabled.value = 0.0;
+          return;
+        }
+        for (const u of this.shaderUniformSets) u.uPlanarEnabled.value = 1.0;
+
+        this._planePos.set(0, this.planeY, 0);
+        this._normal.set(0, 1, 0);
+
+        // Mirror camera position across horizontal plane y = planeY
+        this._view.subVectors(this._planePos, this._camPos);
+        this._view.reflect(this._normal).negate().add(this._planePos);
+
+        // Mirror camera lookAt target across plane y = planeY
+        this._rotMat.extractRotation(camera.matrixWorld);
+        this._lookAt.set(0, 0, -1).applyMatrix4(this._rotMat).add(this._camPos);
+        this._target.subVectors(this._planePos, this._lookAt);
+        this._target.reflect(this._normal).negate().add(this._planePos);
+
+        // Preserve right-handedness via reflected+negated camera up vector (identical to Reflector.js)
+        this._up.set(0, 1, 0).applyMatrix4(this._rotMat).reflect(this._normal).negate();
+
+        const vc = this.virtualCamera;
+        vc.position.copy(this._view);
+        vc.up.copy(this._up);
+        vc.lookAt(this._target);
+        vc.fov = camera.fov;
+        vc.aspect = camera.aspect;
+        vc.near = camera.near;
+        vc.far = camera.far;
+        vc.updateMatrixWorld();
+        vc.projectionMatrix.copy(camera.projectionMatrix);
+
+        // Build texture projection matrix BEFORE oblique near-plane modification
+        this.textureMatrix.copy(this._biasMatrix);
+        this.textureMatrix.multiply(vc.projectionMatrix);
+        this.textureMatrix.multiply(vc.matrixWorldInverse);
+
+        // Eric Lengyel oblique view frustum near-plane clipping (clips geometry below y = planeY)
+        this._clipPlane.setFromNormalAndCoplanarPoint(this._normal, this._planePos);
+        this._clipPlane.applyMatrix4(vc.matrixWorldInverse);
+        const clip = this._clipVec.set(
+          this._clipPlane.normal.x,
+          this._clipPlane.normal.y,
+          this._clipPlane.normal.z,
+          this._clipPlane.constant
+        );
+        const proj = vc.projectionMatrix;
+        const e = proj.elements;
+        this._q.x = (Math.sign(clip.x) + e[8]) / e[0];
+        this._q.y = (Math.sign(clip.y) + e[9]) / e[5];
+        this._q.z = -1.0;
+        this._q.w = (1.0 + e[10]) / e[14];
+        const denom = clip.dot(this._q);
+        if (Math.abs(denom) > 1e-6) {
+          clip.multiplyScalar(2.0 / denom);
+          e[2] = clip.x;
+          e[6] = clip.y;
+          e[10] = clip.z + 1.0 - 0.003;
+          e[14] = clip.w;
+        }
+
+        // Hide reflector floor(s) during reflection pass to prevent self-reflection
+        const prevVis = this.reflectorMeshes.map((m) => m.visible);
+        for (const m of this.reflectorMeshes) m.visible = false;
+
+        const prevRT = renderer.getRenderTarget();
+        const prevXr = renderer.xr.enabled;
+        const prevShadowAuto = renderer.shadowMap.autoUpdate;
+        renderer.xr.enabled = false;
+        renderer.shadowMap.autoUpdate = false;
+        renderer.setRenderTarget(this.renderTarget);
+        renderer.state.buffers.depth.setMask(true);
+        if (renderer.autoClear === false) renderer.clear();
+        renderer.render(scene, vc);
+        renderer.xr.enabled = prevXr;
+        renderer.shadowMap.autoUpdate = prevShadowAuto;
+        renderer.setRenderTarget(prevRT);
+
+        for (let i = 0; i < this.reflectorMeshes.length; i++) {
+          this.reflectorMeshes[i].visible = prevVis[i];
+        }
+      },
     };
 
     function applyCameraShift(pose) {
@@ -609,6 +756,20 @@ __IMPORT_MAP__
       btnBloom.classList.toggle('active', enabled);
     }
 
+    function setPlanarRefl(enabled) {
+      state.planarReflEnabled = enabled;
+      planarSystem.setEnabled(enabled);
+      if (!planarSystem.active) {
+        hudRefl.textContent = 'N/A';
+        btnRefl.classList.remove('active');
+        btnRefl.disabled = true;
+      } else {
+        hudRefl.textContent = enabled ? 'ON' : 'OFF';
+        btnRefl.classList.toggle('active', enabled);
+        btnRefl.disabled = false;
+      }
+    }
+
     function setWipeRatio(r) {
       state.wipeRatio = Math.max(0.02, Math.min(0.98, r));
       const pct = (state.wipeRatio * 100).toFixed(2);
@@ -654,6 +815,9 @@ __IMPORT_MAP__
       camera.updateProjectionMatrix();
       composer.setSize(w, h);
       bloomPass.setSize(w, h);
+      if (planarSystem.active) {
+        planarSystem.ensureRenderTarget(w, h);
+      }
     }
 
     function setWipeEnabled(enabled) {
@@ -736,6 +900,11 @@ __IMPORT_MAP__
       if (state.walkMode) exitWalkMode(true);
       else enterWalkMode();
     });
+    btnRefl.addEventListener('click', () => {
+      if (!planarSystem.active) return;
+      setPlanarRefl(!state.planarReflEnabled);
+      showToast(`Planar Wet Reflections: ${state.planarReflEnabled ? 'ON' : 'OFF'}`);
+    });
     btnBloom.addEventListener('click', () => setBloom(!state.bloomEnabled));
     btnTm.addEventListener('click', () => {
       setToneMapping(state.toneMappingName === 'AgX' ? 'ACESFilmic' : 'AgX');
@@ -785,7 +954,12 @@ __IMPORT_MAP__
           showToast(`Atmospheric Haze: ${scene.fog ? 'ON' : 'OFF'}`);
         }
       } else if (code === 'KeyR') {
-        if (state.activePose) snapToCamera(state.activePose, state.activeCamName);
+        if (planarSystem.active) {
+          setPlanarRefl(!state.planarReflEnabled);
+          showToast(`Planar Wet Reflections: ${state.planarReflEnabled ? 'ON' : 'OFF'}`);
+        } else if (state.activePose) {
+          snapToCamera(state.activePose, state.activeCamName);
+        }
       }
     });
 
@@ -818,6 +992,9 @@ __IMPORT_MAP__
       state.moveSpeed = Math.max(1.8, Math.min(12.0, Math.min(heroRadius, 28.0) * 0.35));
 
       const shadowExtent = Math.max(5.5, Math.min(26.0, heroRadius * 1.15));
+      const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
+      const decalPattern = /(roadline|road_line|transfer|decal|warning|stripe|stencil|manhole|screen)/i;
+      const maskPattern = /(fence|wire|chainlink|grate|foliage|leaf|grille|barbed)/i;
       let primaryDirLight = null;
 
       gltfRoot.traverse((obj) => {
@@ -829,10 +1006,38 @@ __IMPORT_MAP__
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
           for (const mat of mats) {
             if (!mat) continue;
-            if (mat.aoMap) {
-              mat.aoMapIntensity = 1.0;
+            // Enable 8x anisotropic filtering on all PBR textures for razor-sharp grazing roads & brick walls!
+            for (const tk of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap']) {
+              if (mat[tk]) {
+                mat[tk].anisotropy = maxAniso;
+              }
             }
-            if (!mat.transparent) {
+            if (mat.aoMap) {
+              mat.aoMapIntensity = 0.90;
+            }
+            const webAlpha = mat.userData?.web_alpha_mode || null;
+            const mName = `${obj.name || ''} ${mat.name || ''}`;
+            if (webAlpha === 'MASK' || (mat.alphaTest && mat.alphaTest > 0) || (mat.transparent && maskPattern.test(mName))) {
+              mat.alphaTest = mat.alphaTest > 0 ? mat.alphaTest : 0.35;
+              mat.transparent = false;
+              mat.depthWrite = true;
+              mat.side = THREE.DoubleSide;
+            } else if (webAlpha === 'DECAL' || (mat.transparent && decalPattern.test(mName))) {
+              mat.transparent = true;
+              mat.depthWrite = false;
+              mat.side = THREE.DoubleSide;
+              mat.polygonOffset = true;
+              mat.polygonOffsetFactor = -2;
+              mat.polygonOffsetUnits = -2;
+              obj.castShadow = false;
+              obj.renderOrder = 2;
+            } else if (webAlpha === 'GLASS' || mat.transparent) {
+              mat.transparent = true;
+              mat.depthWrite = false;
+              mat.side = THREE.DoubleSide;
+              obj.castShadow = false;
+              obj.renderOrder = 3;
+            } else {
               mat.depthWrite = true;
             }
           }
@@ -897,12 +1102,17 @@ __IMPORT_MAP__
 
     async function applyExternalLightmaps(gltfRoot, meta) {
       const lmList = meta?.lightmaps;
-      if (!Array.isArray(lmList) || lmList.length === 0) return;
+      if (!Array.isArray(lmList) || lmList.length === 0) {
+        hudLm.textContent = '0';
+        return;
+      }
 
       const byMat = new Map();
       const byObj = new Map();
+      let hasDiffuseFull = false;
       for (const entry of lmList) {
         if (!entry.file) continue;
+        if (entry.mode === 'diffuse' || entry.mode === 'combined') hasDiffuseFull = true;
         if (entry.material) byMat.set(entry.material, entry);
         if (entry.object) byObj.set(entry.object, entry);
       }
@@ -921,23 +1131,197 @@ __IMPORT_MAP__
       };
 
       const tasks = [];
+      let boundCount = 0;
       gltfRoot.traverse((obj) => {
         if (!obj.isMesh) return;
+        const hasUv1 = Boolean(obj.geometry?.attributes?.uv1);
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const mat of mats) {
           if (!mat) continue;
           const entry = byMat.get(mat.name) || byObj.get(obj.name);
           if (!entry) continue;
+          const uvCh = (typeof entry.uv_channel === 'number' ? entry.uv_channel : 1);
+          const safeCh = (uvCh === 1 && !hasUv1) ? 0 : uvCh;
           tasks.push(
-            loadTex(entry.file, entry.uv_channel ?? 1).then((tex) => {
+            loadTex(entry.file, safeCh).then((tex) => {
               mat.lightMap = tex;
-              mat.lightMapIntensity = entry.intensity ?? 0.85;
+              mat.lightMapIntensity = typeof entry.intensity === 'number' ? entry.intensity : 1.65;
+              // Prevent double-darkening crevices when both Cycles GI lightmap + AO are present
+              if (mat.aoMap) {
+                mat.aoMapIntensity = 0.45;
+              }
               mat.needsUpdate = true;
+              boundCount += 1;
             }).catch((err) => console.warn('Lightmap load skipped:', entry.file, err))
           );
         }
       });
       await Promise.all(tasks);
+      state.lightmapCount = boundCount;
+      hudLm.textContent = String(boundCount);
+      // Calibrate hemisphere diffuse IBL so baked Cycles GI shadows & alley contrast stay rich & crisp
+      if (boundCount > 0 && scene.environment) {
+        scene.environmentIntensity *= hasDiffuseFull ? 0.62 : 0.78;
+      }
+    }
+
+    async function setupPlanarReflections(gltfRoot, meta) {
+      const specs = Array.isArray(meta?.planar_reflectors) ? meta.planar_reflectors : [];
+      const specByObj = new Map();
+      const specByMat = new Map();
+      for (const sp of specs) {
+        if (sp.object) specByObj.set(sp.object, sp);
+        if (sp.material) specByMat.set(sp.material, sp);
+      }
+
+      const floorFallbackRx = /(court|asphalt|wearing|wet_aggregate|floor_displaced)/i;
+      const targets = [];
+      gltfRoot.traverse((obj) => {
+        if (!obj.isMesh) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (!mat || !mat.isMeshStandardMaterial || mat.transparent) continue;
+          const sp = specByObj.get(obj.name) || specByMat.get(mat.name);
+          if (sp) {
+            targets.push({ obj, mat, spec: sp });
+          } else if (specs.length === 0 && floorFallbackRx.test(`${obj.name} ${mat.name}`)) {
+            const box = new THREE.Box3().setFromObject(obj);
+            targets.push({
+              obj,
+              mat,
+              spec: { plane_y: box.max.y, puddle_map: null, puddle_uv_channel: 0, strength: 0.72 },
+            });
+          }
+        }
+      });
+
+      if (targets.length === 0) {
+        planarSystem.active = false;
+        setPlanarRefl(false);
+        return;
+      }
+
+      planarSystem.active = true;
+      planarSystem.planeY = typeof targets[0].spec.plane_y === 'number' ? targets[0].spec.plane_y : 0.0;
+      planarSystem.ensureRenderTarget(stage.clientWidth, stage.clientHeight);
+
+      const texLoader = new THREE.TextureLoader();
+      const puddleCache = new Map();
+      const loadPuddle = async (file) => {
+        if (!file) return null;
+        if (puddleCache.has(file)) return puddleCache.get(file);
+        try {
+          const tex = await texLoader.loadAsync(`./${file}`);
+          tex.flipY = false;
+          tex.colorSpace = THREE.NoColorSpace;
+          tex.minFilter = THREE.LinearFilter;
+          tex.magFilter = THREE.LinearFilter;
+          puddleCache.set(file, tex);
+          return tex;
+        } catch (err) {
+          console.warn('Puddle map load skipped:', file, err);
+          return null;
+        }
+      };
+
+      const dummyTex = new THREE.DataTexture(new Uint8Array([180, 180, 180, 255]), 1, 1);
+      dummyTex.needsUpdate = true;
+
+      for (const { obj, mat, spec } of targets) {
+        if (!planarSystem.reflectorMeshes.includes(obj)) {
+          planarSystem.reflectorMeshes.push(obj);
+        }
+        const puddleTex = await loadPuddle(spec.puddle_map);
+        const uniforms = {
+          uPlanarMap: { value: planarSystem.renderTarget.texture },
+          uPlanarMatrix: { value: planarSystem.textureMatrix },
+          uPlanarStrength: { value: typeof spec.strength === 'number' ? spec.strength : 0.85 },
+          uPlanarEnabled: { value: state.planarReflEnabled ? 1.0 : 0.0 },
+          uPuddleMap: { value: puddleTex || dummyTex },
+          uHasPuddleMap: { value: puddleTex ? 1.0 : 0.0 },
+        };
+        planarSystem.shaderUniformSets.push(uniforms);
+
+        const prevCompile = mat.onBeforeCompile;
+        mat.onBeforeCompile = (shader, rdr) => {
+          if (prevCompile) prevCompile(shader, rdr);
+          Object.assign(shader.uniforms, uniforms);
+
+          shader.vertexShader = shader.vertexShader
+            .replace(
+              '#include <common>',
+              `#include <common>
+uniform mat4 uPlanarMatrix;
+varying vec4 vPlanarCoord;
+varying vec2 vPuddleUv;`
+            )
+            .replace(
+              '#include <worldpos_vertex>',
+              `#include <worldpos_vertex>
+vec4 planarWp = vec4( transformed, 1.0 );
+#ifdef USE_INSTANCING
+  planarWp = instanceMatrix * planarWp;
+#endif
+planarWp = modelMatrix * planarWp;
+vPlanarCoord = uPlanarMatrix * planarWp;
+#ifdef USE_UV1
+  vPuddleUv = uv1;
+#else
+  vPuddleUv = uv;
+#endif`
+            );
+
+          shader.fragmentShader = shader.fragmentShader
+            .replace(
+              '#include <common>',
+              `#include <common>
+uniform sampler2D uPlanarMap;
+uniform float uPlanarStrength;
+uniform float uPlanarEnabled;
+uniform sampler2D uPuddleMap;
+uniform float uHasPuddleMap;
+varying vec4 vPlanarCoord;
+varying vec2 vPuddleUv;`
+            )
+            .replace(
+              '#include <roughnessmap_fragment>',
+              `#include <roughnessmap_fragment>
+if ( uHasPuddleMap > 0.5 ) {
+  float puddleRough = texture2D( uPuddleMap, vPuddleUv ).r;
+  float wetness = smoothstep( 0.58, 0.14, puddleRough );
+  // Physically darken wet porous tarmac while preserving crisp UV0 aggregate detail
+  diffuseColor.rgb *= mix( 1.0, 0.56, wetness );
+  roughnessFactor = mix( roughnessFactor, clamp( puddleRough, 0.04, 0.92 ), 0.80 );
+}`
+            )
+            .replace(
+              '#include <lights_fragment_end>',
+              `#include <lights_fragment_end>
+if ( uPlanarEnabled > 0.5 && vPlanarCoord.w > 0.001 ) {
+  vec2 reflUv = vPlanarCoord.xy / vPlanarCoord.w;
+  vec2 nPerturb = vec2( geometryNormal.x, geometryNormal.z ) * mix( 0.005, 0.028, roughnessFactor );
+  vec2 sampleUv = clamp( reflUv + nPerturb, vec2( 0.002 ), vec2( 0.998 ) );
+  float blurR = smoothstep( 0.05, 0.45, roughnessFactor ) * 0.006;
+  vec3 planarCol = texture2D( uPlanarMap, sampleUv ).rgb;
+  if ( blurR > 0.0005 ) {
+    planarCol = planarCol * 0.40
+      + texture2D( uPlanarMap, clamp( sampleUv + vec2( blurR, 0.0 ), vec2( 0.002 ), vec2( 0.998 ) ) ).rgb * 0.15
+      + texture2D( uPlanarMap, clamp( sampleUv - vec2( blurR, 0.0 ), vec2( 0.002 ), vec2( 0.998 ) ) ).rgb * 0.15
+      + texture2D( uPlanarMap, clamp( sampleUv + vec2( 0.0, blurR ), vec2( 0.002 ), vec2( 0.998 ) ) ).rgb * 0.15
+      + texture2D( uPlanarMap, clamp( sampleUv - vec2( 0.0, blurR ), vec2( 0.002 ), vec2( 0.998 ) ) ).rgb * 0.15;
+  }
+  float dotNV = saturate( dot( geometryNormal, geometryViewDir ) );
+  float fresnel = 0.04 + 0.96 * pow( 1.0 - dotNV, 4.0 );
+  float wetMask = smoothstep( 0.56, 0.06, roughnessFactor );
+  float reflWeight = saturate( wetMask * mix( 0.25, 1.0, fresnel ) * uPlanarStrength );
+  reflectedLight.indirectSpecular = mix( reflectedLight.indirectSpecular, planarCol * mix( 0.38, 1.0, fresnel ), reflWeight );
+}`
+            );
+        };
+        mat.customProgramCacheKey = () => `planar_wet_refl_${puddleTex ? 'puddle' : 'rough'}`;
+        mat.needsUpdate = true;
+      }
+      setPlanarRefl(state.planarReflEnabled);
     }
 
     async function setupEnvironment(meta) {
@@ -1011,12 +1395,12 @@ __IMPORT_MAP__
           hudScene.textContent = meta.scene_name;
         }
 
-        // Color management parity from Blender
+        // Color management parity from Blender — restrained neutral/mellow AgX exposure, ZERO artificial warm wash
         const cm = meta.color_management || {};
         const useAgx = !cm.view_transform || String(cm.view_transform).toLowerCase().includes('agx');
         setToneMapping(useAgx ? 'AgX' : 'ACESFilmic');
         const ev = typeof cm.exposure === 'number' ? cm.exposure : 0.0;
-        const lookScale = String(cm.look || '').toLowerCase().includes('high contrast') ? 0.88 : 1.0;
+        const lookScale = String(cm.look || '').toLowerCase().includes('high contrast') ? 0.88 : 0.94;
         renderer.toneMappingExposure = Math.pow(2.0, Math.max(-6, Math.min(6, ev))) * lookScale;
 
         // Optional Cycles Reference Split-Wipe
@@ -1058,6 +1442,7 @@ __IMPORT_MAP__
         scene.add(gltf.scene);
         setupLightingAndShadows(gltf.scene, meta);
         await applyExternalLightmaps(gltf.scene, meta);
+        await setupPlanarReflections(gltf.scene, meta);
 
         // Snap to exact CAM_Hero on load
         if (meta.cameras?.hero) {
@@ -1138,6 +1523,7 @@ __IMPORT_MAP__
       prevTime = now;
 
       updateNavigation(dt);
+      planarSystem.render();
 
       if (state.bloomEnabled) {
         composer.render();
