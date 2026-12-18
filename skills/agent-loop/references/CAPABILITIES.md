@@ -10,10 +10,14 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 | Domain | Probe ID | Measured | TTL | Winning Arm | Actionable Routing Rule |
 | --- | --- | --- | --- | --- | --- |
 | 3d-asset-synthesis | `probe_2026_12_3d_multiview_pbr_synth` | 2026-12-18 | 90d | ChatGPT Images / GPT Images 2.5 | Default to ChatGPT Images / GPT Images 2.5 (via signed-in T3 side browser) for 3D multi-view references and gritty orthographic PBR plates; fall back to Nano Banana 3 only when user-approved or ChatGPT is unavailable/gated. |
+| 3d-gaussian-splatting | `probe_2026_12_3dgs_mesh_hybrid_and_multiview` | 2026-12-18 | 60d | @sparkjsdev/spark 2.4.0 + .spz Mesh+3DGS Hybrid | Use @sparkjsdev/spark (>=2.4.0) with .spz compression for Three.js Mesh+3DGS hybrids (ideal for distant skylines/backdrops with PBR foreground meshes); set HF_TOKEN before calling zero-a10g Spaces (HunyuanWorld-Mirror, Depth-Anything-3, VGGT-Omega, FLUX.2-klein-relight-brush, LBM_relighting), or use apple/ml-sharp and IC-Light v1 locally on 6 GB VRAM. |
 | web-3d-rendering | `probe_2026_12_browser_3d_webgl2_architecture` | 2026-12-18 | 90d | v3 Tiling UV0 2K PBR + UV2 Cycles GI + Planar HDR | Export complex architectural/industrial WebGL2 scenes using tiling 2K UV0 PBR + 8x anisotropy + baked UV2 Cycles GI lightmaps + half-res HDR planar wet reflections; never collapse multi-meter architecture into unique 128-512 px Smart-UV bakes. |
+| 3d-lighting-lookdev | `probe_2026_12_cinematography_lightgroup_relight` | 2026-12-18 | 90d | lever8 Physical Dusk Key-to-Fill + 6 Cycles Lightgroups | Eliminate broad studio fill area lights in outdoor scenes; drive shadows from sky dome + tight-angle sun (<=1 deg) + inverse-square practicals assigned to Cycles Lightgroups so 50+ lighting balances evaluate in <0.4s with zero re-renders. |
 | color-grading-optics | `probe_2026_12_color_grade_restraint` | 2026-12-18 | 90d | final_v7 Neutral --no-warm-shift + GPT-2.5 PBR | Fix material albedos and scene lighting ratio first, then finish with neutral --no-warm-shift tone/optics (calibration.split = 0); never mask pale or mismatched assets with global shadow warm-split band-aids. |
 | multi-agent-orchestration | `probe_2026_12_model_role_split_architecture` | 2026-12-18 | 90d | GPT-6.3 Astra (Craft) + Blind Claude Opus 5.5 (xhigh Audit) + Expert Inversion | Route 2D/3D craft to GPT-6.3 Astra (pi), audit actual anonymized outputs via fresh-context blind Claude Opus 5.5 (claudeAgent, xhigh) with Blocking vs Nits split, and steer via Coordinator Expert Inversion; never let a builder self-certify consequential work. |
+| 3d-procedural-dressing | `probe_2026_12_procedural_content_density_story_dress` | 2026-12-18 | 90d | blender_story_dress.py (Unified BVH Wind-Trap Clutter + Snapped Cables + Overhang Runoff) | Run blender_story_dress.py (--passes corner-clutter,cables,runoff --camera-frustum) after base kitbash/physics to auto-populate concave wind-trap micro-clutter, surface-snapped cables with wall clips, and overhang-raycast rain/rust streaks in <20s instead of manual hand-placing. |
 | 3d-video-rendering | `probe_2026_12_video_temporal_stability_rtx3060` | 2026-12-18 | 90d | Vulkan EEVEE Next (32-48 spp + Raytracing) | Use Vulkan EEVEE Next (32-48 spp, 512 MiB shadow pool, raytracing on) for animated shots and fast inner-loop lookdev checks on 6 GB GPUs; reserve Cycles OIDN (64+ spp) for hero stills and UV2 GI lightmap baking; never ship low-sample (16 spp) Cycles OptiX video. |
+| web-3d-rendering | `probe_2026_12_webgpu_tsl_vs_webgl2` | 2026-12-18 | 90d | WebGPURenderer + TSL (SSR + GTAO + Bloom + GPU Atmo + HRTF Audio) | Target Three.js WebGPURenderer + TSL (with automatic WebGL2 fallback) when full-scene SSR, GTAO, GPU particles, and fast WGSL cold-start matter; keep WebGL2 planar reflection viewer when maximum universal browser compatibility is required. |
 
 ## Detailed Empirical Benchmarks
 
@@ -45,6 +49,33 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 - `slice-lab/step-lab/track1_img_bench/nanobanana3/plates/`
 - `slice-lab/step-lab/track1_img_bench/nanobanana3/pbr/`
 
+### Mesh + 3DGS Hybrid (@sparkjsdev/spark 2.4.0 + .spz) & Dec 2026 Multi-View/Neural Relight Endpoints (`probe_2026_12_3dgs_mesh_hybrid_and_multiview`)
+
+- **Domain:** `3d-gaussian-splatting` | **Measured:** `2026-12-18` | **TTL:** `60` days
+- **Environment:** Three.js 0.187.0 + @sparkjsdev/spark 2.4.0 + spz-js 1.2.5 in Chrome 1280x720 (RTX 3060 6 GB) + live HuggingFace Spaces API probe via gradio_client 2.7.2.
+- **Question:** Which Three.js 3DGS stack delivers true Z-buffer mesh interpenetration and compression, and which 2026 multi-view/neural-relight Spaces actually run live?
+- **Routing Rule:** Use @sparkjsdev/spark (>=2.4.0) with .spz compression for Three.js Mesh+3DGS hybrids (ideal for distant skylines/backdrops with PBR foreground meshes); set HF_TOKEN before calling zero-a10g Spaces (HunyuanWorld-Mirror, Depth-Anything-3, VGGT-Omega, FLUX.2-klein-relight-brush, LBM_relighting), or use apple/ml-sharp and IC-Light v1 locally on 6 GB VRAM.
+- **Measured Verdict:** Spark 2.4.0 ran 399,741 .spz splats (4.96x smaller than .ply) in 1 draw call at 144 FPS; hybrid mode swapped 2.03M Far_* skyline tris for 0.16 MB .spz (-59.8% PBR tris, 196->170 calls, 113->144 FPS) with verified bi-directional hardware Z-buffer occlusion.
+
+| Arm | Role | Key Measured Metrics | Summary |
+| --- | --- | --- | --- |
+| @sparkjsdev/spark 2.4.0 + .spz Mesh+3DGS Hybrid | **winner** | `hybrid_hero_fps=144`, `hybrid_alt_fps=144`, `splat_only_fps=144`, `splat_only_draw_calls=1`, `pbr_tris_reduction_pct=59.8`, `spz_compression_ratio=4.96`, `console_errors=0` | Offline single ESM bundle with inlined WASM sort worker, native Z-depth occlusion against PBR meshes, and 5-6x .spz payload reduction. |
+| @mkkellogg/gaussian-splats-3d 0.4.7 / Pure PBR Skyline | baseline | `mesh_only_fps=113`, `mesh_only_draw_calls=196`, `mesh_only_tris=3395608` | Pure PBR skyline costs 2.03M extra triangles (113 vs 144 FPS); mkkellogg renderer is ~23 months unmaintained. |
+
+**Failure Boundaries:**
+- **@sparkjsdev/spark 2.4.0 + .spz Mesh+3DGS Hybrid:** 2-view depth-unprojected splats shine for distant/hazed skyline backdrops, but close-up hero props still need clean PBR meshes or full multi-view optimization; mask spark.visible=false during planar reflection sub-passes and set spark.renderOrder=10.
+- **@sparkjsdev/spark 2.4.0 + .spz Mesh+3DGS Hybrid:** All live HF zero-a10g Spaces (HunyuanWorld-Mirror, Depth-Anything-3, FLUX.2-klein-relight-brush, LBM_relighting) enforce 0s anonymous quota without HF_TOKEN; NVIDIA DiffusionRenderer (24-80 GB) and RGB2X (PAUSED) are unavailable on 6 GB local.
+- **@mkkellogg/gaussian-splats-3d 0.4.7 / Pure PBR Skyline:** Poly-heavy far skylines burn millions of triangles and draw calls; mkkellogg package lacks .spz and Three.js 0.187 support.
+
+**Verified Artifacts:**
+- `slice-lab/frontiers/a1_3dgs_world/frontier_a1_a3_a5_radar.md`
+- `slice-lab/frontiers/a1_3dgs_world/radar.json`
+- `slice-lab/frontiers/a1_3dgs_world/hybrid_capture_metrics.json`
+- `slice-lab/frontiers/a1_3dgs_world/hybrid_hero.png`
+- `slice-lab/frontiers/a1_3dgs_world/hybrid_splat_only.png`
+- `slice-lab/frontiers/a1_3dgs_world/hybrid_alt.png`
+- `slice-lab/frontiers/a1_3dgs_world/hybrid_mesh_only.png`
+
 ### Browser 3D Fidelity & Throughput: Tiling UV0 PBR + UV2 GI + Planar HDR (v3) vs Unique Smart-UV Baking (v2) (`probe_2026_12_browser_3d_webgl2_architecture`)
 
 - **Domain:** `web-3d-rendering` | **Measured:** `2026-12-18` | **TTL:** `90` days
@@ -72,6 +103,31 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 - `slice-lab/step-lab/lever7_web_export/bay04_web_v2/scene.glb`
 - `slice-lab/step-lab/lever7_web_export/bay04_web_v2_webgl2.png`
 - `slice-lab/step-lab/lever7_web_export/bay04_web_v2_alt_webgl2.png`
+
+### Cinematography Key-to-Fill Overhaul & Sub-Second Multi-Lightgroup Relighting (v8 vs v7) (`probe_2026_12_cinematography_lightgroup_relight`)
+
+- **Domain:** `3d-lighting-lookdev` | **Measured:** `2026-12-18` | **TTL:** `90` days
+- **Environment:** Blender 5.3 Cycles OptiX + EEVEE Next (RTX 3060 6 GB), 1920x1080 neutral --no-warm-shift optics, fresh blind Claude Opus 5.5 (xhigh) D/E audit, plus 1280x720 6-Lightgroup EXR relighting.
+- **Question:** Does removing artificial fill softboxes in favor of real outdoor dusk key-to-fill ratios + Cycles Lightgroups drive a measurable blind realism win and sub-second mood exploration?
+- **Routing Rule:** Eliminate broad studio fill area lights in outdoor scenes; drive shadows from sky dome + tight-angle sun (<=1 deg) + inverse-square practicals assigned to Cycles Lightgroups so 50+ lighting balances evaluate in <0.4s with zero re-renders.
+- **Measured Verdict:** final_v8 swept final_v7 by +0.5 on both Cycles and EEVEE in blind Opus v7 review (0 blockers; stair contrast sigma 32.6->47.6, left puddle spill 63->96, EEVEE puddle clip 17%->0.09%, floor HF detail 0.830->0.973), while 50 Lightgroup variants ran in 0.361s on CUDA and 6 cinema moods rendered in 166-184 ms each.
+
+| Arm | Role | Key Measured Metrics | Summary |
+| --- | --- | --- | --- |
+| lever8 Physical Dusk Key-to-Fill + 6 Cycles Lightgroups | **winner** | `blind_opus_delta_vs_v7=0.5`, `blockers=0`, `stair_contrast_sigma=47.6`, `left_puddle_spill_luma=96`, `eevee_puddle_clip_pct=0.09`, `floor_hf_detail_ratio=0.9727`, `relight_50v_cuda_s=0.3612`, `per_mood_ocio_ms=168` | Dramatic stormy sky, visible sunset disk, crisp raking sunlight, localized warm practical reflections, cool-neutral shadows (R-B +1.9/255), and 168 ms/mood zero-rerender relighting. |
+| lever7 With 4 Overhead Fill Softboxes (8190/254/166/137 W) | baseline | `blind_opus_delta_vs_v7=0`, `stair_contrast_sigma=32.6`, `left_puddle_spill_luma=63`, `eevee_puddle_clip_pct=17`, `floor_hf_detail_ratio=0.8297` | Great GPT-2.5 materials and neutral grade, but broad fill softboxes flattened 3D relief and washed out the upper sky and sunset disk. |
+
+**Failure Boundaries:**
+- **lever8 Physical Dusk Key-to-Fill + 6 Cycles Lightgroups:** Cycles only denoises Combined by default; boosting an individual low-sample practical Lightgroup >3x (e.g., midnight noir) amplifies raw Monte Carlo noise unless each Lightgroup pass is OIDN-denoised with albedo/normal guides.
+- **lever7 With 4 Overhead Fill Softboxes (8190/254/166/137 W):** Broad overhead fill area lights destroy grazing relief on displaced surfaces and force higher sun/practical wattage that clips EEVEE puddles.
+
+**Verified Artifacts:**
+- `slice-lab/step-lab/final_v8/final_v8_cycles.png`
+- `slice-lab/step-lab/final_v8/final_v8_eevee.png`
+- `slice-lab/step-lab/final_v8/final_v8_crops.png`
+- `slice-lab/frontiers/a3_neural_relight/best_relight_50v.png`
+- `slice-lab/frontiers/a3_neural_relight/lightgroup_6moods_sheet.png`
+- `slice-lab/step-lab/final_v7/final_v7_cycles.png`
 
 ### Color / Grade Restraint: Neutral --no-warm-shift + GPT-2.5 PBR (final_v7) vs Global Shadow B/R Warm Split (final_v6) (`probe_2026_12_color_grade_restraint`)
 
@@ -122,6 +178,31 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 - `slice-lab/step-lab/final_v7/_blind_v6_key.json`
 - `Totality/lab/dusk-approach.png`
 
+### Procedural Content-Density Dressing (BVH Wind Traps + Snapped Cables + Overhang Runoff) vs Manual Prop Dressing (`probe_2026_12_procedural_content_density_story_dress`)
+
+- **Domain:** `3d-procedural-dressing` | **Measured:** `2026-12-18` | **TTL:** `90` days
+- **Environment:** Blender 5.3 CPU BVH + OptiX 24 spp verification on Bay 04 lever8_master.blend (6,221 objects, RTX 3060 6 GB).
+- **Question:** Can a reusable BVH/raycast CLI automatically close the content-density realism gap (corner clutter, snapped cables, overhang runoff) in seconds with zero floating confetti or mesh clipping?
+- **Routing Rule:** Run blender_story_dress.py (--passes corner-clutter,cables,runoff --camera-frustum) after base kitbash/physics to auto-populate concave wind-trap micro-clutter, surface-snapped cables with wall clips, and overhang-raycast rain/rust streaks in <20s instead of manual hand-placing.
+- **Measured Verdict:** Dressed a 6,221-object scene in 18.86s CPU: 260 low-chroma micro-clutter pieces in real concave dihedral wind traps (0.0005 mm max floor gap, 0 clips), 4 floor/wall-snapped cables + 8 3D wall saddle-clips (0.0 mm endpoint slip), 52,702 overhang-raycast runoff vertices from 25 real overhangs, 0 lint blockers, 4.30 GB peak VRAM, 8/8 unit tests passed.
+
+| Arm | Role | Key Measured Metrics | Summary |
+| --- | --- | --- | --- |
+| blender_story_dress.py (Unified BVH Wind-Trap Clutter + Snapped Cables + Overhang Runoff) | **winner** | `cpu_dress_s_6221_objs=18.86`, `clutter_pieces=260`, `max_floor_gap_mm=0.0005`, `obstacle_clips=0`, `snapped_cables=4`, `wall_saddle_clips=8`, `cable_endpoint_slip_mm=0`, `overhang_runoff_verts=52702`, `peak_vram_gb=4.303`, `lint_blockers=0`, `unit_tests_passed=8` | Fast, non-destructive, scene-agnostic BVH storytelling pass grounded strictly on physical geometry with zero floating confetti. |
+| Manual Hand-Placing / Uniform Noise Scatter | baseline | `reusability=0` | Manual dressing does not scale across scenes; uniform scatter puts confetti in open lanes and uniform grime on bare overhangs. |
+
+**Failure Boundaries:**
+- **blender_story_dress.py (Unified BVH Wind-Trap Clutter + Snapped Cables + Overhang Runoff):** Always inspect native 1:1 ROIs on first pass: coarse cable endpoints may need exact mesh-port coordinates, and smooth grit mounds read fake unless replaced by low-profile 5-11 mm angular crushed-stone aprons.
+- **blender_story_dress.py (Unified BVH Wind-Trap Clutter + Snapped Cables + Overhang Runoff):** Automatically split shared facade mesh datablocks before painting story_runoff_mask so distant instanced skyline copies stay unaffected.
+- **Manual Hand-Placing / Uniform Noise Scatter:** Uniform surface scatter fails blind realism audits immediately (confetti tell).
+
+**Verified Artifacts:**
+- `slice-lab/frontiers/a4_content_density/proof_before_after.png`
+- `slice-lab/frontiers/a4_content_density/roi_clutter_barriers.png`
+- `slice-lab/frontiers/a4_content_density/roi_cables_gen_tripod.png`
+- `slice-lab/frontiers/a4_content_density/roi_runoff_wall_ac.png`
+- `slice-lab/frontiers/a4_content_density/audit.json`
+
 ### Video Temporal Stability & Speed (RTX 3060 6 GB): Vulkan EEVEE Next 32-48 spp vs Cycles OptiX 16 spp vs Cycles OIDN 64 spp (`probe_2026_12_video_temporal_stability_rtx3060`)
 
 - **Domain:** `3d-video-rendering` | **Measured:** `2026-12-18` | **TTL:** `90` days
@@ -151,3 +232,29 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 - `slice-lab/step-lab/lever8_motion_physics/bay04_shot/shot.mp4`
 - `slice-lab/step-lab/final_v7/final_v7_cycles.png`
 - `slice-lab/step-lab/final_v7/final_v7_optics_metrics.json`
+
+### Browser 3D Next-Gen Backend: Native Chrome WebGPU + TSL (SSR/GTAO/Bloom/Particles) vs WebGL2 Planar (`probe_2026_12_webgpu_tsl_vs_webgl2`)
+
+- **Domain:** `web-3d-rendering` | **Measured:** `2026-12-18` | **TTL:** `90` days
+- **Environment:** Windows Chrome headless/CDP (--enable-unsafe-webgpu), NVIDIA RTX 3060 6 GB (AMPERE), Three.js 0.187.0 WebGPURenderer + TSL vs WebGLRenderer on Bay 04 (3.40M tris, 32 UV2 GI lightmaps).
+- **Question:** Does Three.js 0.187.0 WebGPURenderer + TSL (SSR, GTAO, Bloom, GPU particles) beat WebGL2 in startup speed, visual scope, and frame rate on a desktop RTX GPU?
+- **Routing Rule:** Target Three.js WebGPURenderer + TSL (with automatic WebGL2 fallback) when full-scene SSR, GTAO, GPU particles, and fast WGSL cold-start matter; keep WebGL2 planar reflection viewer when maximum universal browser compatibility is required.
+- **Measured Verdict:** Native Chrome WebGPU hit 111-118 FPS uncontended (matching/beating WebGL2 Alt 104 FPS) while adding full-scene TSL SSR (7.67/255 puddle delta), edge-preserving GTAO, pinpoint bloom (sky-masked), 720-particle GPU atmosphere, 3D HRTF procedural Web Audio, and 3.4x faster cold load (18s vs 62s) with 0 console errors.
+
+| Arm | Role | Key Measured Metrics | Summary |
+| --- | --- | --- | --- |
+| WebGPURenderer + TSL (SSR + GTAO + Bloom + GPU Atmo + HRTF Audio) | **winner** | `uncontended_alt_fps=111`, `uncontended_hero_ssr_off_fps=118`, `cold_load_s=18`, `draw_calls=217`, `ssr_puddle_mean_delta_255=7.674`, `gtao_mean_delta_255=1.233`, `console_errors=0`, `hrtf_dsp_passed=true` | True full-scene reflections across all wet/metallic surfaces, contact GTAO, 3.4x faster WGSL startup, and zero-asset 3D spatial audio. |
+| WebGL2 v3 (Tiling UV0 + UV2 GI + Single Planar Mirror) | fallback | `hero_fps=120`, `alt_fps=104`, `cold_load_s=62`, `draw_calls=196`, `console_errors=0` | Rock-solid universal fallback with crisp planar ground reflections, but slower shader startup and single-plane reflection limit. |
+
+**Failure Boundaries:**
+- **WebGPURenderer + TSL (SSR + GTAO + Bloom + GPU Atmo + HRTF Audio):** In headless Chrome CDP, set Emulation.setDeviceMetricsOverride before Page.navigate or WebGPURenderer.init() can race swapchain resize.
+- **WebGPURenderer + TSL (SSR + GTAO + Bloom + GPU Atmo + HRTF Audio):** Mask background depth out of TSL BloomNode so HDR horizon sky never washes foreground silhouettes.
+- **WebGL2 v3 (Tiling UV0 + UV2 GI + Single Planar Mirror):** Planar reflection only mirrors a single flat floor plane (misses vertical wet walls/barrels/shutter slats) and lacks native GPU compute.
+
+**Verified Artifacts:**
+- `slice-lab/frontiers/a2_webgpu_audio/webgpu_audit.json`
+- `slice-lab/frontiers/a2_webgpu_audio/bay04_webgpu_hero.png`
+- `slice-lab/frontiers/a2_webgpu_audio/bay04_webgpu_alt.png`
+- `slice-lab/frontiers/a2_webgpu_audio/viewer/index.html`
+- `slice-lab/frontiers/a2_webgpu_audio/viewer/soundscape.js`
+- `slice-lab/step-lab/lever7_web_export/bay04_web_v3_webgl2.png`
