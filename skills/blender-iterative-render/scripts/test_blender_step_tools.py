@@ -118,6 +118,21 @@ class TestCameraOptics(unittest.TestCase):
         neutral = np.repeat(np.linspace(0.001, 0.999, 2048, dtype=np.float32)[:, None], 3, axis=1)
         self.assertTrue((np.diff(luma(logit(cal.apply(neutral)))) > 0).all())
 
+    def test_no_warm_shift_preserves_neutral_balance(self):
+        rng = np.random.default_rng(2)
+        src = rng.uniform(0.08, 0.92, (128, 128, 3)).astype(np.float32)
+        # Artificially warm reference should NOT force a warm split tint when no_warm_shift=True
+        warm_ref = np.clip(src * np.array([1.22, 1.0, 0.72], dtype=np.float32), 0.01, 0.99)
+        cal = fit(src, warm_ref, no_warm_shift=True)
+        self.assertEqual(cal.split, (0.0,) * 6)
+        self.assertLessEqual(cal.saturation, 1.00)
+        # Neutral grey ramp stays strictly neutral (R == G == B) after neutral grade
+        grey = np.repeat(np.linspace(0.05, 0.95, 256, dtype=np.float32)[:, None], 3, axis=1)
+        graded = cal.apply(grey)
+        np.testing.assert_allclose(graded[:, 0], graded[:, 2], atol=1e-6)
+        rt = cal.apply(cal.apply(src), inverse=True)
+        np.testing.assert_allclose(rt, src, atol=1.0 / 65535.0, rtol=0.0)
+
 
 class TestRef2LayoutGeometry(unittest.TestCase):
     def test_normals_and_discontinuity_pruned_obj_export(self):

@@ -98,8 +98,11 @@ class Calibration:
         return sigmoid(y[..., None]+chroma)
 
 
-def fit(rgb, reference):
-    """Fit once per shot on unregistered frames. Reuse the result across frames."""
+def fit(rgb, reference, *, no_warm_shift=False):
+    """Fit once per shot on unregistered frames. Reuse the result across frames.
+    When no_warm_shift=True, fits only the restrained tonal curve and saturation
+    ceiling (leaving shadow/midtone color temperature neutral with zero warm cast).
+    """
     if reference is None:
         return Calibration()
     src, ref = (a[::4, ::4].reshape(-1, 3) for a in (rgb, reference))
@@ -118,10 +121,12 @@ def fit(rgb, reference):
         tone[i+1] = tone[i]+np.clip(tone[i+1]-tone[i], -.41*width, .41*width)
     def chroma(z):
         return np.percentile(np.ptp(z, axis=1), 70)
-    gain = float(np.clip(1+.42*(chroma(ref_z)/max(chroma(src_z), .03)-1), .90, 1.07))
+    gain = float(np.clip(1+.42*(chroma(ref_z)/max(chroma(src_z), .03)-1), .88 if no_warm_shift else .90, 1.00 if no_warm_shift else 1.07))
     # Fit the three temperature targets after tone/saturation. Avoid extrapolating
     # a near-white target into an extreme cast on bare emitters.
     base = Calibration(tuple(tone.tolist()), saturation=gain)
+    if no_warm_shift:
+        return base
     current = base.apply(src)
     target = [br(b) for b in bands(ref)]
     split = np.zeros(len(KNOTS))

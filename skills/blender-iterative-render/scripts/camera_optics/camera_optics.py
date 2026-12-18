@@ -185,7 +185,7 @@ class Result:
 
 
 def finish(rgb, reference=None, *, display_input=False, film=Film(), seed=35,
-           calibration=None, config=None):
+           calibration=None, config=None, no_warm_shift=False):
     """RGB H×W×3 arrays; reference always sRGB [0,1]. No input mutated.
     Pass a previous result.calibration to lock this grade across an animation.
     """
@@ -200,7 +200,7 @@ def finish(rgb, reference=None, *, display_input=False, film=Film(), seed=35,
         baseline, scene = agx(rgb, film, config), rgb
     frame, halo = halation(lens(scene, film), film)
     display = encode_png(frame) if display_input else agx(shoulder(frame, film), film, config)
-    grade = calibration or fit(display, reference)
+    grade = calibration or fit(display, reference, no_warm_shift=no_warm_shift)
     image, grain_info = grain(grade.apply(display), film, seed)
     elapsed = perf_counter()-start
     metrics = {'mode': 'sRGB proxy' if display_input else 'linear Rec.709 / AgX',
@@ -242,11 +242,13 @@ def main():
     p.add_argument('--ev', type=float, default=Film.ev)
     p.add_argument('--look', default=Film.look)
     p.add_argument('--grade', type=Path, help='Lock calibration from an earlier metrics JSON')
+    p.add_argument('--no-warm-shift', action='store_true', help='Fit tone curve & saturation restraint only; keep neutral color temperature (no warm cast)')
     args = p.parse_args()
     cv2.setNumThreads(4)
     saved = Calibration(**json.loads(args.grade.read_text())['calibration']) if args.grade else None
     result = process(args.input, args.output, ref=args.ref, metrics_path=args.metrics,
-                     seed=args.seed, config=args.config, film=Film(ev=args.ev, look=args.look), calibration=saved)
+                     seed=args.seed, config=args.config, film=Film(ev=args.ev, look=args.look),
+                     calibration=saved, no_warm_shift=args.no_warm_shift)
     print(f"{args.output}: {result.metrics['runtime_s']:.3f}s including I/O, diagnostics and quantization")
 
 
