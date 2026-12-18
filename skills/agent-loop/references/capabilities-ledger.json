@@ -467,6 +467,83 @@
       ]
     },
     {
+      "probe_id": "probe_2026_12_stage0_scale_gate_and_lut_distill",
+      "title": "Stage-0 Spatial Scale Gate + Offline .cube LUT Distillation (Clean-Slate v2) vs Legacy Iterative Patching (v8)",
+      "domain": "3d-environment-architecture",
+      "measured_date": "2026-12-18",
+      "ttl_days": 90,
+      "status": "active",
+      "environment": "Blender 5.3 (RTX 3060 6 GB), blender_scale_audit.py --strict, distill_look_to_engine.py --no-warm-shift (33^3 Adobe .cube), fresh blind Claude Opus 5.5 (xhigh) Round 8 head-to-head (A vs B).",
+      "question": "Does enforcing a Stage-0 executable clay scale/breathability gate + focal-LOD budgeting + offline .cube LUT distillation beat 8 rounds of lookdev patching on a cramped layout?",
+      "winner": "stage0_scale_gate_clean_v2",
+      "routing_rule": "ALWAYS pass blender_scale_audit.py --strict --clay-proof (width/depth/clear lane/facade/crane span/sky breathing with 1.75 m mannequins) in bare clay BEFORE starting texturing or lighting, concentrate hero LOD on the top focal silhouettes, and distill target grading into native engine lamp multipliers + a 33^3 neutral .cube LUT instead of a heavy runtime neural filter.",
+      "comparison_summary": "In 1 clean-slate pass, Stage-0 gated clean_v2 won Blind Opus v8 (0 blockers) over the 8-round legacy final_v8 on spatial scale (11.93m vs 6.30m width, 8.01m vs 3.92m lane, 6.25m vs 1.76m bottleneck, 20.3% vs 9.6% open sky), heavy-duty crane + cab + altitude feel, and cool-neutral lighting \u2014 while cutting 1080p Cycles render time 3.8x (16.0s vs 60.4s) and peak VRAM 38% (2.95 vs 4.78 GB), with 0.000000 OCIO .cube LUT error and ClipW 4699->0.",
+      "tags": [
+        "scale-gate",
+        "clay-blockout",
+        "focal-lod",
+        "cube-lut",
+        "blender",
+        "distillation"
+      ],
+      "arms": [
+        {
+          "arm_id": "stage0_scale_gate_clean_v2",
+          "label": "Clean-Slate v2 (Stage-0 Scale Gate + Focal Crane LOD + Neutral .cube LUT)",
+          "role": "winner",
+          "metrics": {
+            "corridor_width_m": 11.93,
+            "walkable_lane_median_m": 8.01,
+            "walkable_bottleneck_m": 6.25,
+            "crane_span_m": 13.39,
+            "crane_clearance_m": 6.64,
+            "open_sky_pct": 20.29,
+            "hero_1080p_cycles_s": 16.03,
+            "peak_vram_gb": 2.945,
+            "lut_ocio_max_err": 0.0,
+            "lut_neutral_rb_drift": 0.0,
+            "blind_v8_blockers": 0
+          },
+          "summary": "Unmistakable high-rise walkable rooftop feel, true heavy-duty 20-ton crane + glazed cab + cloth-sim fence rag, 3.8x faster renders, and 38% lower VRAM in a single Stage-1 pass.",
+          "failure_boundaries": [
+            "First-pass clean-slate builds still need high-LOD 1:1 surface assets (chipped barriers, proper brick scale, windowed mid-rise skyline donors) on Stage 2 to match multi-pass 1:1 micro-surface realism.",
+            "Always check cloth-sim fence rag opacity/sag at 1:1 so it does not read as stiff opaque leather."
+          ],
+          "artifacts": [
+            "slice-lab/clean-slate-v2/stage0_clay/scale_audit/scale_proof_sheet.png",
+            "slice-lab/clean-slate-v2/final_delivery/final_clean_v2_cycles.png",
+            "slice-lab/clean-slate-v2/final_delivery/final_clean_v2_eevee.png",
+            "slice-lab/clean-slate-v2/final_delivery/final_clean_v2_alt.png",
+            "slice-lab/clean-slate-v2/final_delivery/distilled_lut/distilled_look.cube",
+            "slice-lab/clean-slate-v2/final_delivery/distilled_lut/lut_preview_ab.png"
+          ]
+        },
+        {
+          "arm_id": "legacy_v8_unvalidated_layout",
+          "label": "Legacy final_v8 (8 Rounds Lookdev on Unvalidated 6.3 m Layout)",
+          "role": "baseline",
+          "metrics": {
+            "corridor_width_m": 6.305,
+            "walkable_lane_median_m": 3.92,
+            "walkable_bottleneck_m": 1.76,
+            "crane_span_m": 7.75,
+            "crane_clearance_m": 4.94,
+            "open_sky_pct": 9.57,
+            "hero_1080p_cycles_s": 60.35,
+            "peak_vram_gb": 4.779
+          },
+          "summary": "Superior 1:1 brick/barrier/shutter micro-surfaces after 8 rounds, but failed Stage-0 scale gate (4 blockers) and could never escape its cramped alley feel.",
+          "failure_boundaries": [
+            "No amount of downstream shader or lighting iteration fixes a half-scale layout once baked in on Pass 1."
+          ],
+          "artifacts": [
+            "slice-lab/clean-slate-v2/scale_audit_proof/lever8_baseline/scale_proof_sheet.png",
+            "slice-lab/step-lab/final_v8/final_v8_cycles.png"
+          ]
+        }
+      ]
+    },
+    {
       "probe_id": "probe_2026_12_video_temporal_stability_rtx3060",
       "title": "Video Temporal Stability & Speed (RTX 3060 6 GB): Vulkan EEVEE Next 32-48 spp vs Cycles OptiX 16 spp vs Cycles OIDN 64 spp",
       "domain": "3d-video-rendering",

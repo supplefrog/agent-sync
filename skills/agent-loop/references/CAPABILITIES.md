@@ -16,6 +16,7 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 | color-grading-optics | `probe_2026_12_color_grade_restraint` | 2026-12-18 | 90d | final_v7 Neutral --no-warm-shift + GPT-2.5 PBR | Fix material albedos and scene lighting ratio first, then finish with neutral --no-warm-shift tone/optics (calibration.split = 0); never mask pale or mismatched assets with global shadow warm-split band-aids. |
 | multi-agent-orchestration | `probe_2026_12_model_role_split_architecture` | 2026-12-18 | 90d | GPT-6.3 Astra (Craft) + Blind Claude Opus 5.5 (xhigh Audit) + Expert Inversion | Route 2D/3D craft to GPT-6.3 Astra (pi), audit actual anonymized outputs via fresh-context blind Claude Opus 5.5 (claudeAgent, xhigh) with Blocking vs Nits split, and steer via Coordinator Expert Inversion; never let a builder self-certify consequential work. |
 | 3d-procedural-dressing | `probe_2026_12_procedural_content_density_story_dress` | 2026-12-18 | 90d | blender_story_dress.py (Unified BVH Wind-Trap Clutter + Snapped Cables + Overhang Runoff) | Run blender_story_dress.py (--passes corner-clutter,cables,runoff --camera-frustum) after base kitbash/physics to auto-populate concave wind-trap micro-clutter, surface-snapped cables with wall clips, and overhang-raycast rain/rust streaks in <20s instead of manual hand-placing. |
+| 3d-environment-architecture | `probe_2026_12_stage0_scale_gate_and_lut_distill` | 2026-12-18 | 90d | Clean-Slate v2 (Stage-0 Scale Gate + Focal Crane LOD + Neutral .cube LUT) | ALWAYS pass blender_scale_audit.py --strict --clay-proof (width/depth/clear lane/facade/crane span/sky breathing with 1.75 m mannequins) in bare clay BEFORE starting texturing or lighting, concentrate hero LOD on the top focal silhouettes, and distill target grading into native engine lamp multipliers + a 33^3 neutral .cube LUT instead of a heavy runtime neural filter. |
 | 3d-video-rendering | `probe_2026_12_video_temporal_stability_rtx3060` | 2026-12-18 | 90d | Vulkan EEVEE Next (32-48 spp + Raytracing) | Use Vulkan EEVEE Next (32-48 spp, 512 MiB shadow pool, raytracing on) for animated shots and fast inner-loop lookdev checks on 6 GB GPUs; reserve Cycles OIDN (64+ spp) for hero stills and UV2 GI lightmap baking; never ship low-sample (16 spp) Cycles OptiX video. |
 | web-3d-rendering | `probe_2026_12_webgpu_tsl_vs_webgl2` | 2026-12-18 | 90d | WebGPURenderer + TSL (SSR + GTAO + Bloom + GPU Atmo + HRTF Audio) | Target Three.js WebGPURenderer + TSL (with automatic WebGL2 fallback) when full-scene SSR, GTAO, GPU particles, and fast WGSL cold-start matter; keep WebGL2 planar reflection viewer when maximum universal browser compatibility is required. |
 
@@ -202,6 +203,34 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 - `slice-lab/frontiers/a4_content_density/roi_cables_gen_tripod.png`
 - `slice-lab/frontiers/a4_content_density/roi_runoff_wall_ac.png`
 - `slice-lab/frontiers/a4_content_density/audit.json`
+
+### Stage-0 Spatial Scale Gate + Offline .cube LUT Distillation (Clean-Slate v2) vs Legacy Iterative Patching (v8) (`probe_2026_12_stage0_scale_gate_and_lut_distill`)
+
+- **Domain:** `3d-environment-architecture` | **Measured:** `2026-12-18` | **TTL:** `90` days
+- **Environment:** Blender 5.3 (RTX 3060 6 GB), blender_scale_audit.py --strict, distill_look_to_engine.py --no-warm-shift (33^3 Adobe .cube), fresh blind Claude Opus 5.5 (xhigh) Round 8 head-to-head (A vs B).
+- **Question:** Does enforcing a Stage-0 executable clay scale/breathability gate + focal-LOD budgeting + offline .cube LUT distillation beat 8 rounds of lookdev patching on a cramped layout?
+- **Routing Rule:** ALWAYS pass blender_scale_audit.py --strict --clay-proof (width/depth/clear lane/facade/crane span/sky breathing with 1.75 m mannequins) in bare clay BEFORE starting texturing or lighting, concentrate hero LOD on the top focal silhouettes, and distill target grading into native engine lamp multipliers + a 33^3 neutral .cube LUT instead of a heavy runtime neural filter.
+- **Measured Verdict:** In 1 clean-slate pass, Stage-0 gated clean_v2 won Blind Opus v8 (0 blockers) over the 8-round legacy final_v8 on spatial scale (11.93m vs 6.30m width, 8.01m vs 3.92m lane, 6.25m vs 1.76m bottleneck, 20.3% vs 9.6% open sky), heavy-duty crane + cab + altitude feel, and cool-neutral lighting — while cutting 1080p Cycles render time 3.8x (16.0s vs 60.4s) and peak VRAM 38% (2.95 vs 4.78 GB), with 0.000000 OCIO .cube LUT error and ClipW 4699->0.
+
+| Arm | Role | Key Measured Metrics | Summary |
+| --- | --- | --- | --- |
+| Clean-Slate v2 (Stage-0 Scale Gate + Focal Crane LOD + Neutral .cube LUT) | **winner** | `corridor_width_m=11.93`, `walkable_lane_median_m=8.01`, `walkable_bottleneck_m=6.25`, `crane_span_m=13.39`, `crane_clearance_m=6.64`, `open_sky_pct=20.29`, `hero_1080p_cycles_s=16.03`, `peak_vram_gb=2.945`, `lut_ocio_max_err=0`, `lut_neutral_rb_drift=0`, `blind_v8_blockers=0` | Unmistakable high-rise walkable rooftop feel, true heavy-duty 20-ton crane + glazed cab + cloth-sim fence rag, 3.8x faster renders, and 38% lower VRAM in a single Stage-1 pass. |
+| Legacy final_v8 (8 Rounds Lookdev on Unvalidated 6.3 m Layout) | baseline | `corridor_width_m=6.305`, `walkable_lane_median_m=3.92`, `walkable_bottleneck_m=1.76`, `crane_span_m=7.75`, `crane_clearance_m=4.94`, `open_sky_pct=9.57`, `hero_1080p_cycles_s=60.35`, `peak_vram_gb=4.779` | Superior 1:1 brick/barrier/shutter micro-surfaces after 8 rounds, but failed Stage-0 scale gate (4 blockers) and could never escape its cramped alley feel. |
+
+**Failure Boundaries:**
+- **Clean-Slate v2 (Stage-0 Scale Gate + Focal Crane LOD + Neutral .cube LUT):** First-pass clean-slate builds still need high-LOD 1:1 surface assets (chipped barriers, proper brick scale, windowed mid-rise skyline donors) on Stage 2 to match multi-pass 1:1 micro-surface realism.
+- **Clean-Slate v2 (Stage-0 Scale Gate + Focal Crane LOD + Neutral .cube LUT):** Always check cloth-sim fence rag opacity/sag at 1:1 so it does not read as stiff opaque leather.
+- **Legacy final_v8 (8 Rounds Lookdev on Unvalidated 6.3 m Layout):** No amount of downstream shader or lighting iteration fixes a half-scale layout once baked in on Pass 1.
+
+**Verified Artifacts:**
+- `slice-lab/clean-slate-v2/stage0_clay/scale_audit/scale_proof_sheet.png`
+- `slice-lab/clean-slate-v2/final_delivery/final_clean_v2_cycles.png`
+- `slice-lab/clean-slate-v2/final_delivery/final_clean_v2_eevee.png`
+- `slice-lab/clean-slate-v2/final_delivery/final_clean_v2_alt.png`
+- `slice-lab/clean-slate-v2/final_delivery/distilled_lut/distilled_look.cube`
+- `slice-lab/clean-slate-v2/final_delivery/distilled_lut/lut_preview_ab.png`
+- `slice-lab/clean-slate-v2/scale_audit_proof/lever8_baseline/scale_proof_sheet.png`
+- `slice-lab/step-lab/final_v8/final_v8_cycles.png`
 
 ### Video Temporal Stability & Speed (RTX 3060 6 GB): Vulkan EEVEE Next 32-48 spp vs Cycles OptiX 16 spp vs Cycles OIDN 64 spp (`probe_2026_12_video_temporal_stability_rtx3060`)
 
