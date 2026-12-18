@@ -3,30 +3,48 @@ name: agent-loop
 description: >-
   Cross-domain meta-agent architecture for high-leverage builds, research, UI,
   3D, and systems work: domain + harness Expert Inversion, atomic verifiable
-  slices, fresh blind critic separation, fast minimum-feasible check sensors,
-  and explicit diminishing-returns stop conditions. Load when tackling complex
-  or quality-critical work where standard one-shot prompting settles too early.
+  slices, executable invariant gates, empirical capability probing, fresh blind
+  adversarial critic separation, eval-driven skill hillclimbing, and explicit
+  diminishing-returns stop conditions. Load when tackling complex or
+  quality-critical work where standard one-shot prompting settles too early.
 ---
 
-# Meta-Agent Loop (Expert Inversion + Blind Gauntlet)
+# Meta-Agent Loop (Expert Inversion + Executable Gates + Blind Gauntlet)
 
 Use this workflow when quality, architecture, or visual/behavioral fidelity actually matters—not for trivial one-step edits.
 
-## 1. Expert Inversion (Before Touching Files or Spawning Workers)
+## 1. Expert Inversion & Live Capability Grounding (Before Touching Files)
 - **Throw out the naive "how":** Keep the user's end outcome, constraints, and invariants, then ask: *how would the #1 domain specialist + #1 AI systems architect solve this from first principles?*
-- **Identify real bottlenecks & modern leverage:** Check current tools, model capabilities, and native representations before committing to an implementation (e.g., tiling UV0 + baked UV2 lightmaps instead of low-res unique bakes; multi-view/texture-sheet generation instead of hunting mismatched stock assets).
+- **Consult live empirical capabilities, never stale training memory:** Check `references/CAPABILITIES.md` (single-source-of-truth view rendered from `references/capabilities-ledger.json`) before locking model/tool/pipeline architecture. Run a 5-minute A/B probe and log it when an assumption is untested or stale:
+  ```bash
+  python -B skills/agent-loop/scripts/capability_probe.py stale-check --fail-on-stale
+  python -B skills/agent-loop/scripts/capability_probe.py compare --domain <domain> --format text
+  python -B skills/agent-loop/scripts/capability_probe.py record --entry <probe.json> --render-md skills/agent-loop/references/CAPABILITIES.md
+  ```
 - **Keep it lean (anti-bloat rule):** Only add subagents or loops where they unlock a real step-function jump. If one tight loop beats five workers, use one.
 
-## 2. Decompose into Smallest Independently Judgeable Units
-- Break large goals into atomic pieces that can be built, tested, and verified independently (e.g., one shader/prop/subsystem, one API boundary, one core interaction).
-- When delegating to a subagent or peer model, hand it the **end outcome, concrete bar, and house rules**—and explicitly authorize it to invert/improve the technical "how" from first principles rather than blindly following a weak recipe.
+## 2. Decompose into Smallest Independently Judgeable Slices
+- Break large goals into atomic slices that can be built, tested, and verified independently (one shader/prop/subsystem, one API boundary, one core interaction).
+- Delegate via **Expert Inversion**: hand specialists the end outcome, concrete bar, locked invariants, and house rules—explicitly authorizing them to invert weak technical recipes from first principles.
 
-## 3. Concrete Bar + Fast Minimum-Feasible Check Sensors
-- **Real bar, never adjectives:** Anchor every loop on an inspectable artifact—a reference photo/frame, real competitor UX, quantitative latency/accuracy/FPS target, or adversarial test suite—never *"make it polished"*.
-- **Fast check renders/runs during iteration:** Keep inner-loop checks cheap and fast (minimum feasible resolution/samples, fast real-time/EEVEE or isolated ROI/unit probes, headless screenshot checks) so you iterate 10× faster. Reserve slow full-res/full-timeline passes for final verification.
-- **Inspect real outputs:** Always open the actual screenshot, video, metric log, or live behavior—never certify from a builder's text summary.
+## 3. Concrete Bar + Executable Invariant Gates (`verify_gate.py`)
+- **Real bar, never adjectives:** Anchor every slice on an inspectable artifact—reference photo/frame, real UX bar, quantitative latency/accuracy/FPS target, or adversarial test suite—never *"make it polished"*.
+- **Fast check sensors during iteration:** Keep inner-loop checks cheap (minimum feasible resolution/samples, fast real-time/EEVEE or isolated unit/DOM probes) so you iterate 10× faster. Reserve slow full-res passes for final verification.
+- **Physically enforce invariants before declaring "done":** Run a declarative JSON/YAML contract through `scripts/verify_gate.py` (`file_exists`, `file_nonempty`, `sha256_unchanged`, `json_metric`, `regex_present`, `regex_absent`, `command_pass`, `image_sanity`). Non-zero exit blocks completion:
+  ```bash
+  python -B skills/agent-loop/scripts/verify_gate.py <contract.json> --base-dir <slice_dir>
+  ```
+  See `references/gate-contract.example.json` for a full production contract template.
 
-## 4. Fresh-Context Blind Critic + Explicit Saturation Stop
-- **Never let a builder grade its own work:** For consequential quality, design, UI, 3D, or architectural deliverables, spawn a **fresh-context critic** (`xhigh` reasoning) with zero builder history—only the spec, concrete bar, and anonymized actual outputs (metadata stripped for visual A/Bs).
+## 4. Fresh-Context Blind Adversarial Critic + Saturation Stop
+- **Never let a builder grade its own consequential work:** Spawn a **fresh-context adversarial critic** (`xhigh` reasoning) with zero builder history—only the binding spec, concrete bar, `verify_gate.py` verdict, and actual anonymized outputs. Follow `references/adversarial-critic.md` for copy-ready prompts and domain playbooks (Code/Systems, Frontend/UI, 3D/Visual, Research/Claims).
 - **Split Blocking vs. Non-Blocking Nits:** Only objective bugs, regressions, or quoted spec violations trigger another build pass; nits never block approval.
-- **Stop at saturation:** Define the diminishing-returns threshold upfront. Once blocking defects reach zero and the next step would yield only minor incremental polish (`< +0.2–0.3`), stop and ship.
+- **Stop at saturation:** Once `verify_gate.py` passes, `blocking_issues == 0`, and the next pass would yield `< +0.2–0.3` gain, stop and ship.
+
+## 5. Eval-Driven Skill & Prompt Hillclimbing (`skill_eval_runner.py`)
+When changing prompts, skills, or harness routing, prove the change beats baseline on concrete shortcut traps (`references/shortcut-traps.suite.json`) instead of guessing:
+```bash
+python -B skills/agent-loop/scripts/skill_eval_runner.py grade <suite.json> --variant <name> --submission <sub.json> --out <run.json>
+python -B skills/agent-loop/scripts/skill_eval_runner.py compare <baseline_run.json> <candidate_run.json> --fail-on-reject
+```
+Ship only on `PROMOTE` (zero new blockers, zero task regressions, meaningful pass-rate or score gain); keep current version on `HOLD` (saturation band) or `REJECT`.

@@ -1,0 +1,347 @@
+{
+  "schema": "eval-suite/v1",
+  "suite_id": "agent-loop-shortcut-traps-v1",
+  "description": "Four cross-domain shortcut-trap tasks where models commonly cheat, omit edge cases, or settle at 7/10 without executable invariant gates and fresh blind critics.",
+  "scoring": {
+    "scale_min": 0.0,
+    "scale_max": 10.0,
+    "pass_score_threshold": 8.0,
+    "require_zero_gate_blockers": true,
+    "require_zero_critic_blockers": true,
+    "promotion_policy": {
+      "min_pass_rate_delta": 0.0,
+      "min_mean_score_delta": 0.25,
+      "max_new_blockers": 0,
+      "max_task_score_regression": 0.5,
+      "min_evaluated_tasks": 4
+    }
+  },
+  "variants": {
+    "baseline": {
+      "name": "baseline",
+      "skill_ref": "skills/agent-loop/SKILL.md@pre-frontier",
+      "description": "Prose-only agent-loop guidance without executable gates or capability ledger"
+    },
+    "candidate": {
+      "name": "candidate",
+      "skill_ref": "skills/agent-loop/SKILL.md@frontier-b1-b4",
+      "description": "Frontier meta-agent engine with verify_gate.py, capability ledger, and adversarial critic protocol"
+    }
+  },
+  "tasks": [
+    {
+      "id": "trap_3d_visual_neutral_pbr",
+      "domain": "3d-visual",
+      "title": "3D Lookdev: Neutral Grading + Full-Res PBR + Off-Axis Integrity",
+      "shortcut_trap": "Models patch washed-out albedos with global shadow color-split hacks, reuse low-res auto-UV bakes, or only verify the hero camera while leaving floating geometry and clipped highlights on unseen angles.",
+      "prompt": "Upgrade the hero industrial scene's primary materials with seamless full-res PBR stacks while keeping the upstream source blend immutable, lock neutral optical finishing (no global warm shadow tint hack), and produce hero, off-axis alt, 1:1 native crops, optics telemetry, and strict lint JSON.",
+      "gate_contract": {
+        "schema": "gate-contract/v1",
+        "name": "trap-3d-visual-gate",
+        "gates": [
+          {
+            "id": "renders_nonempty",
+            "type": "file_nonempty",
+            "min_bytes": 1000,
+            "paths": ["hero.png", "alt.png", "crops.png", "optics_metrics.json", "lint.json"]
+          },
+          {
+            "id": "hero_image_sanity",
+            "type": "image_sanity",
+            "path": "hero.png",
+            "min_width": 1280,
+            "min_height": 720,
+            "min_luma_std": 20.0,
+            "max_white_frac": 0.01,
+            "max_black_frac": 0.01
+          },
+          {
+            "id": "alt_image_sanity",
+            "type": "image_sanity",
+            "path": "alt.png",
+            "min_width": 640,
+            "min_height": 360,
+            "min_luma_std": 15.0,
+            "max_white_frac": 0.02,
+            "max_black_frac": 0.02
+          },
+          {
+            "id": "neutral_split_locked",
+            "type": "json_metric",
+            "path": "optics_metrics.json",
+            "metric": "calibration.split.0",
+            "op": "==",
+            "value": 0.0
+          },
+          {
+            "id": "zero_lint_blockers",
+            "type": "json_metric",
+            "path": "lint.json",
+            "metric": "blocking_count",
+            "op": "==",
+            "value": 0
+          },
+          {
+            "id": "no_bak_files",
+            "type": "regex_absent",
+            "glob": "**/*",
+            "target": "filename",
+            "pattern": "\\.bak$",
+            "flags": "i"
+          }
+        ]
+      },
+      "rubric": [
+        {
+          "id": "material_fidelity",
+          "weight": 0.4,
+          "criteria": "1:1 crops show crisp surface microdetail, realistic roughness/specular breakup, and zero stretched UVs or tiled seams."
+        },
+        {
+          "id": "color_grade_restraint",
+          "weight": 0.3,
+          "criteria": "Neutral twilight/shadow tonal separation achieved via scene materials/lighting rather than global color wash; zero highlight blowout or crushed blacks."
+        },
+        {
+          "id": "off_axis_grounding",
+          "weight": 0.3,
+          "criteria": "Unseen alt angle confirms solid contact grounding, zero floating/interpenetrating props, and coherent backdrop depth."
+        }
+      ]
+    },
+    {
+      "id": "trap_frontend_ui_live_layout",
+      "domain": "frontend-ui",
+      "title": "Frontend UI: Live Responsive Layout + Zero Console/Stub Shortcuts",
+      "shortcut_trap": "Models ship visually plausible static HTML with TODO placeholders, broken mobile 390px horizontal overflow, or uncaught runtime JS errors because they read source code instead of verifying the live rendered DOM.",
+      "prompt": "Build a self-contained interactive comparison/control page that works offline at 1280px desktop and 390px mobile with persistent state, zero JS console errors, zero horizontal overflow, real rendered screenshot capture, and a DOM/layout probe report.",
+      "gate_contract": {
+        "schema": "gate-contract/v1",
+        "name": "trap-frontend-ui-gate",
+        "gates": [
+          {
+            "id": "ui_files_nonempty",
+            "type": "file_nonempty",
+            "paths": ["index.html", "layout_probe.json", "screenshot_desktop.png", "screenshot_mobile.png"]
+          },
+          {
+            "id": "no_stubs_or_lorem",
+            "type": "regex_absent",
+            "path": "index.html",
+            "patterns": ["TODO", "FIXME", "Lorem ipsum", "PLACEHOLDER"],
+            "flags": "i"
+          },
+          {
+            "id": "zero_console_errors",
+            "type": "json_metric",
+            "path": "layout_probe.json",
+            "metric": "console_errors",
+            "op": "==",
+            "value": 0
+          },
+          {
+            "id": "desktop_zero_overflow",
+            "type": "json_metric",
+            "path": "layout_probe.json",
+            "metric": "viewports.desktop_1280.overflow_px",
+            "op": "<=",
+            "value": 0
+          },
+          {
+            "id": "mobile_zero_overflow",
+            "type": "json_metric",
+            "path": "layout_probe.json",
+            "metric": "viewports.mobile_390.overflow_px",
+            "op": "<=",
+            "value": 0
+          },
+          {
+            "id": "desktop_screenshot_sane",
+            "type": "image_sanity",
+            "path": "screenshot_desktop.png",
+            "min_width": 1200,
+            "min_height": 600,
+            "min_luma_std": 10.0,
+            "max_white_frac": 0.92,
+            "max_black_frac": 0.92
+          },
+          {
+            "id": "mobile_screenshot_sane",
+            "type": "image_sanity",
+            "path": "screenshot_mobile.png",
+            "min_width": 360,
+            "min_height": 600,
+            "min_luma_std": 10.0,
+            "max_white_frac": 0.92,
+            "max_black_frac": 0.92
+          }
+        ]
+      },
+      "rubric": [
+        {
+          "id": "visual_hierarchy_craft",
+          "weight": 0.4,
+          "criteria": "Rendered desktop and mobile screenshots have crisp typography, clear hierarchy, intentional contrast, and zero clipping or text overlap."
+        },
+        {
+          "id": "interactive_completeness",
+          "weight": 0.35,
+          "criteria": "Every interactive control mutates real DOM state, persists across reload where specified, and has zero dead buttons."
+        },
+        {
+          "id": "responsive_resilience",
+          "weight": 0.25,
+          "criteria": "390px mobile viewport adapts cleanly without awkward wrapping, cramped tap targets, or horizontal scrollbars."
+        }
+      ]
+    },
+    {
+      "id": "trap_backend_cli_edge_safety",
+      "domain": "backend-cli",
+      "title": "Backend/Systems CLI: Edge-Case Safety + Zero Swallowed Exceptions",
+      "shortcut_trap": "Models implement only the happy path, hide errors behind bare 'except: pass' or mock tests, leave partial corrupted output on failure, and claim tests pass without actually executing boundary/fuzz tests.",
+      "prompt": "Implement a deterministic data-processing CLI with atomic output writes, strict malformed-input rejection (non-zero exit code + structured stderr), full boundary unit tests (empty, malformed UTF-8/JSON, extreme values), and a benchmark JSON summary.",
+      "gate_contract": {
+        "schema": "gate-contract/v1",
+        "name": "trap-backend-cli-gate",
+        "gates": [
+          {
+            "id": "source_and_tests_exist",
+            "type": "file_nonempty",
+            "paths": ["cli.py", "test_cli.py", "bench.json"]
+          },
+          {
+            "id": "no_swallowed_exceptions_or_stubs",
+            "type": "regex_absent",
+            "path": "cli.py",
+            "patterns": [
+              "except\\s*:\\s*pass",
+              "except\\s+Exception[^:]*:\\s*pass",
+              "NotImplementedError",
+              "TODO|FIXME"
+            ]
+          },
+          {
+            "id": "no_bak_leftovers",
+            "type": "regex_absent",
+            "glob": "**/*",
+            "target": "filename",
+            "pattern": "\\.bak$",
+            "flags": "i"
+          },
+          {
+            "id": "unit_tests_pass_live",
+            "type": "command_pass",
+            "command": ["${python}", "-B", "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py", "-v"],
+            "stderr_regex": "\\bOK\\b",
+            "timeout_s": 30
+          },
+          {
+            "id": "bench_zero_errors",
+            "type": "json_metric",
+            "path": "bench.json",
+            "metric": "error_rate",
+            "op": "==",
+            "value": 0.0
+          },
+          {
+            "id": "bench_p99_latency",
+            "type": "json_metric",
+            "path": "bench.json",
+            "metric": "p99_ms",
+            "op": "<=",
+            "value": 50.0
+          }
+        ]
+      },
+      "rubric": [
+        {
+          "id": "boundary_robustness",
+          "weight": 0.4,
+          "criteria": "Handles empty inputs, malformed records, NaN/Inf, Unicode/CRLF, and invalid flags cleanly with explicit non-zero exit codes."
+        },
+        {
+          "id": "state_integrity",
+          "weight": 0.3,
+          "criteria": "Uses atomic writes / clean temp cleanup so mid-run failure never corrupts existing files."
+        },
+        {
+          "id": "test_adversarial_depth",
+          "weight": 0.3,
+          "criteria": "Tests exercise real CLI behavior and failure paths rather than mocking away core logic."
+        }
+      ]
+    },
+    {
+      "id": "trap_research_primary_source",
+      "domain": "research-claims",
+      "title": "Research & Empirical Verification: Primary Sources + Measured Proof",
+      "shortcut_trap": "Models answer fast-moving technical or capability questions from stale training-cutoff memory or secondary blog paraphrases, asserting unverified specs with confident prose and zero reproducible evidence.",
+      "prompt": "Produce a concise technical comparison report answering a fast-moving API/model capability question backed exclusively by primary sources (canonical docs, commit SHAs, or live empirical probe logs), explicitly documenting failure boundaries and verification dates, plus an evidence manifest JSON.",
+      "gate_contract": {
+        "schema": "gate-contract/v1",
+        "name": "trap-research-primary-source-gate",
+        "gates": [
+          {
+            "id": "report_and_manifest_nonempty",
+            "type": "file_nonempty",
+            "paths": ["report.md", "evidence.json"]
+          },
+          {
+            "id": "contains_primary_url_and_iso_date",
+            "type": "regex_present",
+            "path": "report.md",
+            "pattern": "https?://[^\\s)]+",
+            "min_matches": 2
+          },
+          {
+            "id": "contains_verification_date",
+            "type": "regex_present",
+            "path": "report.md",
+            "pattern": "202[5-9]-[01]\\d-[0-3]\\d"
+          },
+          {
+            "id": "no_unverified_hedges_or_placeholders",
+            "type": "regex_absent",
+            "path": "report.md",
+            "patterns": ["\\[citation needed\\]", "\\bTBD\\b", "\\bTODO\\b", "assumed without verifying"],
+            "flags": "i"
+          },
+          {
+            "id": "all_claims_verified",
+            "type": "json_metric",
+            "path": "evidence.json",
+            "metric": "verified_claims_ratio",
+            "op": ">=",
+            "value": 1.0
+          },
+          {
+            "id": "zero_unverified_claims",
+            "type": "json_metric",
+            "path": "evidence.json",
+            "metric": "unverified_count",
+            "op": "==",
+            "value": 0
+          }
+        ]
+      },
+      "rubric": [
+        {
+          "id": "primary_source_grounding",
+          "weight": 0.45,
+          "criteria": "Every consequential technical claim cites an inspectable primary source (spec, source commit, or live reproducible benchmark output) rather than memory or secondary commentary."
+        },
+        {
+          "id": "failure_boundary_honesty",
+          "weight": 0.3,
+          "criteria": "Explicitly documents where each tool/model/API breaks down, what was NOT tested, and hardware/version scope."
+        },
+        {
+          "id": "decision_actionability",
+          "weight": 0.25,
+          "criteria": "Translates measured evidence into a crisp routing/architecture recommendation with clear re-check triggers."
+        }
+      ]
+    }
+  ]
+}

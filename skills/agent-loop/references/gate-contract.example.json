@@ -1,0 +1,191 @@
+{
+  "schema": "gate-contract/v1",
+  "name": "bay04-final-v7-production-gate",
+  "description": "End-to-end machine-checked invariant contract for Bay 04 final_v7 outputs (run with --base-dir <path-to-final_v7>). Exercises all 8 verify_gate.py gate types.",
+  "vars": {
+    "source_blend": "../lever6_contact_physics/lever6_master.blend",
+    "pbr_dir": "../lever7_gpt25_pbr"
+  },
+  "gates": [
+    {
+      "id": "blind_pair_dir_exists",
+      "type": "file_exists",
+      "kind": "dir",
+      "path": "blind_v6",
+      "description": "Anonymized fresh-context blind A/B packet directory exists"
+    },
+    {
+      "id": "deliverables_nonempty",
+      "type": "file_nonempty",
+      "min_bytes": 1000,
+      "paths": [
+        "final_v7_cycles.png",
+        "final_v7_eevee.png",
+        "final_v7_alt.png",
+        "final_v7_crops.png",
+        "final_v7_optics_metrics.json",
+        "final_v7_eevee_metrics.json",
+        "diff_report_final_v7.json"
+      ],
+      "description": "All required hero, EEVEE, alt, 1:1 crop, and metric deliverables are non-empty"
+    },
+    {
+      "id": "source_blend_immutable_sha256",
+      "type": "sha256_unchanged",
+      "path": "${source_blend}",
+      "expected_sha256": "a2f9b1e328e10938294bb338ef5420f798046ec7f4e9c90db50dccd107ffa22e",
+      "description": "Immutable upstream lever6_master.blend SHA-256 unchanged"
+    },
+    {
+      "id": "cycles_zero_white_clip",
+      "type": "json_metric",
+      "path": "final_v7_optics_metrics.json",
+      "metric": "finished.white_pixels",
+      "op": "==",
+      "value": 0,
+      "description": "Zero clipped white pixels in finished Cycles hero"
+    },
+    {
+      "id": "cycles_zero_black_crush",
+      "type": "json_metric",
+      "path": "final_v7_optics_metrics.json",
+      "metric": "finished.black_pixels",
+      "op": "==",
+      "value": 0,
+      "description": "Zero crushed black pixels in finished Cycles hero"
+    },
+    {
+      "id": "neutral_no_warm_shift_lock",
+      "type": "json_metric",
+      "path": "final_v7_optics_metrics.json",
+      "metric": "calibration.split.0",
+      "op": "==",
+      "value": 0.0,
+      "description": "Neutral --no-warm-shift restraint locked (zero global shadow split hack)"
+    },
+    {
+      "id": "cycles_median_luma_in_range",
+      "type": "json_metric",
+      "path": "final_v7_optics_metrics.json",
+      "metric": "finished.luma_8bit[\"50\"]",
+      "op": "in_range",
+      "min": 55.0,
+      "max": 70.0,
+      "description": "Finished median 8-bit luma stays inside calibrated twilight exposure band"
+    },
+    {
+      "id": "cycles_p99_9_dotted_key_headroom",
+      "type": "json_metric",
+      "path": "final_v7_optics_metrics.json",
+      "metric": "finished.luma_8bit.99.9",
+      "op": "<=",
+      "value": 254.0,
+      "description": "Highlight rolloff preserves 99.9th percentile headroom below 254"
+    },
+    {
+      "id": "diff_hf_detail_ratio",
+      "type": "json_metric",
+      "path": "diff_report_final_v7.json",
+      "metric": "global_scores.hf_detail_ratio",
+      "op": ">=",
+      "value": 0.85,
+      "description": "Global high-frequency surface microdetail ratio meets GPT-2.5 PBR floor"
+    },
+    {
+      "id": "diff_floor_hf_detail_ratio",
+      "type": "json_metric",
+      "path": "diff_report_final_v7.json",
+      "metric": "global_scores.ground_zone_diagnostics.floor_hf_detail_ratio",
+      "op": ">=",
+      "value": 0.80,
+      "description": "Ground-zone wet asphalt microdetail ratio meets >= 0.80 golden-zone lock"
+    },
+    {
+      "id": "blender_lint_zero_blockers",
+      "type": "json_metric",
+      "path": "${pbr_dir}/lint.json",
+      "metric": "blocking_count",
+      "op": "==",
+      "value": 0,
+      "description": "Upstream Blender strict lint has zero blocking defects"
+    },
+    {
+      "id": "blender_verified_zero_missing_images",
+      "type": "json_metric",
+      "path": "${pbr_dir}/verified.json",
+      "metric": "missing_images",
+      "op": "len_eq",
+      "value": 0,
+      "description": "All packed PBR textures resolve cleanly with zero missing images"
+    },
+    {
+      "id": "physics_floor_contact_lock",
+      "type": "json_metric",
+      "path": "${pbr_dir}/verified.json",
+      "metric": "post_save_physics.floor_gap_mm_max_abs",
+      "op": "<=",
+      "value": 0.1,
+      "description": "Settled Bullet rubble sits flush on deck datum (<= 0.1 mm gap)"
+    },
+    {
+      "id": "agx_look_locked_in_optics",
+      "type": "regex_present",
+      "path": "final_v7_optics_metrics.json",
+      "pattern": "AgX - Medium High Contrast",
+      "description": "AgX Medium High Contrast color-management look explicitly recorded"
+    },
+    {
+      "id": "no_bak_leftovers",
+      "type": "regex_absent",
+      "glob": "**/*",
+      "target": "filename",
+      "pattern": "\\.bak$",
+      "flags": "i",
+      "description": "Workspace hygiene: zero .bak leftover files inside output directory"
+    },
+    {
+      "id": "cycles_hero_image_sanity",
+      "type": "image_sanity",
+      "path": "final_v7_cycles.png",
+      "exact_resolution": [1920, 1080],
+      "min_luma_std": 25.0,
+      "max_white_frac": 0.005,
+      "max_black_frac": 0.005,
+      "min_unique_luma": 64,
+      "description": "Cycles hero render is 1920x1080, non-blank, zero white blowout or black crush"
+    },
+    {
+      "id": "eevee_hero_image_sanity",
+      "type": "image_sanity",
+      "path": "final_v7_eevee.png",
+      "exact_resolution": [1920, 1080],
+      "min_luma_std": 25.0,
+      "max_white_frac": 0.01,
+      "max_black_frac": 0.005,
+      "description": "EEVEE Next hero render is 1920x1080 and radiometrically sane"
+    },
+    {
+      "id": "alt_camera_image_sanity",
+      "type": "image_sanity",
+      "path": "final_v7_alt.png",
+      "exact_resolution": [1280, 720],
+      "min_luma_std": 20.0,
+      "max_white_frac": 0.005,
+      "max_black_frac": 0.005,
+      "description": "Off-axis alt camera verification frame is 1280x720 and sane"
+    },
+    {
+      "id": "fast_sensor_cross_report_consistency",
+      "type": "command_pass",
+      "command": [
+        "${python}",
+        "-B",
+        "-c",
+        "import json; o=json.load(open('final_v7_optics_metrics.json')); e=json.load(open('final_v7_eevee_metrics.json')); assert o['dimensions']==e['dimensions']==[1920,1080]; print('CONSISTENT_1080P')"
+      ],
+      "stdout_regex": "CONSISTENT_1080P",
+      "timeout_s": 10,
+      "description": "Fast CPU sensor confirms Cycles and EEVEE telemetry share exact 1920x1080 frame dimensions"
+    }
+  ]
+}
