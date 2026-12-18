@@ -1,0 +1,1168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>__TITLE__</title>
+  <style>
+    :root {
+      --bg: #0c0e12;
+      --panel: rgba(14, 17, 23, 0.78);
+      --panel-border: rgba(255, 255, 255, 0.12);
+      --text: #edf1f7;
+      --muted: #98a4b8;
+      --accent: #5cb8ff;
+      --accent-soft: rgba(92, 184, 255, 0.18);
+      --ok: #5be39d;
+      --warn: #ffc857;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+    }
+
+    #stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    #gl-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      outline: none;
+    }
+
+    /* Reference Cycles Split-Wipe Overlay */
+    #wipe-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      display: none;
+      z-index: 15;
+    }
+
+    #wipe-layer.active {
+      display: block;
+    }
+
+    #wipe-clip {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      clip-path: inset(0 0 0 50%);
+    }
+
+    #wipe-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: #000;
+    }
+
+    #wipe-divider {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 2px;
+      background: rgba(255, 255, 255, 0.92);
+      box-shadow: 0 0 12px rgba(0, 0, 0, 0.85);
+      pointer-events: auto;
+      cursor: ew-resize;
+    }
+
+    #wipe-handle {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      background: rgba(14, 17, 23, 0.9);
+      border: 1.5px solid rgba(255, 255, 255, 0.85);
+      color: #fff;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+    }
+
+    .wipe-badge {
+      position: absolute;
+      top: 14px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      backdrop-filter: blur(10px);
+    }
+
+    #wipe-badge-left { left: 50%; transform: translateX(calc(-100% - 12px)); }
+    #wipe-badge-right { left: 50%; transform: translateX(12px); color: var(--warn); }
+
+    /* Compact Telemetry HUD */
+    #hud {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      z-index: 20;
+      min-width: 218px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      backdrop-filter: blur(12px);
+      font-size: 12px;
+      line-height: 1.45;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
+      transition: opacity 0.18s ease;
+    }
+
+    #hud.hidden { opacity: 0; pointer-events: none; }
+
+    #hud-title {
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: 0.02em;
+      color: var(--text);
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+
+    #hud-fps {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-weight: 700;
+      color: var(--ok);
+    }
+
+    .hud-grid {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 2px 12px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11.5px;
+    }
+
+    .hud-k { color: var(--muted); }
+    .hud-v { text-align: right; color: var(--text); }
+
+    /* Bottom Keycap Toolbar */
+    #toolbar {
+      position: absolute;
+      left: 50%;
+      bottom: 14px;
+      transform: translateX(-50%);
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: 10px;
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      backdrop-filter: blur(12px);
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+      transition: opacity 0.18s ease;
+    }
+
+    #toolbar.hidden { opacity: 0; pointer-events: none; }
+
+    .btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+      border-radius: 7px;
+      padding: 5px 9px;
+      font-size: 11.5px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.14s ease, border-color 0.14s ease;
+    }
+
+    .btn:hover {
+      background: rgba(255, 255, 255, 0.11);
+      border-color: rgba(255, 255, 255, 0.28);
+    }
+
+    .btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .btn:disabled {
+      opacity: 0.38;
+      cursor: not-allowed;
+    }
+
+    .kbd {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 10.5px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.12);
+      color: #fff;
+    }
+
+    /* Status Toast */
+    #toast {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      z-index: 25;
+      padding: 7px 12px;
+      border-radius: 8px;
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      backdrop-filter: blur(10px);
+      font-size: 12px;
+      color: var(--text);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease;
+    }
+
+    #toast.visible { opacity: 1; }
+
+    /* Loading / Error Overlay */
+    #overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      background: rgba(10, 12, 16, 0.92);
+      transition: opacity 0.28s ease;
+    }
+
+    #overlay.done {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    #progress-track {
+      width: 260px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+
+    #progress-bar {
+      width: 0%;
+      height: 100%;
+      background: var(--accent);
+      transition: width 0.15s ease;
+    }
+
+    #overlay-msg {
+      font-size: 13px;
+      color: var(--muted);
+      max-width: 480px;
+      text-align: center;
+      line-height: 1.5;
+    }
+
+    #crosshair {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 10px;
+      height: 10px;
+      margin: -5px 0 0 -5px;
+      border-radius: 999px;
+      border: 1.5px solid rgba(255, 255, 255, 0.72);
+      box-shadow: 0 0 6px rgba(0, 0, 0, 0.7);
+      pointer-events: none;
+      display: none;
+      z-index: 18;
+    }
+
+    #crosshair.active { display: block; }
+  </style>
+
+  <script type="importmap">
+__IMPORT_MAP__
+  </script>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="gl-canvas"></canvas>
+    <div id="crosshair"></div>
+
+    <div id="wipe-layer">
+      <div id="wipe-clip">
+        <img id="wipe-img" alt="Cycles Reference Render" />
+      </div>
+      <div id="wipe-divider">
+        <div id="wipe-handle">&#8596;</div>
+      </div>
+      <div id="wipe-badge-left" class="wipe-badge">WebGL2 Live</div>
+      <div id="wipe-badge-right" class="wipe-badge">Cycles Reference</div>
+    </div>
+
+    <div id="hud">
+      <div id="hud-title">
+        <span id="hud-scene">WebGL2 Scene</span>
+        <span id="hud-fps">-- FPS</span>
+      </div>
+      <div class="hud-grid">
+        <span class="hud-k">Frame</span><span class="hud-v" id="hud-ms">-- ms</span>
+        <span class="hud-k">Draw Calls</span><span class="hud-v" id="hud-calls">--</span>
+        <span class="hud-k">Triangles</span><span class="hud-v" id="hud-tris">--</span>
+        <span class="hud-k">Textures</span><span class="hud-v" id="hud-tex">--</span>
+        <span class="hud-k">Camera</span><span class="hud-v" id="hud-cam">--</span>
+        <span class="hud-k">ToneMap</span><span class="hud-v" id="hud-tm">AgX</span>
+        <span class="hud-k">Bloom</span><span class="hud-v" id="hud-bloom">OFF</span>
+      </div>
+    </div>
+
+    <div id="toolbar">
+      <button class="btn active" id="btn-hero" title="Snap to CAM_Hero (1)"><span class="kbd">1</span>Hero</button>
+      <button class="btn" id="btn-alt" title="Snap to CAM_Alt (2)"><span class="kbd">2</span>Alt</button>
+      <button class="btn" id="btn-walk" title="Toggle Free Walkthrough / Orbit (3)"><span class="kbd">3</span>Walk</button>
+      <button class="btn" id="btn-bloom" title="Toggle UnrealBloom Halation (B)"><span class="kbd">B</span>Bloom</button>
+      <button class="btn" id="btn-tm" title="Toggle AgX / ACESFilmic (T)"><span class="kbd">T</span>AgX</button>
+      <button class="btn" id="btn-wipe" title="Split-Wipe vs Cycles Reference (W)"><span class="kbd">W</span>Ref Wipe</button>
+      <button class="btn" id="btn-hud" title="Toggle HUD (H)"><span class="kbd">H</span>HUD</button>
+    </div>
+
+    <div id="toast"></div>
+
+    <div id="overlay">
+      <div id="progress-track"><div id="progress-bar"></div></div>
+      <div id="overlay-msg">Loading scene...</div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+    import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+    const DRACO_DECODER_PATH = '__DRACO_PATH__';
+
+    const canvas = document.getElementById('gl-canvas');
+    const stage = document.getElementById('stage');
+    const overlay = document.getElementById('overlay');
+    const overlayMsg = document.getElementById('overlay-msg');
+    const progressBar = document.getElementById('progress-bar');
+    const toastEl = document.getElementById('toast');
+    const hudEl = document.getElementById('hud');
+    const toolbarEl = document.getElementById('toolbar');
+    const crosshairEl = document.getElementById('crosshair');
+
+    const hudScene = document.getElementById('hud-scene');
+    const hudFps = document.getElementById('hud-fps');
+    const hudMs = document.getElementById('hud-ms');
+    const hudCalls = document.getElementById('hud-calls');
+    const hudTris = document.getElementById('hud-tris');
+    const hudTex = document.getElementById('hud-tex');
+    const hudCam = document.getElementById('hud-cam');
+    const hudTm = document.getElementById('hud-tm');
+    const hudBloom = document.getElementById('hud-bloom');
+
+    const btnHero = document.getElementById('btn-hero');
+    const btnAlt = document.getElementById('btn-alt');
+    const btnWalk = document.getElementById('btn-walk');
+    const btnBloom = document.getElementById('btn-bloom');
+    const btnTm = document.getElementById('btn-tm');
+    const btnWipe = document.getElementById('btn-wipe');
+    const btnHud = document.getElementById('btn-hud');
+
+    const wipeLayer = document.getElementById('wipe-layer');
+    const wipeClip = document.getElementById('wipe-clip');
+    const wipeImg = document.getElementById('wipe-img');
+    const wipeDivider = document.getElementById('wipe-divider');
+    const wipeBadgeLeft = document.getElementById('wipe-badge-left');
+    const wipeBadgeRight = document.getElementById('wipe-badge-right');
+
+    let toastTimer = null;
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('visible');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('visible'), 2200);
+    }
+
+    function setProgress(pct, msg) {
+      progressBar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+      if (msg) overlayMsg.textContent = msg;
+    }
+
+    // Renderer (WebGL2 + physically correct PBR + AgX / ACESFilmic)
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: false,
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(stage.clientWidth, stage.clientHeight, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.AgXToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x101318);
+
+    const camera = new THREE.PerspectiveCamera(
+      45,
+      Math.max(1, stage.clientWidth) / Math.max(1, stage.clientHeight),
+      0.05,
+      2000
+    );
+    camera.position.set(0, 1.6, 5);
+
+    const controls = new OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.maxDistance = 500;
+    controls.screenSpacePanning = true;
+
+    // Post-processing pipeline (HalfFloat MSAA -> RenderPass -> UnrealBloomPass -> OutputPass)
+    const rt = new THREE.WebGLRenderTarget(
+      Math.max(1, stage.clientWidth),
+      Math.max(1, stage.clientHeight),
+      {
+        type: THREE.HalfFloatType,
+        samples: 4,
+      }
+    );
+    const composer = new EffectComposer(renderer, rt);
+    const renderPass = new RenderPass(scene, camera);
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, stage.clientWidth), Math.max(1, stage.clientHeight)),
+      0.18,
+      0.42,
+      1.05
+    );
+    const outputPass = new OutputPass();
+    composer.addPass(renderPass);
+    composer.addPass(bloomPass);
+    composer.addPass(outputPass);
+
+    const state = {
+      meta: null,
+      sceneBounds: new THREE.Box3(),
+      sceneCenter: new THREE.Vector3(),
+      sceneRadius: 5.0,
+      activeCamName: 'Orbit',
+      activePose: null,
+      walkMode: false,
+      bloomEnabled: false,
+      toneMappingName: 'AgX',
+      wipeEnabled: false,
+      wipeRatio: 0.5,
+      hudVisible: true,
+      yaw: 0,
+      pitch: 0,
+      dragLook: false,
+      lastPointerX: 0,
+      lastPointerY: 0,
+      keys: Object.create(null),
+      moveSpeed: 3.5,
+      hasRefRender: false,
+      lockedAspect: null,
+      defaultFog: null,
+    };
+
+    function applyCameraShift(pose) {
+      camera.clearViewOffset();
+      const sx = pose?.shift_x || 0;
+      const sy = pose?.shift_y || 0;
+      if (Math.abs(sx) > 1e-5 || Math.abs(sy) > 1e-5) {
+        const w = Math.max(1, stage.clientWidth);
+        const h = Math.max(1, stage.clientHeight);
+        // Blender shift_x/shift_y are normalized by the larger sensor dimension
+        const refDim = Math.max(w, h);
+        const offX = sx * refDim;
+        const offY = -sy * refDim;
+        camera.setViewOffset(w, h, offX, offY, w, h);
+      }
+    }
+
+    function computeAutoAltPose() {
+      const c = state.sceneCenter.clone();
+      const r = Math.max(2.0, state.sceneRadius);
+      const pos = c.clone().add(new THREE.Vector3(r * 1.15, r * 0.85, r * 1.25));
+      const m = new THREE.Matrix4().lookAt(pos, c, new THREE.Vector3(0, 1, 0));
+      const q = new THREE.Quaternion().setFromRotationMatrix(m);
+      return {
+        name: 'CAM_Alt (Auto)',
+        position: [pos.x, pos.y, pos.z],
+        quaternion: [q.x, q.y, q.z, q.w],
+        fov_y_deg: 42.0,
+        clip_start: 0.05,
+        clip_end: Math.max(500, r * 40),
+        shift_x: 0,
+        shift_y: 0,
+      };
+    }
+
+    function syncWalkEulerFromCamera() {
+      const euler = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
+      state.yaw = euler.y;
+      state.pitch = Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, euler.x));
+    }
+
+    function snapToCamera(pose, label) {
+      if (!pose) return;
+      exitWalkMode(false);
+      state.activePose = pose;
+      state.activeCamName = label || pose.name || 'Camera';
+
+      camera.position.fromArray(pose.position);
+      camera.quaternion.fromArray(pose.quaternion);
+      if (pose.fov_y_deg) camera.fov = pose.fov_y_deg;
+      if (pose.clip_start) camera.near = Math.max(0.01, pose.clip_start);
+      if (pose.clip_end) camera.far = Math.max(camera.near + 10, pose.clip_end);
+      applyCameraShift(pose);
+      camera.updateProjectionMatrix();
+
+      // Place OrbitControls target along camera forward ray near scene center distance
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+      const toCenter = state.sceneCenter.clone().sub(camera.position);
+      const projDist = toCenter.dot(forward);
+      const targetDist = projDist > 0.35 ? projDist : Math.max(2.0, state.sceneRadius * 0.8);
+      controls.target.copy(camera.position).addScaledVector(forward, targetDist);
+      controls.update();
+      syncWalkEulerFromCamera();
+      updateUiButtons();
+    }
+
+    function enterWalkMode() {
+      state.walkMode = true;
+      controls.enabled = false;
+      camera.clearViewOffset();
+      syncWalkEulerFromCamera();
+      state.activeCamName = 'Free Walk';
+      crosshairEl.classList.add('active');
+      updateUiButtons();
+      showToast('Free Walk: WASD + Q/E move, Drag or Click for Mouse Look, 3 to Orbit');
+    }
+
+    function exitWalkMode(showMsg = true) {
+      if (!state.walkMode) return;
+      state.walkMode = false;
+      if (document.pointerLockElement === canvas) {
+        document.exitPointerLock();
+      }
+      controls.enabled = true;
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+      controls.target.copy(camera.position).addScaledVector(forward, Math.max(2.0, state.sceneRadius * 0.5));
+      controls.update();
+      crosshairEl.classList.remove('active');
+      state.activeCamName = 'Orbit';
+      updateUiButtons();
+      if (showMsg) showToast('Orbit Mode (WASD pans, Drag orbits)');
+    }
+
+    function setToneMapping(name) {
+      state.toneMappingName = name;
+      renderer.toneMapping = name === 'AgX' ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;
+      hudTm.textContent = name;
+      btnTm.innerHTML = `<span class="kbd">T</span>${name}`;
+    }
+
+    function setBloom(enabled) {
+      state.bloomEnabled = enabled;
+      hudBloom.textContent = enabled ? 'ON' : 'OFF';
+      btnBloom.classList.toggle('active', enabled);
+    }
+
+    function setWipeRatio(r) {
+      state.wipeRatio = Math.max(0.02, Math.min(0.98, r));
+      const pct = (state.wipeRatio * 100).toFixed(2);
+      wipeClip.style.clipPath = `inset(0 0 0 ${pct}%)`;
+      wipeDivider.style.left = `${pct}%`;
+      wipeBadgeLeft.style.left = `${pct}%`;
+      wipeBadgeRight.style.left = `${pct}%`;
+    }
+
+    function updateViewportSize() {
+      let w = Math.max(1, stage.clientWidth);
+      let h = Math.max(1, stage.clientHeight);
+      if (state.wipeEnabled && state.lockedAspect) {
+        const winAspect = w / h;
+        let cw = w;
+        let ch = h;
+        if (winAspect > state.lockedAspect) {
+          cw = Math.round(h * state.lockedAspect);
+        } else {
+          ch = Math.round(w / state.lockedAspect);
+        }
+        canvas.style.width = `${cw}px`;
+        canvas.style.height = `${ch}px`;
+        canvas.style.position = 'absolute';
+        canvas.style.left = `${Math.round((w - cw) / 2)}px`;
+        canvas.style.top = `${Math.round((h - ch) / 2)}px`;
+        w = cw;
+        h = ch;
+      } else {
+        canvas.style.width = '100%';
+        canvas.style.height = '100%';
+        canvas.style.position = 'static';
+        canvas.style.left = '';
+        canvas.style.top = '';
+      }
+
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      if (state.activePose && !state.walkMode) {
+        applyCameraShift(state.activePose);
+      }
+      camera.updateProjectionMatrix();
+      composer.setSize(w, h);
+      bloomPass.setSize(w, h);
+    }
+
+    function setWipeEnabled(enabled) {
+      if (enabled && !state.hasRefRender) {
+        showToast('No Cycles reference PNG attached (--ref-render)');
+        return;
+      }
+      state.wipeEnabled = enabled;
+      wipeLayer.classList.toggle('active', enabled);
+      btnWipe.classList.toggle('active', enabled);
+      if (enabled && state.meta?.cameras?.hero) {
+        snapToCamera(state.meta.cameras.hero, state.meta.cameras.hero.name || 'CAM_Hero');
+        setWipeRatio(state.wipeRatio);
+      }
+      updateViewportSize();
+    }
+
+    function updateUiButtons() {
+      const cam = state.activeCamName;
+      const heroName = state.meta?.cameras?.hero?.name || 'CAM_Hero';
+      const altName = state.meta?.cameras?.alt?.name || 'CAM_Alt';
+      btnHero.classList.toggle('active', !state.walkMode && cam === heroName);
+      btnAlt.classList.toggle('active', !state.walkMode && (cam === altName || cam === 'CAM_Alt (Auto)'));
+      btnWalk.classList.toggle('active', state.walkMode);
+      hudCam.textContent = cam;
+    }
+
+    // Wipe divider drag handling
+    let draggingWipe = false;
+    wipeDivider.addEventListener('pointerdown', (e) => {
+      draggingWipe = true;
+      wipeDivider.setPointerCapture(e.pointerId);
+      e.stopPropagation();
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (draggingWipe) {
+        const rect = stage.getBoundingClientRect();
+        setWipeRatio((e.clientX - rect.left) / Math.max(1, rect.width));
+        return;
+      }
+      if (state.walkMode && (document.pointerLockElement === canvas || state.dragLook)) {
+        const dx = document.pointerLockElement === canvas ? e.movementX : (e.clientX - state.lastPointerX);
+        const dy = document.pointerLockElement === canvas ? e.movementY : (e.clientY - state.lastPointerY);
+        state.lastPointerX = e.clientX;
+        state.lastPointerY = e.clientY;
+        const sens = 0.0024;
+        state.yaw -= dx * sens;
+        state.pitch = Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, state.pitch - dy * sens));
+        camera.quaternion.setFromEuler(new THREE.Euler(state.pitch, state.yaw, 0, 'YXZ'));
+      }
+    });
+    window.addEventListener('pointerup', () => {
+      draggingWipe = false;
+      state.dragLook = false;
+    });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!state.walkMode) return;
+      state.dragLook = true;
+      state.lastPointerX = e.clientX;
+      state.lastPointerY = e.clientY;
+    });
+    canvas.addEventListener('dblclick', () => {
+      if (state.walkMode && canvas.requestPointerLock) {
+        canvas.requestPointerLock();
+      }
+    });
+
+    // Toolbar clicks
+    btnHero.addEventListener('click', () => {
+      if (state.meta?.cameras?.hero) {
+        snapToCamera(state.meta.cameras.hero, state.meta.cameras.hero.name || 'CAM_Hero');
+      }
+    });
+    btnAlt.addEventListener('click', () => {
+      const alt = state.meta?.cameras?.alt || computeAutoAltPose();
+      snapToCamera(alt, alt.name || 'CAM_Alt');
+    });
+    btnWalk.addEventListener('click', () => {
+      if (state.walkMode) exitWalkMode(true);
+      else enterWalkMode();
+    });
+    btnBloom.addEventListener('click', () => setBloom(!state.bloomEnabled));
+    btnTm.addEventListener('click', () => {
+      setToneMapping(state.toneMappingName === 'AgX' ? 'ACESFilmic' : 'AgX');
+    });
+    btnWipe.addEventListener('click', () => setWipeEnabled(!state.wipeEnabled));
+    btnHud.addEventListener('click', () => {
+      state.hudVisible = !state.hudVisible;
+      hudEl.classList.toggle('hidden', !state.hudVisible);
+      toolbarEl.classList.toggle('hidden', !state.hudVisible);
+    });
+
+    // Keyboard controls
+    window.addEventListener('keydown', (e) => {
+      const code = e.code;
+      state.keys[code] = true;
+      if (e.repeat) return;
+
+      if (code === 'Digit1') {
+        if (state.meta?.cameras?.hero) {
+          snapToCamera(state.meta.cameras.hero, state.meta.cameras.hero.name || 'CAM_Hero');
+        }
+      } else if (code === 'Digit2') {
+        const alt = state.meta?.cameras?.alt || computeAutoAltPose();
+        snapToCamera(alt, alt.name || 'CAM_Alt');
+      } else if (code === 'Digit3') {
+        if (state.walkMode) exitWalkMode(true);
+        else enterWalkMode();
+      } else if (code === 'KeyB') {
+        setBloom(!state.bloomEnabled);
+        showToast(`Bloom ${state.bloomEnabled ? 'ON' : 'OFF'}`);
+      } else if (code === 'KeyT') {
+        const next = state.toneMappingName === 'AgX' ? 'ACESFilmic' : 'AgX';
+        setToneMapping(next);
+        showToast(`Tone Mapping: ${next}`);
+      } else if (code === 'KeyW' && !state.walkMode && !e.shiftKey && !state.keys['KeyA'] && !state.keys['KeyS'] && !state.keys['KeyD']) {
+        // Note: W toggles split-wipe when not moving in walk mode; Hold Shift+W or enter Walk mode (3) to move forward freely
+        if (state.hasRefRender && !state.walkMode) {
+          setWipeEnabled(!state.wipeEnabled);
+        }
+      } else if (code === 'KeyH') {
+        state.hudVisible = !state.hudVisible;
+        hudEl.classList.toggle('hidden', !state.hudVisible);
+        toolbarEl.classList.toggle('hidden', !state.hudVisible);
+      } else if (code === 'KeyF') {
+        if (state.defaultFog) {
+          scene.fog = scene.fog ? null : state.defaultFog;
+          showToast(`Atmospheric Haze: ${scene.fog ? 'ON' : 'OFF'}`);
+        }
+      } else if (code === 'KeyR') {
+        if (state.activePose) snapToCamera(state.activePose, state.activeCamName);
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      state.keys[e.code] = false;
+    });
+
+    window.addEventListener('resize', updateViewportSize);
+
+    // Configure shadows & lighting cleanly without double-lighting exported KHR_lights_punctual
+    function setupLightingAndShadows(gltfRoot, meta) {
+      const bounds = new THREE.Box3().setFromObject(gltfRoot);
+      if (bounds.isEmpty()) {
+        bounds.set(new THREE.Vector3(-5, 0, -5), new THREE.Vector3(5, 5, 5));
+      }
+      state.sceneBounds.copy(bounds);
+      bounds.getCenter(state.sceneCenter);
+      const sphere = new THREE.Sphere();
+      bounds.getBoundingSphere(sphere);
+      state.sceneRadius = Math.max(1.5, sphere.radius);
+
+      // Fit DirectionalLight shadow frustum tightly around hero_bounds (yard) rather than 300m skyline!
+      const hb = meta?.hero_bounds;
+      const heroCenter = (hb && Array.isArray(hb.center))
+        ? new THREE.Vector3().fromArray(hb.center)
+        : state.sceneCenter.clone();
+      const heroRadius = (hb && typeof hb.radius === 'number')
+        ? Math.max(2.0, hb.radius)
+        : state.sceneRadius;
+      state.moveSpeed = Math.max(1.8, Math.min(12.0, Math.min(heroRadius, 28.0) * 0.35));
+
+      const shadowExtent = Math.max(5.5, Math.min(26.0, heroRadius * 1.15));
+      let primaryDirLight = null;
+
+      gltfRoot.traverse((obj) => {
+        if (obj.isMesh) {
+          const isFar = (obj.userData && obj.userData.web_zone === 'far')
+            || (typeof obj.name === 'string' && obj.name.startsWith('Far_'));
+          obj.castShadow = !isFar;
+          obj.receiveShadow = true;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const mat of mats) {
+            if (!mat) continue;
+            if (mat.aoMap) {
+              mat.aoMapIntensity = 1.0;
+            }
+            if (!mat.transparent) {
+              mat.depthWrite = true;
+            }
+          }
+        } else if (obj.isDirectionalLight) {
+          if (!primaryDirLight || obj.intensity > primaryDirLight.intensity) {
+            primaryDirLight = obj;
+          }
+        } else if (obj.isPointLight || obj.isSpotLight) {
+          obj.decay = 2;
+          // Guard against runaway Cycles bounce/fill cheats blowing out raster exposure
+          if (obj.intensity > 220) {
+            obj.intensity = 220;
+          }
+        }
+      });
+
+      if (!primaryDirLight && meta?.sun) {
+        const c = meta.sun.color || [1, 1, 1];
+        primaryDirLight = new THREE.DirectionalLight(
+          new THREE.Color().setRGB(c[0], c[1], c[2], THREE.LinearSRGBColorSpace),
+          Math.max(0.2, Math.min(12.0, meta.sun.energy || 2.5))
+        );
+        const dir = new THREE.Vector3().fromArray(meta.sun.direction_to_sun || [0.4, 0.8, 0.4]).normalize();
+        primaryDirLight.position.copy(heroCenter).addScaledVector(dir, shadowExtent * 2.0);
+        primaryDirLight.target.position.copy(heroCenter);
+        scene.add(primaryDirLight);
+        scene.add(primaryDirLight.target);
+      }
+
+      if (primaryDirLight) {
+        const sunDir = meta?.sun?.direction_to_sun
+          ? new THREE.Vector3().fromArray(meta.sun.direction_to_sun).normalize()
+          : new THREE.Vector3(0, 0, 1)
+              .applyQuaternion(primaryDirLight.getWorldQuaternion(new THREE.Quaternion()))
+              .normalize();
+        if (primaryDirLight.parent !== scene) {
+          scene.attach(primaryDirLight);
+        }
+        primaryDirLight.scale.set(1, 1, 1);
+        primaryDirLight.intensity = Math.max(0.1, Math.min(12.0, primaryDirLight.intensity));
+        primaryDirLight.castShadow = true;
+        primaryDirLight.shadow.mapSize.set(2048, 2048);
+        primaryDirLight.shadow.bias = -0.00035;
+        primaryDirLight.shadow.normalBias = 0.025;
+        primaryDirLight.shadow.radius = 2.0;
+        primaryDirLight.position.copy(heroCenter).addScaledVector(sunDir, shadowExtent * 2.2);
+        primaryDirLight.target.position.copy(heroCenter);
+        if (primaryDirLight.target.parent !== scene) {
+          scene.add(primaryDirLight.target);
+        }
+        primaryDirLight.target.updateMatrixWorld();
+        const sc = primaryDirLight.shadow.camera;
+        sc.left = -shadowExtent;
+        sc.right = shadowExtent;
+        sc.top = shadowExtent;
+        sc.bottom = -shadowExtent;
+        sc.near = 0.2;
+        sc.far = shadowExtent * 5.0;
+        sc.updateProjectionMatrix();
+      }
+    }
+
+    async function applyExternalLightmaps(gltfRoot, meta) {
+      const lmList = meta?.lightmaps;
+      if (!Array.isArray(lmList) || lmList.length === 0) return;
+
+      const byMat = new Map();
+      const byObj = new Map();
+      for (const entry of lmList) {
+        if (!entry.file) continue;
+        if (entry.material) byMat.set(entry.material, entry);
+        if (entry.object) byObj.set(entry.object, entry);
+      }
+
+      const texLoader = new THREE.TextureLoader();
+      const cache = new Map();
+      const loadTex = async (file, uvChannel) => {
+        const key = `${file}#${uvChannel}`;
+        if (cache.has(key)) return cache.get(key);
+        const tex = await texLoader.loadAsync(`./${file}`);
+        tex.flipY = false;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.channel = uvChannel;
+        cache.set(key, tex);
+        return tex;
+      };
+
+      const tasks = [];
+      gltfRoot.traverse((obj) => {
+        if (!obj.isMesh) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (!mat) continue;
+          const entry = byMat.get(mat.name) || byObj.get(obj.name);
+          if (!entry) continue;
+          tasks.push(
+            loadTex(entry.file, entry.uv_channel ?? 1).then((tex) => {
+              mat.lightMap = tex;
+              mat.lightMapIntensity = entry.intensity ?? 0.85;
+              mat.needsUpdate = true;
+            }).catch((err) => console.warn('Lightmap load skipped:', entry.file, err))
+          );
+        }
+      });
+      await Promise.all(tasks);
+    }
+
+    async function setupEnvironment(meta) {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      pmrem.compileEquirectangularShader();
+
+      const world = meta?.world || {};
+      const strength = typeof world.strength === 'number' ? world.strength : 1.0;
+      const envHint = typeof world.env_intensity_hint === 'number' ? world.env_intensity_hint : 0.55;
+
+      // Subtle atmospheric dusk haze matched to HDRI horizon color (outdoor large scenes)
+      if (typeof world.fog_density === 'number' && world.fog_density > 1e-5) {
+        const hc = Array.isArray(world.horizon_color) ? world.horizon_color : [0.22, 0.19, 0.17];
+        const fogCol = new THREE.Color().setRGB(
+          Math.min(1.0, hc[0]),
+          Math.min(1.0, hc[1]),
+          Math.min(1.0, hc[2]),
+          THREE.LinearSRGBColorSpace
+        );
+        state.defaultFog = new THREE.FogExp2(fogCol, world.fog_density);
+        scene.fog = state.defaultFog;
+      }
+
+      if (world.env_file) {
+        try {
+          setProgress(25, `Loading HDRI environment (${world.env_file})...`);
+          const hdrLoader = new HDRLoader();
+          const hdrTex = await hdrLoader.loadAsync(`./${world.env_file}`);
+          hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+          const envRT = pmrem.fromEquirectangular(hdrTex);
+          scene.environment = envRT.texture;
+          // Calibrate unoccluded hemisphere IBL so shaded alleys keep Cycles mood & contrast
+          scene.environmentIntensity = Math.max(0.12, Math.min(1.25, strength * envHint));
+          scene.background = envRT.texture;
+          scene.backgroundIntensity = Math.max(0.15, Math.min(2.0, strength * 0.92));
+          if (typeof world.rotation_z_rad === 'number' && Math.abs(world.rotation_z_rad) > 1e-4) {
+            scene.environmentRotation.set(0, world.rotation_z_rad, 0);
+            scene.backgroundRotation.set(0, world.rotation_z_rad, 0);
+          }
+          hdrTex.dispose();
+          pmrem.dispose();
+          return;
+        } catch (err) {
+          console.warn('HDRI load failed, falling back to RoomEnvironment:', err);
+        }
+      }
+
+      const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      scene.environment = envTex;
+      scene.environmentIntensity = Math.max(0.15, Math.min(1.2, (strength || 0.7) * 0.65));
+      if (Array.isArray(world.background_color) && world.background_color.length >= 3) {
+        scene.background = new THREE.Color().setRGB(
+          world.background_color[0],
+          world.background_color[1],
+          world.background_color[2],
+          THREE.LinearSRGBColorSpace
+        );
+      }
+      pmrem.dispose();
+    }
+
+    async function bootstrap() {
+      try {
+        setProgress(10, 'Loading scene_meta.json...');
+        const metaResp = await fetch('./scene_meta.json');
+        if (!metaResp.ok) throw new Error(`HTTP ${metaResp.status} loading scene_meta.json`);
+        const meta = await metaResp.json();
+        state.meta = meta;
+
+        if (meta.scene_name) {
+          hudScene.textContent = meta.scene_name;
+        }
+
+        // Color management parity from Blender
+        const cm = meta.color_management || {};
+        const useAgx = !cm.view_transform || String(cm.view_transform).toLowerCase().includes('agx');
+        setToneMapping(useAgx ? 'AgX' : 'ACESFilmic');
+        const ev = typeof cm.exposure === 'number' ? cm.exposure : 0.0;
+        const lookScale = String(cm.look || '').toLowerCase().includes('high contrast') ? 0.88 : 1.0;
+        renderer.toneMappingExposure = Math.pow(2.0, Math.max(-6, Math.min(6, ev))) * lookScale;
+
+        // Optional Cycles Reference Split-Wipe
+        if (meta.ref_render && meta.ref_render.file) {
+          state.hasRefRender = true;
+          wipeImg.src = `./${meta.ref_render.file}`;
+          if (meta.ref_render.width && meta.ref_render.height) {
+            state.lockedAspect = meta.ref_render.width / meta.ref_render.height;
+          } else if (meta.cameras?.hero?.render_aspect) {
+            state.lockedAspect = meta.cameras.hero.render_aspect;
+          }
+          btnWipe.disabled = false;
+        } else {
+          btnWipe.disabled = true;
+        }
+
+        await setupEnvironment(meta);
+
+        // Load Draco-compressed GLB
+        setProgress(45, 'Loading scene.glb...');
+        const dracoLoader = new DRACOLoader();
+        dracoLoader.setDecoderPath(DRACO_DECODER_PATH);
+        const gltfLoader = new GLTFLoader();
+        gltfLoader.setDRACOLoader(dracoLoader);
+
+        const gltf = await new Promise((resolve, reject) => {
+          gltfLoader.load(
+            `./${meta.glb_file || 'scene.glb'}`,
+            resolve,
+            (evProg) => {
+              if (evProg.total > 0) {
+                setProgress(45 + 45 * (evProg.loaded / evProg.total), 'Streaming Draco geometry & PBR textures...');
+              }
+            },
+            reject
+          );
+        });
+
+        scene.add(gltf.scene);
+        setupLightingAndShadows(gltf.scene, meta);
+        await applyExternalLightmaps(gltf.scene, meta);
+
+        // Snap to exact CAM_Hero on load
+        if (meta.cameras?.hero) {
+          snapToCamera(meta.cameras.hero, meta.cameras.hero.name || 'CAM_Hero');
+        } else {
+          snapToCamera(computeAutoAltPose(), 'Auto View');
+        }
+
+        if (!meta.cameras?.alt) {
+          btnAlt.title = 'Snap to Auto Elevated Alt View (2)';
+        }
+
+        setProgress(100, 'Ready');
+        overlay.classList.add('done');
+        dracoLoader.dispose();
+      } catch (err) {
+        console.error(err);
+        const hint = window.location.protocol === 'file:'
+          ? ' Serve this folder via HTTP (e.g. python -m http.server 8000) instead of file://.'
+          : '';
+        overlayMsg.textContent = `Load error: ${err.message}.${hint}`;
+        progressBar.style.background = '#ff6b6b';
+      }
+    }
+
+    // Smooth WASD movement in both Walk mode and Orbit mode
+    const _fwd = new THREE.Vector3();
+    const _right = new THREE.Vector3();
+    const _move = new THREE.Vector3();
+    const _up = new THREE.Vector3(0, 1, 0);
+
+    function updateNavigation(dt) {
+      const k = state.keys;
+      const forwardInput = (k['KeyW'] && (state.walkMode || !state.hasRefRender || k['ShiftLeft'] || k['ShiftRight']) ? 1 : 0)
+        + (k['ArrowUp'] ? 1 : 0)
+        - (k['KeyS'] || k['ArrowDown'] ? 1 : 0);
+      const strafeInput = (k['KeyD'] || k['ArrowRight'] ? 1 : 0)
+        - (k['KeyA'] || k['ArrowLeft'] ? 1 : 0);
+      const vertInput = (k['KeyE'] || k['Space'] ? 1 : 0)
+        - (k['KeyQ'] || k['ControlLeft'] ? 1 : 0);
+
+      if (forwardInput !== 0 || strafeInput !== 0 || vertInput !== 0) {
+        const sprint = (k['ShiftLeft'] || k['ShiftRight']) ? 2.4 : 1.0;
+        const speed = state.moveSpeed * sprint * dt;
+        camera.getWorldDirection(_fwd);
+        if (!state.walkMode) {
+          _fwd.y = 0;
+          if (_fwd.lengthSq() < 1e-6) _fwd.set(0, 0, -1);
+          _fwd.normalize();
+        }
+        _right.crossVectors(_fwd, _up).normalize();
+        _move.set(0, 0, 0)
+          .addScaledVector(_fwd, forwardInput * speed)
+          .addScaledVector(_right, strafeInput * speed)
+          .addScaledVector(_up, vertInput * speed);
+
+        camera.position.add(_move);
+        if (!state.walkMode) {
+          controls.target.add(_move);
+          state.activeCamName = 'Orbit';
+          updateUiButtons();
+        }
+      }
+
+      if (!state.walkMode) {
+        controls.update();
+      }
+    }
+
+    // Main 60+ FPS render loop + telemetry
+    let prevTime = performance.now();
+    let fpsAccum = 0;
+    let fpsFrames = 0;
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.1, Math.max(0.0001, (now - prevTime) / 1000));
+      prevTime = now;
+
+      updateNavigation(dt);
+
+      if (state.bloomEnabled) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
+
+      fpsAccum += dt;
+      fpsFrames += 1;
+      if (fpsAccum >= 0.25) {
+        const fps = fpsFrames / fpsAccum;
+        const ms = (fpsAccum / fpsFrames) * 1000;
+        hudFps.textContent = `${Math.round(fps)} FPS`;
+        hudFps.style.color = fps >= 55 ? 'var(--ok)' : (fps >= 30 ? 'var(--warn)' : '#ff6b6b');
+        hudMs.textContent = `${ms.toFixed(1)} ms`;
+        hudCalls.textContent = String(renderer.info.render.calls);
+        hudTris.textContent = renderer.info.render.triangles.toLocaleString();
+        hudTex.textContent = String(renderer.info.memory.textures);
+        fpsAccum = 0;
+        fpsFrames = 0;
+      }
+    }
+
+    bootstrap();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
