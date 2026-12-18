@@ -11,6 +11,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -282,12 +283,29 @@ def _inject_handheld_camera(
     }
 
 
+def _curve_world_points(obj: bpy.types.Object) -> list[Vector]:
+    """Return world-space control points for a Blender CURVE object."""
+    mw = obj.matrix_world
+    pts: list[Vector] = []
+    data = getattr(obj, "data", None)
+    if data is None or not hasattr(data, "splines"):
+        return pts
+    for sp in data.splines:
+        if sp.type == "BEZIER":
+            pts.extend(mw @ bp.co for bp in sp.bezier_points)
+        else:
+            pts.extend(mw @ Vector((p.co[0], p.co[1], p.co[2])) for p in sp.points)
+    return pts
+
+
 def _top_pivot_and_length(obj: bpy.types.Object) -> tuple[Vector, float]:
     """Compute physical top attachment pivot in world space and vertical pendulum length (meters)."""
     mw = obj.matrix_world
     world_pts: list[Vector] = []
     if obj.type == "MESH" and obj.data is not None and len(obj.data.vertices) > 0:
         world_pts = [mw @ v.co for v in obj.data.vertices]
+    elif obj.type == "CURVE":
+        world_pts = _curve_world_points(obj)
     elif hasattr(obj, "bound_box") and obj.bound_box:
         world_pts = [mw @ Vector(c) for c in obj.bound_box]
 
@@ -304,6 +322,384 @@ def _top_pivot_and_length(obj: bpy.types.Object) -> tuple[Vector, float]:
     px = sum(p.x for p in top_band) / len(top_band)
     py = sum(p.y for p in top_band) / len(top_band)
     return Vector((px, py, z_max)), float(height)
+
+
+def _principal_xy_axis(world_pts: list[Vector]) -> Vector:
+    """Return unit XY direction of maximum horizontal spread via 2x2 covariance eigenvector."""
+    n = len(world_pts)
+    if n < 2:
+        return Vector((1.0, 0.0, 0.0))
+    mx = sum(p.x for p in world_pts) / n
+    my = sum(p.y for p in world_pts) / n
+    cxx = sum((p.x - mx) ** 2 for p in world_pts)
+    cyy = sum((p.y - my) ** 2 for p in world_pts)
+    cxy = sum((p.x - mx) * (p.y - my) for p in world_pts)
+    if cxx + cyy < 1e-12:
+        return Vector((1.0, 0.0, 0.0))
+    angle = 0.5 * math.atan2(2.0 * cxy, cxx - cyy)
+    return Vector((math.cos(angle), math.sin(angle), 0.0)).normalized()
+
+
+def _is_double_ended_cable(obj: bpy.types.Object) -> bool:
+    """Detect hanging double-ended catenary cables/ropes (CURVE or MESH) whose middle sags below both ends."""
+    if obj.type not in ("CURVE", "MESH") or obj.data is None:
+        return False
+
+    mw = obj.matrix_world
+    if obj.type == "CURVE":
+        splines = list(obj.data.splines)
+        if len(splines) == 1 and not splines[0].use_cyclic_u:
+            sp = splines[0]
+            raw_pts = (
+                [mw @ bp.co for bp in sp.bezier_points]
+                if sp.type == "BEZIER"
+                else [mw @ Vector((p.co[0], p.co[1], p.co[2])) for p in sp.points]
+            )
+            if len(raw_pts) >= 3:
+                a_w, b_w = raw_pts[0], raw_pts[-1]
+                span_xy = math.hypot(b_w.x - a_w.x, b_w.y - a_w.y)
+                mid_z = min(p.z for p in raw_pts[1:-1])
+                sag = min(a_w.z, b_w.z) - mid_z
+                if span_xy >= 0.35 and sag >= max(0.06, 0.10 * span_xy):
+                    return True
+        return False
+
+    # MESH heuristic: horizontal span significantly exceeds cross-section, and both ends sit higher than middle sag.
+    verts = obj.data.vertices
+    if len(verts) < 6:
+        return False
+    world_pts = [mw @ v.co for v in verts]
+    axis_xy = _principal_xy_axis(world_pts)
+    projs = [p.x * axis_xy.x + p.y * axis_xy.y for p in world_pts]
+    p_min, p_max = min(projs), max(projs)
+    span_xy = p_max - p_min
+    if span_xy < 0.45:
+        return False
+    zs = [p.z for p in world_pts]
+    height = max(0.05, max(zs) - min(zs))
+    if span_xy / height < 0.65:
+        return False
+
+    end_a_zs = [p.z for p, s in zip(world_pts, projs) if s <= p_min + 0.08 * span_xy]
+    end_b_zs = [p.z for p, s in zip(world_pts, projs) if s >= p_max - 0.08 * span_xy]
+    mid_zs = [p.z for p, s in zip(world_pts, projs) if p_min + 0.25 * span_xy <= s <= p_max - 0.25 * span_xy]
+    if not (end_a_zs and end_b_zs and mid_zs):
+        return False
+    z_a = sum(end_a_zs) / len(end_a_zs)
+    z_b = sum(end_b_zs) / len(end_b_zs)
+    z_mid_min = min(mid_zs)
+    z_mid_max = max(mid_zs)
+    sag = min(z_a, z_b) - z_mid_min
+    # Exclude fixtures whose highest attachment is in the middle (like a suspended ceiling lamp bar).
+    if z_mid_max > max(z_a, z_b) + 0.08:
+        return False
+    return sag >= max(0.08, 0.12 * span_xy)
+
+
+def _extract_cable_geometry(obj: bpy.types.Object) -> tuple[Vector, Vector, float, float, float]:
+    """Return (a_loc, b_loc, span_loc, collar_margin, sag_m_world) for a double-ended CURVE or MESH cable."""
+    mw = obj.matrix_world
+    if obj.type == "CURVE" and obj.data is not None and len(obj.data.splines) >= 1:
+        sp = obj.data.splines[0]
+        if sp.type == "BEZIER" and len(sp.bezier_points) >= 2:
+            pts_loc = [bp.co.copy() for bp in sp.bezier_points]
+        else:
+            pts_loc = [Vector((p.co[0], p.co[1], p.co[2])) for p in sp.points]
+        if len(pts_loc) >= 2:
+            a_loc = pts_loc[0].copy()
+            b_loc = pts_loc[-1].copy()
+            span_loc = max(1e-4, (b_loc - a_loc).length)
+            bevel_r = float(getattr(obj.data, "bevel_depth", 0.0))
+            margin = min(0.055, max(0.015, (2.2 * max(bevel_r, 0.006) + 0.004) / span_loc))
+            a_w, b_w = mw @ a_loc, mw @ b_loc
+            chord_w = b_w - a_w
+            chord_len = max(1e-4, chord_w.length)
+            u_w = chord_w / chord_len
+            max_sag = 0.0
+            for p_l in pts_loc:
+                p_w = mw @ p_l
+                t = max(0.0, min(1.0, (p_w - a_w).dot(u_w) / chord_len))
+                chord_pt = a_w + chord_w * t
+                sag_d = (p_w - chord_pt).length
+                if sag_d > max_sag:
+                    max_sag = sag_d
+            return a_loc, b_loc, span_loc, margin, max(0.25, max_sag)
+
+    # General MESH (or multi-spline evaluated mesh) cable geometry extraction.
+    dg = bpy.context.evaluated_depsgraph_get()
+    ev = obj.evaluated_get(dg)
+    me = ev.to_mesh()
+    try:
+        pts_loc = [v.co.copy() for v in me.vertices]
+    finally:
+        ev.to_mesh_clear()
+
+    if len(pts_loc) < 2:
+        raise ValueError(f"Anchored cable '{obj.name}' has insufficient vertices ({len(pts_loc)})")
+
+    pts_w = [mw @ p for p in pts_loc]
+    axis_xy = _principal_xy_axis(pts_w)
+    projs = [p.x * axis_xy.x + p.y * axis_xy.y for p in pts_w]
+    p_min, p_max = min(projs), max(projs)
+    span_xy = max(1e-4, p_max - p_min)
+    end_a_idx = [i for i, s in enumerate(projs) if s <= p_min + 0.025 * span_xy]
+    end_b_idx = [i for i, s in enumerate(projs) if s >= p_max - 0.025 * span_xy]
+    if not end_a_idx:
+        end_a_idx = [projs.index(p_min)]
+    if not end_b_idx:
+        end_b_idx = [projs.index(p_max)]
+
+    a_loc = sum((pts_loc[i] for i in end_a_idx), Vector((0.0, 0.0, 0.0))) / len(end_a_idx)
+    b_loc = sum((pts_loc[i] for i in end_b_idx), Vector((0.0, 0.0, 0.0))) / len(end_b_idx)
+    span_loc = max(1e-4, (b_loc - a_loc).length)
+
+    r_a = max(((pts_loc[i] - a_loc).length for i in end_a_idx), default=0.01)
+    r_b = max(((pts_loc[i] - b_loc).length for i in end_b_idx), default=0.01)
+    r_tube = max(r_a, r_b, 0.008)
+    margin = min(0.065, max(0.018, (1.6 * r_tube + 0.006) / span_loc))
+
+    a_w, b_w = mw @ a_loc, mw @ b_loc
+    chord_w = b_w - a_w
+    chord_len = max(1e-4, chord_w.length)
+    u_w = chord_w / chord_len
+    max_sag = 0.0
+    for p_w in pts_w:
+        t = max(0.0, min(1.0, (p_w - a_w).dot(u_w) / chord_len))
+        sag_d = (p_w - (a_w + chord_w * t)).length
+        if sag_d > max_sag:
+            max_sag = sag_d
+    return a_loc, b_loc, span_loc, margin, max(0.25, max_sag)
+
+
+def _build_pinned_cable_node_group(
+    name: str,
+    *,
+    a_loc: Vector,
+    u_loc: Vector,
+    span_loc: float,
+    margin: float,
+) -> tuple[bpy.types.NodeTree, str]:
+    """Build Blender 5.3 Geometry Nodes pinned-parabola cable sway: w(t) = 4*t_eff*(1-t_eff), exact 0 at both ends."""
+    ng = bpy.data.node_groups.new(name, "GeometryNodeTree")
+    ng.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    s_off = ng.interface.new_socket("Offset", in_out="INPUT", socket_type="NodeSocketVector")
+    s_off.default_value = (0.0, 0.0, 0.0)
+
+    n_in = ng.nodes.new("NodeGroupInput")
+    n_out = ng.nodes.new("NodeGroupOutput")
+    n_pos = ng.nodes.new("GeometryNodeInputPosition")
+
+    n_sub_a = ng.nodes.new("ShaderNodeVectorMath")
+    n_sub_a.operation = "SUBTRACT"
+    n_sub_a.inputs[1].default_value = (float(a_loc.x), float(a_loc.y), float(a_loc.z))
+
+    n_dot = ng.nodes.new("ShaderNodeVectorMath")
+    n_dot.operation = "DOT_PRODUCT"
+    n_dot.inputs[1].default_value = (float(u_loc.x), float(u_loc.y), float(u_loc.z))
+
+    n_map = ng.nodes.new("ShaderNodeMapRange")
+    n_map.clamp = True
+    n_map.inputs["From Min"].default_value = float(margin * span_loc)
+    n_map.inputs["From Max"].default_value = float((1.0 - margin) * span_loc)
+    n_map.inputs["To Min"].default_value = 0.0
+    n_map.inputs["To Max"].default_value = 1.0
+
+    n_one_minus = ng.nodes.new("ShaderNodeMath")
+    n_one_minus.operation = "SUBTRACT"
+    n_one_minus.inputs[0].default_value = 1.0
+
+    n_t_prod = ng.nodes.new("ShaderNodeMath")
+    n_t_prod.operation = "MULTIPLY"
+
+    n_mul4 = ng.nodes.new("ShaderNodeMath")
+    n_mul4.operation = "MULTIPLY"
+    n_mul4.inputs[1].default_value = 4.0
+
+    n_scale = ng.nodes.new("ShaderNodeVectorMath")
+    n_scale.operation = "SCALE"
+
+    n_set = ng.nodes.new("GeometryNodeSetPosition")
+
+    ng.links.new(n_in.outputs["Geometry"], n_set.inputs["Geometry"])
+    ng.links.new(n_pos.outputs["Position"], n_sub_a.inputs[0])
+    ng.links.new(n_sub_a.outputs["Vector"], n_dot.inputs[0])
+    ng.links.new(n_dot.outputs["Value"], n_map.inputs["Value"])
+    ng.links.new(n_map.outputs["Result"], n_one_minus.inputs[1])
+    ng.links.new(n_map.outputs["Result"], n_t_prod.inputs[0])
+    ng.links.new(n_one_minus.outputs["Value"], n_t_prod.inputs[1])
+    ng.links.new(n_t_prod.outputs["Value"], n_mul4.inputs[0])
+    ng.links.new(n_in.outputs["Offset"], n_scale.inputs[0])
+    ng.links.new(n_mul4.outputs["Value"], n_scale.inputs["Scale"])
+    ng.links.new(n_scale.outputs["Vector"], n_set.inputs["Offset"])
+    ng.links.new(n_set.outputs["Geometry"], n_out.inputs["Geometry"])
+    return ng, s_off.identifier
+
+
+def _inject_anchored_cables(
+    scene: bpy.types.Scene,
+    objs: list[bpy.types.Object],
+    *,
+    frame_offset: int,
+    num_frames: int,
+    fps: float,
+    wind_strength: float,
+    seed: int,
+) -> list[dict[str, Any]]:
+    """Deform double-ended hanging cables via pinned-ends 4*t*(1-t) wind bow with guaranteed 0.0 mm endpoint slip."""
+    if not objs or wind_strength <= 0.0:
+        return []
+
+    scene.frame_set(1)
+    bpy.context.view_layer.update()
+
+    f_start = frame_offset + 1
+    f_end = frame_offset + num_frames
+    pad_frames = list(range(f_start - 1, f_end + 2))
+    wind_dir = Vector((0.86, 0.51, 0.0)).normalized()
+    z_hat = Vector((0.0, 0.0, 1.0))
+
+    records: list[dict[str, Any]] = []
+    for idx, obj in enumerate(objs):
+        if obj.type not in ("CURVE", "MESH") or obj.data is None:
+            continue
+
+        # Snapshot rest evaluated vertices before adding our modifier so we can measure exact mm slip & belly sway.
+        mw = obj.matrix_world.copy()
+        mw_rot_inv = mw.to_3x3().inverted()
+        dg0 = bpy.context.evaluated_depsgraph_get()
+        ev0 = obj.evaluated_get(dg0)
+        me0 = ev0.to_mesh()
+        try:
+            rest_pts_w = [mw @ v.co for v in me0.vertices]
+        finally:
+            ev0.to_mesh_clear()
+
+        a_loc, b_loc, span_loc, margin, sag_m = _extract_cable_geometry(obj)
+        u_loc = (b_loc - a_loc).normalized()
+        a_w = mw @ a_loc
+        b_w = mw @ b_loc
+        mid_w = 0.5 * (a_w + b_w)
+        chord_w = b_w - a_w
+        span_w = max(1e-4, chord_w.length)
+        u_w = chord_w / span_w
+
+        # Horizontal chord projection & perpendicular lateral catenary swing axis.
+        u_horiz = Vector((u_w.x, u_w.y, 0.0))
+        if u_horiz.length < 1e-4:
+            u_horiz = Vector((1.0, 0.0, 0.0))
+        else:
+            u_horiz.normalize()
+        n_perp = u_horiz.cross(z_hat)
+        if n_perp.length < 1e-4:
+            n_perp = Vector((0.0, 1.0, 0.0))
+        else:
+            n_perp.normalize()
+
+        # RK4 damped catenary pendulum ODE (uses physical sag depth as effective pendulum length).
+        l_eff = max(0.35, min(6.0, sag_m * 0.85))
+        phase_lag = float(mid_w.dot(wind_dir) / 4.5 + idx * 0.67)
+        seed_off = float(((seed * 173 + idx * 109) % 1000) / 1000.0 * 2.0 * math.pi)
+        angles = _integrate_pendulum_ode(
+            num_eval_frames=len(pad_frames),
+            fps=fps,
+            length_m=l_eff,
+            wind_strength=wind_strength,
+            phase_lag=phase_lag,
+            seed_offset=seed_off,
+        )
+
+        # Remove any previous motion modifier/transform animation on this cable.
+        old_mod = obj.modifiers.get("_MOT_AnchoredCable")
+        if old_mod is not None:
+            obj.modifiers.remove(old_mod)
+        if obj.animation_data is not None:
+            obj.animation_data_clear()
+
+        ng, sock_id = _build_pinned_cable_node_group(
+            f"_MOT_AnchoredCableGN_{obj.name}",
+            a_loc=a_loc,
+            u_loc=u_loc,
+            span_loc=span_loc,
+            margin=margin,
+        )
+        mod = obj.modifiers.new(name="_MOT_AnchoredCable", type="NODES")
+        mod.node_group = ng
+        inp = getattr(mod.properties.inputs, sock_id)
+        dp = f'modifiers["{mod.name}"].properties.inputs.{sock_id}.value'
+
+        # Scale belly bow cleanly from catenary geometry: lateral pendulum swing + arc-length rise + cross-wind drag.
+        sag_scale = max(0.35, min(2.2, sag_m))
+        for fr, (th_lat, th_inplane, th_z) in zip(pad_frames, angles):
+            # Out-of-plane swing (around chord axis) + arc-length-preserving lift + visible in-plane wind drag.
+            disp_perp = sag_scale * math.sin(th_lat * 1.15)
+            disp_par = sag_scale * 0.58 * math.sin(th_inplane * 1.15)
+            disp_z = sag_scale * (1.0 - math.cos(th_lat * 1.15)) + sag_scale * 0.18 * math.sin(th_z)
+            delta_w = n_perp * disp_perp + u_horiz * disp_par + z_hat * disp_z
+            delta_loc = mw_rot_inv @ delta_w
+            inp.value = (float(delta_loc.x), float(delta_loc.y), float(delta_loc.z))
+            obj.keyframe_insert(data_path=dp, frame=fr)
+
+        _set_fcurve_interpolation(obj.animation_data, "BEZIER", "AUTO_CLAMPED")
+
+        # Measure exact endpoint slip & peak belly displacement across sampled shot frames on the evaluated mesh!
+        check_frames = sorted(
+            {
+                f_start,
+                f_start + max(0, num_frames // 4),
+                f_start + max(0, num_frames // 2),
+                f_start + max(0, (3 * num_frames) // 4),
+                f_end,
+            }
+        )
+        end_thresh_m = max(0.02, margin * span_w * 0.85)
+        end_a_indices = [i for i, p in enumerate(rest_pts_w) if (p - a_w).length <= end_thresh_m]
+        end_b_indices = [i for i, p in enumerate(rest_pts_w) if (p - b_w).length <= end_thresh_m]
+        if not end_a_indices and rest_pts_w:
+            end_a_indices = [min(range(len(rest_pts_w)), key=lambda i: (rest_pts_w[i] - a_w).length)]
+        if not end_b_indices and rest_pts_w:
+            end_b_indices = [min(range(len(rest_pts_w)), key=lambda i: (rest_pts_w[i] - b_w).length)]
+
+        max_end_a_mm = 0.0
+        max_end_b_mm = 0.0
+        max_belly_mm = 0.0
+        for cf in check_frames:
+            scene.frame_set(cf)
+            dg = bpy.context.evaluated_depsgraph_get()
+            ev = obj.evaluated_get(dg)
+            me = ev.to_mesh()
+            try:
+                if len(me.vertices) == len(rest_pts_w):
+                    cur_w = [mw @ v.co for v in me.vertices]
+                    da = max(((cur_w[i] - rest_pts_w[i]).length * 1000.0 for i in end_a_indices), default=0.0)
+                    db = max(((cur_w[i] - rest_pts_w[i]).length * 1000.0 for i in end_b_indices), default=0.0)
+                    dm = max(((cur_w[i] - rest_pts_w[i]).length * 1000.0 for i in range(len(cur_w))), default=0.0)
+                    max_end_a_mm = max(max_end_a_mm, da)
+                    max_end_b_mm = max(max_end_b_mm, db)
+                    max_belly_mm = max(max_belly_mm, dm)
+            finally:
+                ev.to_mesh_clear()
+
+        records.append(
+            {
+                "object": obj.name,
+                "object_type": obj.type,
+                "mode": "pinned_ends_parabola_gn",
+                "anchor_a_world": [round(a_w.x, 4), round(a_w.y, 4), round(a_w.z, 4)],
+                "anchor_b_world": [round(b_w.x, 4), round(b_w.y, 4), round(b_w.z, 4)],
+                "span_m": round(span_w, 4),
+                "sag_m": round(sag_m, 4),
+                "collar_margin": round(margin, 4),
+                "natural_hz": round(math.sqrt(9.81 / l_eff) / (2.0 * math.pi), 4),
+                "phase_lag_s": round(phase_lag, 4),
+                "max_end_a_slip_mm": round(max_end_a_mm, 5),
+                "max_end_b_slip_mm": round(max_end_b_mm, 5),
+                "max_belly_disp_mm": round(max_belly_mm, 3),
+            }
+        )
+    scene.frame_set(1)
+    bpy.context.view_layer.update()
+    return records
 
 
 def _integrate_pendulum_ode(
@@ -401,7 +797,7 @@ def _ancestry_depth(obj: bpy.types.Object) -> int:
 
 def _inject_sway_objects(
     scene: bpy.types.Scene,
-    patterns: list[str],
+    objs: list[bpy.types.Object],
     *,
     frame_offset: int,
     num_frames: int,
@@ -410,13 +806,10 @@ def _inject_sway_objects(
     seed: int,
 ) -> list[dict[str, Any]]:
     """Inject damped harmonic wind-driven pendulum sway around each object's top pivot point."""
-    if not patterns or wind_strength <= 0.0:
+    if not objs or wind_strength <= 0.0:
         return []
 
-    objs = _match_datablocks(bpy.data.objects, patterns)
-    if not objs:
-        return []
-
+    objs = list(objs)
     # Sort parents before children so hierarchical chains get natural multi-link motion.
     objs.sort(key=_ancestry_depth)
     scene.frame_set(1)
@@ -585,6 +978,33 @@ def _inject_cloth_preroll(
     return records
 
 
+def _active_engine_bsdfs(nt: bpy.types.NodeTree, render_engine: str) -> list[bpy.types.Node]:
+    """Return Principled BSDF nodes reachable from the active engine's Material Output (avoids compiling dead branches)."""
+    want_target = "EEVEE" if "EEVEE" in render_engine.upper() else "CYCLES"
+    outputs = [n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"]
+    chosen = [n for n in outputs if getattr(n, "target", "ALL") == want_target and n.inputs["Surface"].is_linked]
+    if not chosen:
+        chosen = [n for n in outputs if getattr(n, "target", "ALL") == "ALL" and n.inputs["Surface"].is_linked]
+    if not chosen:
+        return [n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"]
+
+    visited: set[str] = set()
+    stack = list(chosen)
+    bsdfs: list[bpy.types.Node] = []
+    while stack:
+        node = stack.pop()
+        if node.name in visited:
+            continue
+        visited.add(node.name)
+        if node.type == "BSDF_PRINCIPLED":
+            bsdfs.append(node)
+        for inp in node.inputs:
+            for lk in inp.links:
+                if lk.from_node.name not in visited:
+                    stack.append(lk.from_node)
+    return bsdfs or [n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"]
+
+
 def _inject_puddle_ripples(
     patterns: list[str],
     *,
@@ -592,8 +1012,10 @@ def _inject_puddle_ripples(
     num_frames: int,
     fps: float,
     wind_strength: float,
+    ripple_strength_override: float | None = None,
+    render_engine: str = "BLENDER_EEVEE",
 ) -> list[dict[str, Any]]:
-    """Non-destructively splice roughness-gated (< 0.25) animated micro-ripples into ground materials."""
+    """Non-destructively splice roughness-gated (< 0.25) subtle animated capillary ripples into ground materials."""
     if not patterns or wind_strength <= 0.0:
         return []
 
@@ -603,16 +1025,19 @@ def _inject_puddle_ripples(
 
     f_start = frame_offset + 1
     f_end = frame_offset + num_frames
-    # Physical capillary ripple propagation rate (~2.4 rad/s at wind=1.0).
-    phase_rate = 2.4 * max(0.35, wind_strength)
-    ripple_strength = min(0.24, 0.11 * max(0.2, wind_strength))
+    # Subtle physically realistic capillary wind wavelets (~0.025-0.045 bump strength; calm ~1.6 rad/s phase rate).
+    phase_rate = 1.6 * max(0.35, wind_strength)
+    if ripple_strength_override is not None:
+        ripple_strength = max(0.0, min(0.24, float(ripple_strength_override)))
+    else:
+        ripple_strength = min(0.055, max(0.020, 0.032 * max(0.2, wind_strength)))
 
     records: list[dict[str, Any]] = []
     for mat in mats:
         nt = getattr(mat, "node_tree", None)
         if nt is None:
             continue
-        bsdfs = [n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"]
+        bsdfs = _active_engine_bsdfs(nt, render_engine)
         if not bsdfs:
             continue
 
@@ -630,60 +1055,61 @@ def _inject_puddle_ripples(
         tex_coord.label = "Motion | Ripple Coords"
         tex_coord.location = (-1200, -200)
 
-        # Primary directional wind capillary wave.
+        # Lightweight crossed capillary wave train (Detail=0 keeps EEVEE Vulkan SPIR-V compilation fast!).
         phase_wave_mul = nt.nodes.new("ShaderNodeMath")
         phase_wave_mul.operation = "MULTIPLY"
-        phase_wave_mul.inputs[1].default_value = 2.2
-        phase_wave_mul.location = (-980, -340)
+        phase_wave_mul.inputs[1].default_value = 1.8
+        phase_wave_mul.location = (-980, -300)
         nt.links.new(phase_node.outputs[0], phase_wave_mul.inputs[0])
 
-        wave = nt.nodes.new("ShaderNodeTexWave")
-        wave.label = "Motion | Wind Ripples"
-        wave.wave_type = "BANDS"
-        wave.bands_direction = "DIAGONAL"
-        wave.wave_profile = "SIN"
-        wave.inputs["Scale"].default_value = 7.5
-        wave.inputs["Distortion"].default_value = 3.2
-        wave.inputs["Detail"].default_value = 2.5
-        wave.location = (-760, -200)
-        nt.links.new(tex_coord.outputs["Object"], wave.inputs["Vector"])
-        nt.links.new(phase_wave_mul.outputs[0], wave.inputs["Phase Offset"])
+        wave1 = nt.nodes.new("ShaderNodeTexWave")
+        wave1.label = "Motion | Wind Ripples Primary"
+        wave1.wave_type = "BANDS"
+        wave1.bands_direction = "DIAGONAL"
+        wave1.wave_profile = "SIN"
+        wave1.inputs["Scale"].default_value = 6.2
+        wave1.inputs["Distortion"].default_value = 1.9
+        wave1.inputs["Detail"].default_value = 0.0
+        wave1.location = (-760, -200)
+        nt.links.new(tex_coord.outputs["Object"], wave1.inputs["Vector"])
+        nt.links.new(phase_wave_mul.outputs[0], wave1.inputs["Phase Offset"])
 
-        # Secondary 4D capillary micro-turbulence.
-        phase_noise_mul = nt.nodes.new("ShaderNodeMath")
-        phase_noise_mul.operation = "MULTIPLY"
-        phase_noise_mul.inputs[1].default_value = 0.45
-        phase_noise_mul.location = (-980, -520)
-        nt.links.new(phase_node.outputs[0], phase_noise_mul.inputs[0])
+        phase_cross_mul = nt.nodes.new("ShaderNodeMath")
+        phase_cross_mul.operation = "MULTIPLY"
+        phase_cross_mul.inputs[1].default_value = -1.25
+        phase_cross_mul.location = (-980, -520)
+        nt.links.new(phase_node.outputs[0], phase_cross_mul.inputs[0])
 
-        noise = nt.nodes.new("ShaderNodeTexNoise")
-        noise.label = "Motion | Micro Ripples 4D"
-        noise.noise_dimensions = "4D"
-        noise.inputs["Scale"].default_value = 22.0
-        noise.inputs["Detail"].default_value = 3.0
-        noise.inputs["Roughness"].default_value = 0.48
-        noise.location = (-760, -520)
-        nt.links.new(tex_coord.outputs["Object"], noise.inputs["Vector"])
-        nt.links.new(phase_noise_mul.outputs[0], noise.inputs["W"])
+        wave2 = nt.nodes.new("ShaderNodeTexWave")
+        wave2.label = "Motion | Wind Ripples Cross"
+        wave2.wave_type = "BANDS"
+        wave2.bands_direction = "Y"
+        wave2.wave_profile = "SIN"
+        wave2.inputs["Scale"].default_value = 10.5
+        wave2.inputs["Distortion"].default_value = 1.4
+        wave2.inputs["Detail"].default_value = 0.0
+        wave2.location = (-760, -520)
+        nt.links.new(tex_coord.outputs["Object"], wave2.inputs["Vector"])
+        nt.links.new(phase_cross_mul.outputs[0], wave2.inputs["Phase Offset"])
 
-        # Combine 0.65 * wave + 0.35 * noise into ripple height.
-        w_mul = nt.nodes.new("ShaderNodeMath")
-        w_mul.operation = "MULTIPLY"
-        w_mul.inputs[1].default_value = 0.65
-        w_mul.location = (-520, -240)
-        nt.links.new(wave.outputs["Fac"], w_mul.inputs[0])
+        # Combine 0.68 * wave1 + 0.32 * wave2 into smooth capillary ripple height.
+        w1_mul = nt.nodes.new("ShaderNodeMath")
+        w1_mul.operation = "MULTIPLY"
+        w1_mul.inputs[1].default_value = 0.68
+        w1_mul.location = (-520, -240)
+        nt.links.new(wave1.outputs["Fac"], w1_mul.inputs[0])
 
-        n_mul = nt.nodes.new("ShaderNodeMath")
-        n_mul.operation = "MULTIPLY"
-        n_mul.inputs[1].default_value = 0.35
-        n_mul.location = (-520, -440)
-        nt.links.new(noise.outputs["Fac"], n_mul.inputs[0])
+        w2_mul = nt.nodes.new("ShaderNodeMath")
+        w2_mul.operation = "MULTIPLY"
+        w2_mul.inputs[1].default_value = 0.32
+        w2_mul.location = (-520, -440)
+        nt.links.new(wave2.outputs["Fac"], w2_mul.inputs[0])
 
         h_add = nt.nodes.new("ShaderNodeMath")
         h_add.operation = "ADD"
         h_add.location = (-340, -340)
-        nt.links.new(w_mul.outputs[0], h_add.inputs[0])
-        nt.links.new(n_mul.outputs[0], h_add.inputs[1])
+        nt.links.new(w1_mul.outputs[0], h_add.inputs[0])
+        nt.links.new(w2_mul.outputs[0], h_add.inputs[1])
 
         spliced_bsdfs = 0
         for b_idx, bsdf in enumerate(bsdfs):
@@ -716,29 +1142,48 @@ def _inject_puddle_ripples(
             bump = nt.nodes.new("ShaderNodeBump")
             bump.name = f"_MOT_PuddleRippleBump_{b_idx}"
             bump.label = "Motion | Puddle Ripple Bump"
-            bump.inputs["Distance"].default_value = 0.0025
+            bump.inputs["Distance"].default_value = 0.0015
             bump.location = (bsdf.location.x - 220, bsdf.location.y - 260)
             nt.links.new(strength_mul.outputs[0], bump.inputs["Strength"])
             nt.links.new(h_add.outputs[0], bump.inputs["Height"])
 
-            if norm_in.is_linked:
-                existing_sock = norm_in.links[0].from_socket
-                nt.links.new(existing_sock, bump.inputs["Normal"])
+            existing_norm_sock = norm_in.links[0].from_socket if norm_in.is_linked else None
+            if existing_norm_sock is not None:
+                nt.links.new(existing_norm_sock, bump.inputs["Normal"])
             nt.links.new(bump.outputs["Normal"], norm_in)
 
-            # Also gently ripple Coat Normal if clearcoat puddle layer is active.
+            # Transfer 0.65x of the ripple normal delta onto Coat Normal WITHOUT adding a second Bump node!
             coat_w = bsdf.inputs.get("Coat Weight")
             coat_n = bsdf.inputs.get("Coat Normal")
             if coat_w is not None and coat_n is not None and (coat_w.is_linked or coat_w.default_value > 0.01):
-                if coat_n.is_linked:
-                    coat_bump = nt.nodes.new("ShaderNodeBump")
-                    coat_bump.label = "Motion | Puddle Coat Ripple Bump"
-                    coat_bump.inputs["Distance"].default_value = 0.002
-                    coat_bump.location = (bsdf.location.x - 220, bsdf.location.y - 480)
-                    nt.links.new(strength_mul.outputs[0], coat_bump.inputs["Strength"])
-                    nt.links.new(h_add.outputs[0], coat_bump.inputs["Height"])
-                    nt.links.new(coat_n.links[0].from_socket, coat_bump.inputs["Normal"])
-                    nt.links.new(coat_bump.outputs["Normal"], coat_n)
+                if coat_n.is_linked and existing_norm_sock is not None:
+                    coat_base_sock = coat_n.links[0].from_socket
+                    if coat_base_sock == existing_norm_sock:
+                        nt.links.new(bump.outputs["Normal"], coat_n)
+                    else:
+                        dn_sub = nt.nodes.new("ShaderNodeVectorMath")
+                        dn_sub.operation = "SUBTRACT"
+                        dn_sub.location = (bsdf.location.x - 220, bsdf.location.y - 460)
+                        nt.links.new(bump.outputs["Normal"], dn_sub.inputs[0])
+                        nt.links.new(existing_norm_sock, dn_sub.inputs[1])
+
+                        dn_scale = nt.nodes.new("ShaderNodeVectorMath")
+                        dn_scale.operation = "SCALE"
+                        dn_scale.inputs["Scale"].default_value = 0.65
+                        dn_scale.location = (bsdf.location.x - 120, bsdf.location.y - 460)
+                        nt.links.new(dn_sub.outputs["Vector"], dn_scale.inputs[0])
+
+                        c_add = nt.nodes.new("ShaderNodeVectorMath")
+                        c_add.operation = "ADD"
+                        c_add.location = (bsdf.location.x - 20, bsdf.location.y - 460)
+                        nt.links.new(coat_base_sock, c_add.inputs[0])
+                        nt.links.new(dn_scale.outputs["Vector"], c_add.inputs[1])
+
+                        c_norm = nt.nodes.new("ShaderNodeVectorMath")
+                        c_norm.operation = "NORMALIZE"
+                        c_norm.location = (bsdf.location.x + 80, bsdf.location.y - 460)
+                        nt.links.new(c_add.outputs["Vector"], c_norm.inputs[0])
+                        nt.links.new(c_norm.outputs["Vector"], coat_n)
                 else:
                     nt.links.new(bump.outputs["Normal"], coat_n)
 
@@ -768,8 +1213,10 @@ def _configure_render(
     shutter: float,
     threads: int,
     output_exr: bool,
+    preset: str = "check",
+    animated_seed: bool = False,
 ) -> dict[str, Any]:
-    """Configure clean, deterministic Blender 5.3 render settings (CPU or GPU)."""
+    """Configure clean, deterministic, zero-boil Blender 5.3 render settings (EEVEE Next or Cycles)."""
     r = scene.render
     eng_upper = engine.upper()
     if eng_upper in ("EEVEE", "BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"):
@@ -798,12 +1245,14 @@ def _configure_render(
             r.motion_blur_position = "CENTER"
 
     actual_device = "CPU"
+    eevee_info: dict[str, Any] = {}
     if r.engine == "CYCLES":
         c = scene.cycles
         c.samples = int(samples)
         c.use_adaptive_sampling = False
+        # Fixed sampling seed eliminates per-frame spatial denoiser boiling unless explicitly opted in.
         if hasattr(c, "use_animated_seed"):
-            c.use_animated_seed = True
+            c.use_animated_seed = bool(animated_seed)
         if hasattr(c, "debug_use_spatial_splits"):
             c.debug_use_spatial_splits = False
 
@@ -822,7 +1271,16 @@ def _configure_render(
             c.device = "GPU"
             actual_device = dev_upper
             c.use_denoising = True
-            c.denoiser = "OPTIX" if dev_upper == "OPTIX" else "OPENIMAGEDENOISE"
+            # Prefer OpenImageDenoise (accurate RGB+Albedo+Normal prefilter) for high-sample final shots
+            # to avoid blotchy OptiX spatial boiling.
+            if preset == "final" or samples >= 48:
+                c.denoiser = "OPENIMAGEDENOISE"
+                if hasattr(c, "denoising_input_passes"):
+                    c.denoising_input_passes = "RGB_ALBEDO_NORMAL"
+                if hasattr(c, "denoising_prefilter"):
+                    c.denoising_prefilter = "ACCURATE"
+            else:
+                c.denoiser = "OPTIX" if dev_upper == "OPTIX" else "OPENIMAGEDENOISE"
         else:
             c.device = "CPU"
             actual_device = "CPU"
@@ -830,8 +1288,44 @@ def _configure_render(
             c.denoiser = "OPENIMAGEDENOISE"
     else:
         actual_device = "EEVEE"
-        if hasattr(scene, "eevee") and hasattr(scene.eevee, "taa_render_samples"):
-            scene.eevee.taa_render_samples = int(samples)
+        ee = scene.eevee
+        if hasattr(ee, "taa_render_samples"):
+            ee.taa_render_samples = int(samples)
+        # Keep authored shadow_pool_size intact (>= 512) to prevent shadow-buffer overflow warnings without VRAM bloat.
+        if hasattr(ee, "shadow_pool_size"):
+            try:
+                cur_pool = int(str(ee.shadow_pool_size))
+            except ValueError:
+                cur_pool = 512
+            if cur_pool < 512:
+                ee.shadow_pool_size = "512"
+        # Preserve temporal stability on EEVEE Next raytracing denoiser.
+        rto = getattr(ee, "ray_tracing_options", None)
+        if rto is not None and hasattr(rto, "denoise_temporal"):
+            rto.denoise_temporal = True
+        if preset == "check":
+            if hasattr(ee, "shadow_ray_count"):
+                ee.shadow_ray_count = 1
+            if hasattr(ee, "shadow_step_count"):
+                ee.shadow_step_count = min(int(ee.shadow_step_count), 4)
+            if hasattr(ee, "fast_gi_ray_count"):
+                ee.fast_gi_ray_count = 1
+            if hasattr(ee, "fast_gi_step_count"):
+                ee.fast_gi_step_count = min(int(ee.fast_gi_step_count), 4)
+            if hasattr(ee, "volumetric_samples"):
+                ee.volumetric_samples = min(int(ee.volumetric_samples), 32)
+            if hasattr(ee, "shadow_resolution_scale"):
+                ee.shadow_resolution_scale = min(float(ee.shadow_resolution_scale), 0.35)
+        elif max(res_x, res_y) <= 1280 and hasattr(ee, "shadow_resolution_scale"):
+            # Match 1080p shadow-texel density at <=720p (0.5 * 720/1080 ~= 0.34 -> keep generous 0.40).
+            ee.shadow_resolution_scale = min(float(ee.shadow_resolution_scale), 0.40)
+
+        eevee_info = {
+            "shadow_pool_size": str(getattr(ee, "shadow_pool_size", "")),
+            "shadow_resolution_scale": round(float(getattr(ee, "shadow_resolution_scale", 0.0)), 3),
+            "use_raytracing": bool(getattr(ee, "use_raytracing", False)),
+            "taa_render_samples": int(getattr(ee, "taa_render_samples", samples)),
+        }
 
     orig_view = {
         "view_transform": str(scene.view_settings.view_transform),
@@ -840,31 +1334,42 @@ def _configure_render(
         "gamma": float(scene.view_settings.gamma),
     }
 
+    if hasattr(r.image_settings, "media_type"):
+        r.image_settings.media_type = "IMAGE"
     if output_exr:
-        # Clean uncomposited scene-linear Rec.709 float32 EXR for Lever 4 camera_optics.
+        # Clean uncomposited scene-linear Rec.709 16-bit half-float EXR for fast lossless-HDR Lever 4 optics.
         r.use_compositing = False
-        if hasattr(scene, "compositing_node_group"):
-            scene.compositing_node_group = None
         r.image_settings.file_format = "OPEN_EXR"
         r.image_settings.color_mode = "RGB"
-        r.image_settings.color_depth = "32"
-        r.image_settings.exr_codec = "ZIP"
+        r.image_settings.color_depth = "16"
+        r.image_settings.exr_codec = "NONE"
     else:
         r.image_settings.file_format = "PNG"
         r.image_settings.color_mode = "RGB"
         r.image_settings.color_depth = "8"
 
-    return {
+    cfg = {
         "engine": r.engine,
         "device": actual_device,
+        "preset": preset,
         "resolution": [int(res_x), int(res_y)],
         "samples": int(samples),
         "fps": float(fps),
         "shutter": float(shutter),
         "threads": int(threads),
+        "use_persistent_data": bool(r.use_persistent_data),
         "output_format": "OPEN_EXR" if output_exr else "PNG",
         "original_view_settings": orig_view,
     }
+    if eevee_info:
+        cfg["eevee"] = eevee_info
+    if r.engine == "CYCLES":
+        cfg["cycles"] = {
+            "denoiser": str(scene.cycles.denoiser),
+            "use_denoising": bool(scene.cycles.use_denoising),
+            "use_animated_seed": bool(getattr(scene.cycles, "use_animated_seed", False)),
+        }
+    return cfg
 
 
 def main() -> int:
@@ -894,7 +1399,7 @@ def main() -> int:
 
     render_cfg = _configure_render(
         scene,
-        engine=str(job.get("engine", "CYCLES")),
+        engine=str(job.get("engine", "EEVEE")),
         device=str(job.get("device", "CPU")),
         res_x=int(job["res_x"]),
         res_y=int(job["res_y"]),
@@ -903,6 +1408,12 @@ def main() -> int:
         shutter=float(job.get("shutter", 0.5)),
         threads=int(job.get("threads", 4)),
         output_exr=bool(job.get("output_exr", False)),
+        preset=str(job.get("preset", "check")),
+        animated_seed=bool(job.get("animated_seed", False)),
+    )
+    print(
+        "[motion_inject] view_settings=" + json.dumps(render_cfg["original_view_settings"]),
+        flush=True,
     )
 
     motion_data = None
@@ -920,9 +1431,26 @@ def main() -> int:
         max_edge_shift_pct=float(job.get("max_edge_shift_pct", 4.0)),
     )
 
-    sway_info = _inject_sway_objects(
+    # Partition explicit --anchored-cables and --sway-objects (auto-routing double-ended hanging cables cleanly).
+    explicit_cable_objs = _match_datablocks(bpy.data.objects, list(job.get("anchored_cables") or []))
+    cable_seen = {o.name for o in explicit_cable_objs}
+    sway_candidates = _match_datablocks(bpy.data.objects, list(job.get("sway_objects") or []))
+    auto_detect = bool(job.get("auto_detect_cables", True))
+
+    anchored_cable_objs = list(explicit_cable_objs)
+    single_pivot_objs: list[bpy.types.Object] = []
+    for obj in sway_candidates:
+        if obj.name in cable_seen:
+            continue
+        if auto_detect and _is_double_ended_cable(obj):
+            cable_seen.add(obj.name)
+            anchored_cable_objs.append(obj)
+        else:
+            single_pivot_objs.append(obj)
+
+    anchored_cable_info = _inject_anchored_cables(
         scene,
-        list(job.get("sway_objects") or []),
+        anchored_cable_objs,
         frame_offset=pre_roll,
         num_frames=num_frames,
         fps=fps,
@@ -930,12 +1458,25 @@ def main() -> int:
         seed=int(job.get("seed", 35)),
     )
 
+    sway_info = _inject_sway_objects(
+        scene,
+        single_pivot_objs,
+        frame_offset=pre_roll,
+        num_frames=num_frames,
+        fps=fps,
+        wind_strength=float(job.get("wind_strength", 1.0)),
+        seed=int(job.get("seed", 35)),
+    )
+
+    ripple_override = job.get("ripple_strength")
     puddle_info = _inject_puddle_ripples(
         list(job.get("puddle_materials") or []),
         frame_offset=pre_roll,
         num_frames=num_frames,
         fps=fps,
         wind_strength=float(job.get("wind_strength", 1.0)),
+        ripple_strength_override=float(ripple_override) if ripple_override is not None else None,
+        render_engine=scene.render.engine,
     )
 
     cloth_info = _inject_cloth_preroll(
@@ -950,13 +1491,14 @@ def main() -> int:
     scene.frame_start = pre_roll + 1
     scene.frame_end = pre_roll + num_frames
 
-    # Optional staged .blend export (strictly refusing to overwrite source blend).
+    # Optional staged .blend export (strictly refusing to overwrite source blend; zero .blend1 backups).
     staged_blend = job.get("save_blend")
     if staged_blend:
         dst = Path(staged_blend).resolve()
         src = Path(job["source_blend"]).resolve()
         if dst == src:
             raise ValueError("Refusing to overwrite source .blend file!")
+        bpy.context.preferences.filepaths.save_version = 0
         dst.parent.mkdir(parents=True, exist_ok=True)
         bpy.ops.wm.save_as_mainfile(filepath=str(dst))
 
@@ -967,24 +1509,66 @@ def main() -> int:
     frame_paths: list[str] = []
     frame_times_s: list[float] = []
     t_all = time.perf_counter()
-    for i in range(1, num_frames + 1):
-        target_frame = pre_roll + i
-        scene.frame_set(target_frame)
-        out_file = raw_dir / f"frame_{i:04d}{ext}"
-        scene.render.filepath = str(out_file)
-        t0 = time.perf_counter()
-        bpy.ops.render.render(write_still=True)
-        dt = time.perf_counter() - t0
-        if not out_file.is_file():
-            raise RuntimeError(f"Expected rendered frame not written: {out_file}")
-        frame_paths.append(str(out_file))
-        frame_times_s.append(round(dt, 4))
-        print(f"[motion_inject] frame {i}/{num_frames} (scene frame {target_frame}) -> {out_file.name} ({dt:.2f}s)", flush=True)
+
+    if scene.render.engine == "BLENDER_EEVEE" and num_frames > 1:
+        # Single-call animation=True keeps EEVEE Next GPU pipeline/buffers alive across frames (>2x faster!).
+        scene.render.use_file_extension = True
+        scene.render.filepath = str(raw_dir / ("_tmp_frame_####" if pre_roll > 0 else "frame_####"))
+        t_step = [time.perf_counter()]
+
+        def _on_render_write(sc: bpy.types.Scene, _depsgraph: Any = None) -> None:
+            now = time.perf_counter()
+            dt = now - t_step[0]
+            t_step[0] = now
+            cur_f = int(sc.frame_current)
+            seq_i = cur_f - pre_roll
+            if seq_i < 1 or seq_i > num_frames:
+                return
+            final_file = raw_dir / f"frame_{seq_i:04d}{ext}"
+            if pre_roll > 0:
+                written = raw_dir / f"_tmp_frame_{cur_f:04d}{ext}"
+                if written.is_file():
+                    os.replace(written, final_file)
+            if not final_file.is_file():
+                raise RuntimeError(f"Expected rendered frame not written: {final_file}")
+            frame_paths.append(str(final_file))
+            frame_times_s.append(round(dt, 4))
+            print(
+                f"[motion_inject] frame {seq_i}/{num_frames} (scene frame {cur_f}) -> {final_file.name} ({dt:.2f}s)",
+                flush=True,
+            )
+
+        bpy.app.handlers.render_write.append(_on_render_write)
+        try:
+            bpy.ops.render.render(animation=True)
+        finally:
+            if _on_render_write in bpy.app.handlers.render_write:
+                bpy.app.handlers.render_write.remove(_on_render_write)
+        if len(frame_paths) != num_frames:
+            raise RuntimeError(f"EEVEE animation rendered {len(frame_paths)} frames, expected {num_frames}")
+    else:
+        for i in range(1, num_frames + 1):
+            target_frame = pre_roll + i
+            scene.frame_set(target_frame)
+            out_file = raw_dir / f"frame_{i:04d}{ext}"
+            scene.render.filepath = str(out_file)
+            t0 = time.perf_counter()
+            bpy.ops.render.render(write_still=True)
+            dt = time.perf_counter() - t0
+            if not out_file.is_file():
+                raise RuntimeError(f"Expected rendered frame not written: {out_file}")
+            frame_paths.append(str(out_file))
+            frame_times_s.append(round(dt, 4))
+            print(
+                f"[motion_inject] frame {i}/{num_frames} (scene frame {target_frame}) -> {out_file.name} ({dt:.2f}s)",
+                flush=True,
+            )
 
     manifest = {
         "blender_version": bpy.app.version_string,
         "render": render_cfg,
         "camera": cam_info,
+        "anchored_cables": anchored_cable_info,
         "sway_objects": sway_info,
         "puddle_materials": puddle_info,
         "cloth_objects": cloth_info,

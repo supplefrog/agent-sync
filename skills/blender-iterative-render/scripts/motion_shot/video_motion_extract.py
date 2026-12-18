@@ -37,21 +37,40 @@ CONVENTION = {
 # Parameterized from measured handheld / documentary / wind-buffeted tripod spectra.
 SYNTH_PRESETS: dict[str, dict[str, float]] = {
     "handheld_breathing": {
-        "yaw_drift_deg": 0.24,
-        "pitch_drift_deg": 0.17,
-        "roll_drift_deg": 0.11,
-        "yaw_tremor_deg": 0.045,
-        "pitch_tremor_deg": 0.040,
-        "roll_tremor_deg": 0.030,
-        "breath_hz": 0.26,
-        "breath_pitch_deg": 0.11,
-        "breath_yaw_deg": 0.05,
-        "breath_roll_deg": 0.03,
-        "tx_drift_norm": 0.0045,
-        "ty_drift_norm": 0.0038,
-        "tremor_min_hz": 1.2,
-        "tremor_max_hz": 6.5,
-        "spectral_slope": 2.0,
+        "yaw_drift_deg": 0.30,
+        "pitch_drift_deg": 0.20,
+        "roll_drift_deg": 0.09,
+        "yaw_tremor_deg": 0.004,
+        "pitch_tremor_deg": 0.0035,
+        "roll_tremor_deg": 0.0025,
+        "breath_hz": 0.24,
+        "breath_pitch_deg": 0.14,
+        "breath_yaw_deg": 0.095,
+        "breath_roll_deg": 0.035,
+        "tx_drift_norm": 0.0050,
+        "ty_drift_norm": 0.0042,
+        "tremor_min_hz": 0.45,
+        "tremor_max_hz": 1.35,
+        "spectral_slope": 2.3,
+        "smooth_cutoff_hz": 0.42,
+    },
+    "cinema_breathing": {
+        "yaw_drift_deg": 0.14,
+        "pitch_drift_deg": 0.095,
+        "roll_drift_deg": 0.045,
+        "yaw_tremor_deg": 0.002,
+        "pitch_tremor_deg": 0.002,
+        "roll_tremor_deg": 0.0015,
+        "breath_hz": 0.22,
+        "breath_pitch_deg": 0.075,
+        "breath_yaw_deg": 0.050,
+        "breath_roll_deg": 0.018,
+        "tx_drift_norm": 0.0030,
+        "ty_drift_norm": 0.0025,
+        "tremor_min_hz": 0.40,
+        "tremor_max_hz": 1.05,
+        "spectral_slope": 2.5,
+        "smooth_cutoff_hz": 0.38,
     },
     "documentary_stalk": {
         "yaw_drift_deg": 0.55,
@@ -69,6 +88,7 @@ SYNTH_PRESETS: dict[str, dict[str, float]] = {
         "tremor_min_hz": 1.0,
         "tremor_max_hz": 7.5,
         "spectral_slope": 1.85,
+        "smooth_cutoff_hz": 0.0,
     },
     "tripod_wind": {
         "yaw_drift_deg": 0.025,
@@ -86,6 +106,7 @@ SYNTH_PRESETS: dict[str, dict[str, float]] = {
         "tremor_min_hz": 1.8,
         "tremor_max_hz": 9.0,
         "spectral_slope": 1.6,
+        "smooth_cutoff_hz": 0.0,
     },
 }
 
@@ -552,6 +573,33 @@ def _colored_noise(
     return sig
 
 
+def smooth_motion_payload(payload: dict[str, Any], cutoff_hz: float) -> dict[str, Any]:
+    """Return a copy of a motion_curve.v1 payload smoothed with a zero-phase Gaussian low-pass filter."""
+    frames = payload.get("frames") or []
+    if len(frames) < 3 or cutoff_hz <= 0.0:
+        return payload
+    fps = float(payload.get("fps", 24.0))
+    yaw = zero_phase_lowpass(np.array([f["yaw_deg"] for f in frames], dtype=np.float64), fps, cutoff_hz)
+    pitch = zero_phase_lowpass(np.array([f["pitch_deg"] for f in frames], dtype=np.float64), fps, cutoff_hz)
+    roll = zero_phase_lowpass(np.array([f["roll_deg"] for f in frames], dtype=np.float64), fps, cutoff_hz)
+    tx = zero_phase_lowpass(np.array([f["tx"] for f in frames], dtype=np.float64), fps, cutoff_hz)
+    ty = zero_phase_lowpass(np.array([f["ty"] for f in frames], dtype=np.float64), fps, cutoff_hz)
+    src = dict(payload.get("source") or {})
+    src["smoothed_cutoff_hz"] = float(cutoff_hz)
+    return _build_motion_payload(
+        yaw_deg=yaw,
+        pitch_deg=pitch,
+        roll_deg=roll,
+        tx=tx,
+        ty=ty,
+        fps=fps,
+        fov_x_deg=float(payload.get("fov_x_deg", 55.0)),
+        cutoff_hz=min(float(payload.get("cutoff_hz", cutoff_hz)), float(cutoff_hz)),
+        source=src,
+        tracking=(payload.get("summary") or {}).get("tracking"),
+    )
+
+
 def synthesize_motion(
     *,
     preset: str = "handheld_breathing",
@@ -559,7 +607,7 @@ def synthesize_motion(
     fps: float = 24.0,
     seed: int = 42,
     fov_x_deg: float = 55.0,
-    cutoff_hz: float = 0.8,
+    cutoff_hz: float | None = None,
 ) -> dict[str, Any]:
     """Synthesize physically realistic 1/f^2 handheld camera motion parameterized by real spectra."""
     if preset not in SYNTH_PRESETS:
@@ -570,6 +618,8 @@ def synthesize_motion(
         raise ValueError("fps must be > 0")
 
     p = SYNTH_PRESETS[preset]
+    preset_smooth = float(p.get("smooth_cutoff_hz", 0.0))
+    eff_cutoff = float(cutoff_hz) if cutoff_hz is not None else (preset_smooth if preset_smooth > 0.0 else 0.8)
     rng = np.random.default_rng(seed)
     t = np.arange(frames, dtype=np.float64) / float(fps)
 
@@ -579,7 +629,7 @@ def synthesize_motion(
     breath_quad = np.sin(2.0 * math.pi * p["breath_hz"] * t + ph_b + 0.9)
 
     drift_lo = max(0.04, 0.35 / max(frames / fps, 1.0))
-    drift_hi = max(drift_lo + 0.05, cutoff_hz * 0.95)
+    drift_hi = max(drift_lo + 0.05, eff_cutoff * 0.95)
     slope = p["spectral_slope"]
 
     yaw = (
@@ -611,6 +661,16 @@ def synthesize_motion(
         + _colored_noise(rng, frames, fps, drift_lo, drift_hi, slope, p["ty_drift_norm"] * 0.75)
     )
 
+    # Apply zero-phase low-pass smoothing on silky cinema breathing presets (or explicit low cutoff <= 0.45 Hz)
+    # to guarantee zero sharp frame-to-frame velocity spikes.
+    smooth_hz = eff_cutoff if (preset_smooth > 0.0 or (cutoff_hz is not None and cutoff_hz <= 0.45)) else 0.0
+    if smooth_hz > 0.0:
+        yaw = zero_phase_lowpass(yaw, fps, smooth_hz)
+        pitch = zero_phase_lowpass(pitch, fps, smooth_hz)
+        roll = zero_phase_lowpass(roll, fps, smooth_hz)
+        tx = zero_phase_lowpass(tx, fps, smooth_hz)
+        ty = zero_phase_lowpass(ty, fps, smooth_hz)
+
     return _build_motion_payload(
         yaw_deg=yaw,
         pitch_deg=pitch,
@@ -619,8 +679,8 @@ def synthesize_motion(
         ty=ty,
         fps=fps,
         fov_x_deg=fov_x_deg,
-        cutoff_hz=cutoff_hz,
-        source={"mode": "synthesize", "preset": preset, "seed": int(seed)},
+        cutoff_hz=eff_cutoff,
+        source={"mode": "synthesize", "preset": preset, "seed": int(seed), "smooth_cutoff_hz": smooth_hz},
         tracking=None,
     )
 
@@ -641,7 +701,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fov-x-deg", type=float, default=55.0, help="Horizontal camera FoV in degrees (default: 55)")
     parser.add_argument("--max-frames", type=int, default=240, help="Max frames to process from video (default: 240)")
     parser.add_argument(
-        "--cutoff-hz", type=float, default=0.8, help="Drift vs micro-tremor split frequency in Hz (default: 0.8)"
+        "--cutoff-hz",
+        type=float,
+        default=None,
+        help="Drift vs micro-tremor split frequency in Hz (default: preset-specific, 0.42 for breathing / 0.8 for video)",
     )
     parser.add_argument(
         "--process-width", type=int, default=480, help="Downscale width for fast CPU optical flow (default: 480)"
@@ -678,7 +741,7 @@ def main(argv: list[str] | None = None) -> int:
             args.video,
             fov_x_deg=args.fov_x_deg,
             max_frames=args.max_frames,
-            cutoff_hz=args.cutoff_hz,
+            cutoff_hz=float(args.cutoff_hz) if args.cutoff_hz is not None else 0.8,
             process_width=args.process_width,
         )
 

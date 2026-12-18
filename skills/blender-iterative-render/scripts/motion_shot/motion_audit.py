@@ -141,6 +141,56 @@ def probe_mp4(
     return result
 
 
+def apply_temporal_denoise(
+    frame_paths: list[Path | str],
+    out_dir: Path | str,
+    *,
+    strength: float = 0.22,
+) -> list[Path]:
+    """Optional optical-flow-guided bidirectional temporal blend (primarily for noisy Cycles sequences)."""
+    cv2.setNumThreads(2)
+    paths = [Path(p) for p in frame_paths]
+    alpha = float(max(0.0, min(0.35, strength)))
+    if alpha <= 0.0 or len(paths) < 3:
+        return paths
+
+    out_root = Path(out_dir)
+    out_root.mkdir(parents=True, exist_ok=True)
+    imgs = [cv2.imread(str(p), cv2.IMREAD_COLOR).astype(np.float32) for p in paths]
+    grays = [cv2.cvtColor(im.astype(np.uint8), cv2.COLOR_BGR2GRAY) for im in imgs]
+    h, w = grays[0].shape[:2]
+    grid_x, grid_y = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
+
+    def warp_neighbor(src_img: np.ndarray, src_gray: np.ndarray, dst_gray: np.ndarray) -> np.ndarray:
+        fl = cv2.calcOpticalFlowFarneback(dst_gray, src_gray, None, 0.5, 3, 15, 3, 5, 1.2, 0)
+        return cv2.remap(
+            src_img,
+            grid_x + fl[..., 0],
+            grid_y + fl[..., 1],
+            interpolation=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_REPLICATE,
+        )
+
+    out_paths: list[Path] = []
+    for i, src_p in enumerate(paths):
+        cur = imgs[i]
+        acc = cur.copy()
+        w_sum = np.ones((h, w, 1), dtype=np.float32)
+        for nb in (i - 1, i + 1):
+            if 0 <= nb < len(imgs):
+                warped = warp_neighbor(imgs[nb], grays[nb], grays[i])
+                # Occlusion/edge guard: suppress blending wherever warped neighbor disagrees strongly.
+                diff = np.abs(warped - cur).mean(axis=2, keepdims=True)
+                conf = np.exp(-((diff / 14.0) ** 2)) * alpha
+                acc += warped * conf
+                w_sum += conf
+        blended = np.clip(np.rint(acc / w_sum), 0, 255).astype(np.uint8)
+        dst_p = out_root / src_p.name
+        cv2.imwrite(str(dst_p), blended, [cv2.IMWRITE_PNG_COMPRESSION, 3])
+        out_paths.append(dst_p)
+    return out_paths
+
+
 def _load_rgb_u8(path: Path) -> np.ndarray:
     with Image.open(path) as im:
         return np.asarray(im.convert("RGB"), dtype=np.uint8)
@@ -259,11 +309,28 @@ def audit_sequence(
 
     flows: list[np.ndarray] = []
     flow_mags_full: list[float] = []
+    compensated_boil_mads: list[float] = []
     for i in range(len(grays) - 1):
         fl = cv2.calcOpticalFlowFarneback(grays[i], grays[i + 1], None, 0.5, 3, 13, 3, 5, 1.1, 0)
         flows.append(fl)
         mag = np.hypot(fl[..., 0], fl[..., 1]) / max(flow_scale, 1e-6)
         flow_mags_full.append(float(mag.mean()))
+
+        # Motion-compensated static-region residual MAD (detects spatial denoiser boiling independent of camera motion).
+        dx_med = float(np.median(fl[..., 0]))
+        dy_med = float(np.median(fl[..., 1]))
+        warp_m = np.array([[1.0, 0.0, dx_med], [0.0, 1.0, dy_med]], dtype=np.float32)
+        warped_prev = cv2.warpAffine(grays[i], warp_m, (fw, fh), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        # Exclude 4px border margin so camera panning edge fill doesn't pollute boil score.
+        m_pad = max(2, min(8, fw // 32))
+        res_abs = np.abs(
+            grays[i + 1][m_pad : fh - m_pad, m_pad : fw - m_pad].astype(np.float32)
+            - warped_prev[m_pad : fh - m_pad, m_pad : fw - m_pad].astype(np.float32)
+        ) / 255.0
+        # Median over the calmer 85% of pixels (excludes genuinely swinging foreground objects / bright highlights).
+        p85 = float(np.percentile(res_abs, 85.0))
+        calm = res_abs[res_abs <= p85]
+        compensated_boil_mads.append(float(calm.mean()) if calm.size else float(res_abs.mean()))
 
     flow_accels_full: list[float] = []
     for i in range(len(flows) - 1):
@@ -272,8 +339,12 @@ def audit_sequence(
         flow_accels_full.append(float(accel.mean()))
 
     mean_flow_px = float(np.mean(flow_mags_full)) if flow_mags_full else 0.0
+    max_flow_px = float(np.max(flow_mags_full)) if flow_mags_full else 0.0
+    p95_flow_px = float(np.percentile(flow_mags_full, 95.0)) if flow_mags_full else 0.0
     mean_accel_px = float(np.mean(flow_accels_full)) if flow_accels_full else 0.0
     smoothness_ratio = mean_accel_px / (mean_flow_px + 1e-6) if flow_accels_full else 0.0
+    mean_boil_mad = float(np.mean(compensated_boil_mads)) if compensated_boil_mads else 0.0
+    max_boil_mad = float(np.max(compensated_boil_mads)) if compensated_boil_mads else 0.0
 
     # High-pass spatial residual correlation across consecutive frames (diagnostic for frozen screen-space noise).
     hp_corrs: list[float] = []
@@ -298,8 +369,8 @@ def audit_sequence(
     sha_ok = extra.get("source_sha256_unchanged", True)
     summary_line = (
         f"Frames={len(frames_u8)} @ {fps:g}fps ({w}x{h}) | "
-        f"MaxLumaJump={max_luma_jump:.4f} | MeanMAD={mean_mad:.4f} | "
-        f"Flow={mean_flow_px:.2f}px/f (smooth={smoothness_ratio:.2f}) | "
+        f"MaxLumaJump={max_luma_jump:.4f} | MeanMAD={mean_mad:.4f} | Boil={mean_boil_mad:.4f} | "
+        f"Flow={mean_flow_px:.2f}px/f (max={max_flow_px:.2f}, smooth={smoothness_ratio:.2f}) | "
         f"EdgeShift={edge_shift:.2f}% | SrcSHA={'OK' if sha_ok else 'FAIL'}"
     )
     strip_info = _render_motion_strip(frames_u8, Path(out_strip_path), fps=fps, summary_text=summary_line)
@@ -316,8 +387,15 @@ def audit_sequence(
         "mean_frame_mad": round(mean_mad, 6),
         "min_frame_mad": round(min_mad, 6),
         "max_frame_mad": round(max_mad, 6),
+        "temporal_boil": {
+            "mean_compensated_mad": round(mean_boil_mad, 6),
+            "max_compensated_mad": round(max_boil_mad, 6),
+            "per_step_mad": [round(x, 6) for x in compensated_boil_mads],
+        },
         "optical_flow": {
             "mean_mag_px_per_frame": round(mean_flow_px, 4),
+            "max_mag_px_per_frame": round(max_flow_px, 4),
+            "p95_mag_px_per_frame": round(p95_flow_px, 4),
             "per_step_mag_px": [round(x, 4) for x in flow_mags_full],
             "mean_accel_px_per_frame2": round(mean_accel_px, 4),
             "smoothness_ratio": round(smoothness_ratio, 4),
@@ -327,5 +405,6 @@ def audit_sequence(
         "stability_checks": {
             "has_measurable_motion": min_mad > 1e-4,
             "smooth_luma_lt_0_03": max_luma_jump < 0.03,
+            "low_temporal_boil": mean_boil_mad < 0.012,
         },
     }
