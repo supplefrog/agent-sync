@@ -32,6 +32,7 @@ for p in (
         sys.path.insert(0, str(p))
 
 import blender_contact_dress
+import blender_story_dress
 import img2mesh
 import motion_shot
 import video_motion_extract
@@ -57,6 +58,18 @@ class TestSignal6ContactDress(unittest.TestCase):
             )
             self.assertNotEqual(res.returncode, 0)
         self.assertTrue(hasattr(blender_contact_dress, "main"))
+
+    def test_story_dress_refuses_inplace_overwrite(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "scene.blend"
+            p.write_bytes(b"BLENDER-dummy")
+            res = subprocess.run(
+                [sys.executable, "-B", str(SCRIPTS_DIR / "blender_story_dress.py"), "--blend", str(p), "--out", str(p)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res.returncode, 0)
+        self.assertTrue(hasattr(blender_story_dress, "main"))
 
 
 class TestSignal7WebExport(unittest.TestCase):
