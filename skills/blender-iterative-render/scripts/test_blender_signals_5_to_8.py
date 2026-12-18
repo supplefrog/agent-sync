@@ -32,7 +32,9 @@ for p in (
         sys.path.insert(0, str(p))
 
 import blender_contact_dress
+import blender_scale_audit
 import blender_story_dress
+import distill_look_to_engine
 import img2mesh
 import motion_shot
 import video_motion_extract
@@ -70,6 +72,12 @@ class TestSignal6ContactDress(unittest.TestCase):
             )
             self.assertNotEqual(res.returncode, 0)
         self.assertTrue(hasattr(blender_story_dress, "main"))
+
+    def test_scale_audit_and_lut_distiller_entrypoints(self):
+        self.assertTrue(hasattr(blender_scale_audit, "main"))
+        self.assertIn("rooftop-courtyard", blender_scale_audit.PRESETS)
+        self.assertTrue(hasattr(distill_look_to_engine, "main"))
+        self.assertTrue(hasattr(distill_look_to_engine, "write_cube_lut"))
 
 
 class TestSignal7WebExport(unittest.TestCase):
