@@ -23,12 +23,11 @@ Use **directional, physically anchored weathering** instead:
 - **Gravity-settled contact debris:** Bank gravel, concrete chips, and wind-trapped grit strictly along barrier bases, wall curbs, and tire/crate contact seams. Never scatter debris uniformly across open floors.
 - **Integrated signage:** Stencil markings (`BAY 04`, clearance headers, hazard lines) must be weathered and value-calibrated into the underlying brick/concrete relief rather than glowing crisp white.
 
-## 3. Continuous Wet Surfaces (Kill Hard Cutout Puddles & Ink-Black Holes)
+## 3. Porous Wet Surfaces & Adaptive Micro-Relief
 
-Avoid sharp binary noise cutouts (`MapRange` tight cliff) and featureless pitch-black mirror pools. Real rain-damp pavement has **three continuous zones**:
-1. **Damp satin tarmac (`roughness 0.22–0.55`):** Keeps fine asphalt aggregate normal/bump active so low-angle sun and practical lights stretch broken painterly specular trails across the whole ground plane.
-2. **Feathered capillary collar:** Soft gradual transition (`0.12–0.28` roughness, ~30–40% darker wet albedo) rimming every depression.
-3. **Standing rainwater basins (`roughness 0.03–0.08`, IOR `1.333`):** Large enough in the mid-ground to mirror sky and practical highlights clearly, with subtle wind micro-ripple breaking mirror perfection.
+- Never fake rain-wet asphalt with uniform plastic mirror basins or crushed base roughness (`< 0.25`)—use `scripts/blender_wet_surface.py` to compute porous tarry hydrology (3–18% recessed pooling, capillary darkening, broken aggregate glints via dielectric `Coat Weight` / IOR `1.333`) paired with 16-bit/float height maps and native Blender 5.3 adaptive subdivision (`SUBSURF.use_adaptive_subdivision = True`).
+- Never multiply `ShaderNodeAmbientOcclusion` (or baked AO maps) into `Base Color` in Cycles, and never double-wire the same height image into both `BOTH` displacement and `Principled.Normal`.
+- Enforce Pass-1 surface, wetness, cloth, mechanism, donor, and skyline fidelity automatically via `scripts/blender_craft_audit.py --blend <scene.blend> --out <dir> [--render <img.png>] --strict` against `references/priors.json`.
 
 ## 4. Lighting Alignment, Unseen Angles & Real-Time EEVEE Next Parity
 
