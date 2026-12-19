@@ -28,6 +28,12 @@ if str(THIS_DIR) not in sys.path:
 from camera_vp import estimate_camera_from_vps, estimate_ground_plane_and_pose
 from depth_estimator import DEFAULT_MODEL, estimate_metric_depth
 from geometry_export import compute_camera_normals, export_blocking_obj
+from space_calibration import (
+    calibrate_metric_scale,
+    emit_ref_scale_spec,
+    measure_reference_space,
+    render_metric_plan,
+)
 
 
 def find_blender(explicit: Optional[str] = None) -> Optional[Path]:
@@ -190,8 +196,11 @@ def run_pipeline(
     max_depth_clip: Optional[float] = None,
     build_blend: bool = False,
     blender_exe: Optional[str] = None,
+    anchors: Optional[list[str]] = None,
+    eye_height_m: Optional[float] = None,
+    write_plan: bool = True,
 ) -> Dict[str, Any]:
-    """Run full ref2layout pipeline and write all outputs + report.json."""
+    """Run full ref2layout pipeline and write calibrated outputs, 1m plan, scale spec, and report.json."""
     t_total0 = time.perf_counter()
     image_path = image_path.resolve()
     out_dir = out_dir.resolve()
@@ -210,10 +219,7 @@ def run_pipeline(
         device=device,
         use_fp16=use_fp16,
     )
-    depth_npy_path = out_dir / "depth_metric.npy"
-    depth_vis_path = out_dir / "depth_vis.png"
-    np.save(depth_npy_path, depth_res.depth_metric)
-    cv2.imwrite(str(depth_vis_path), depth_res.depth_vis_bgr)
+    depth_raw = depth_res.depth_metric
 
     # Stage 2: Vanishing-point / perspective camera estimation
     t_vp0 = time.perf_counter()
@@ -225,7 +231,7 @@ def run_pipeline(
     fx = float(camera["focal_length_px"])
     cx, cy = float(camera["principal_point_px"][0]), float(camera["principal_point_px"][1])
     normals_cam, normals_vis_bgr = compute_camera_normals(
-        depth_metric=depth_res.depth_metric,
+        depth_metric=depth_raw,
         fx=fx,
         fy=fx,
         cx=cx,
@@ -237,14 +243,49 @@ def run_pipeline(
     cv2.imwrite(str(normals_png_path), normals_vis_bgr)
     normals_s = time.perf_counter() - t_norm0
 
-    # Stage 4: 3D Ground-plane RANSAC (Z=0 leveling & eye height) + world pose
+    # Stage 4: 3D Ground-plane RANSAC (Z=0 leveling & eye height) + metric anchor calibration
     t_gp0 = time.perf_counter()
-    pose = estimate_ground_plane_and_pose(
-        depth_metric=depth_res.depth_metric,
+    pose_raw = estimate_ground_plane_and_pose(
+        depth_metric=depth_raw,
         normals_cam=normals_cam,
         camera=camera,
     )
+    depth_cal, pose, cal_report = calibrate_metric_scale(
+        depth_metric=depth_raw,
+        camera=camera,
+        pose=pose_raw,
+        anchors=anchors,
+        eye_height_m=eye_height_m,
+    )
+    depth_npy_path = out_dir / "depth_metric.npy"
+    depth_vis_path = out_dir / "depth_vis.png"
+    np.save(depth_npy_path, depth_cal)
+    cv2.imwrite(str(depth_vis_path), depth_res.depth_vis_bgr)
+
+    space_metrics_full = measure_reference_space(
+        depth_cal=depth_cal,
+        depth_raw=depth_raw,
+        normals_cam=normals_cam,
+        camera=camera,
+        pose_cal=pose,
+        raw_max_depth_m=depth_res.max_depth_m,
+    )
+    plan_png_path: Optional[Path] = None
+    if write_plan:
+        plan_png_path = render_metric_plan(
+            space_metrics=space_metrics_full,
+            cal_report=cal_report,
+            camera=camera,
+            out_png=out_dir / "plan_from_ref.png",
+        )
+    space_metrics = {k: v for k, v in space_metrics_full.items() if k != "_plan_arrays"}
+    scale_spec = emit_ref_scale_spec(space_metrics, cal_report)
+    scale_spec_path = out_dir / "ref_scale_spec.json"
+    scale_spec_path.write_text(json.dumps(scale_spec, indent=2) + "\n", encoding="utf-8")
+
     camera["pose"] = pose
+    camera["calibration"] = cal_report
+    camera["space_metrics"] = space_metrics
     camera_json_path = out_dir / "camera.json"
     camera_json_path.write_text(json.dumps(camera, indent=2) + "\n", encoding="utf-8")
     ground_s = time.perf_counter() - t_gp0
@@ -253,7 +294,7 @@ def run_pipeline(
     t_mesh0 = time.perf_counter()
     blocking_obj_path = out_dir / "blocking.obj"
     mesh_stats = export_blocking_obj(
-        depth_metric=depth_res.depth_metric,
+        depth_metric=depth_cal,
         image_rgb=image_rgb,
         image_path=image_path,
         camera=camera,
@@ -346,6 +387,8 @@ def run_pipeline(
             "confidence": camera["confidence"],
             "method": camera["method"],
         },
+        "calibration": cal_report,
+        "space_metrics": space_metrics,
         "mesh": mesh_stats,
         "blender_preview": blend_stats,
         "timing_s": {
@@ -365,6 +408,8 @@ def run_pipeline(
             "normals_npy": str(normals_npy_path),
             "normals_png": str(normals_png_path),
             "camera_json": str(camera_json_path),
+            "plan_from_ref_png": str(plan_png_path) if plan_png_path else None,
+            "ref_scale_spec_json": str(scale_spec_path),
             "blocking_obj": str(blocking_obj_path),
             "blocking_preview_blend": blend_stats["blend_path"] if blend_stats else None,
             "alignment_check_png": blend_stats["alignment_check_path"] if blend_stats else None,
@@ -395,6 +440,19 @@ def parse_cli() -> argparse.Namespace:
     p.add_argument("--max-depth", type=float, default=None, help="Optional hard max depth clip in meters for mesh export.")
     p.add_argument("--blend", action="store_true", help="Build blocking_preview.blend and render alignment_check.png.")
     p.add_argument("--blender", default=None, help="Optional path to blender executable.")
+    p.add_argument(
+        "--anchor",
+        action="append",
+        default=None,
+        help="Repeatable vertical scale anchor 'u,v_top,v_bot,height_m[:label]' (0..1 or px) to calibrate meters.",
+    )
+    p.add_argument(
+        "--eye-height",
+        type=float,
+        default=None,
+        help="Optional explicit camera height above ground Z=0 in meters (used if --anchor not supplied).",
+    )
+    p.add_argument("--no-plan", action="store_true", help="Skip rendering plan_from_ref.png top-down 1m CAD plan.")
     return p.parse_args()
 
 
@@ -411,16 +469,24 @@ def main():
         max_depth_clip=args.max_depth,
         build_blend=args.blend,
         blender_exe=args.blender,
+        anchors=args.anchor,
+        eye_height_m=args.eye_height,
+        write_plan=not args.no_plan,
     )
     cam = report["camera_recovered"]
+    cal = report["calibration"]
+    sp = report["space_metrics"]
     tm = report["timing_s"]
     print(
         f"[ref2layout] Done in {tm['total_wall_s']:.2f}s "
         f"(infer={tm['depth_inference_s']:.3f}s, core={tm['core_compute_excl_load_s']:.2f}s, "
         f"blend={tm['blender_preview_s']:.2f}s) | VRAM={report['depth_model']['peak_vram_mb']:.1f} MB | "
         f"f={cam['focal_length_mm']:.2f}mm ({cam['method']}, conf={cam['confidence']:.2f}) | "
-        f"v_hor={cam['v_horizon_norm']:.4f} | eye_h={cam['eye_height_m']:.2f}m"
+        f"v_hor={cam['v_horizon_norm']:.4f} | eye_h={cam['eye_height_m']:.2f}m ({cal['method']}, {cal['scale_factor']:.3f}x) | "
+        f"space={sp['arch_width_m']:.1f}m(X) x {sp['arch_depth_m']:.1f}m(Y)"
     )
+    for w in cal.get("warnings", []):
+        print(f"[ref2layout] WARNING: {w}")
 
 
 if __name__ == "__main__":

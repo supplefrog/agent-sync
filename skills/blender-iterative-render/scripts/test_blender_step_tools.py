@@ -169,6 +169,57 @@ class TestRef2LayoutGeometry(unittest.TestCase):
             self.assertGreater(stats["triangles"], 0)
             self.assertGreater(stats["pruned_discontinuity_triangles"], 0)
 
+    def test_anchor_calibration_plan_and_choreography_metrics(self):
+        import choreography_check
+        import space_calibration
+
+        h, w = 180, 320
+        fx = 260.0
+        cx, cy = w / 2.0, h / 2.0
+        # Synthetic uncalibrated depth scaled 2.0x too large (raw eye height = 3.2m instead of 1.6m)
+        depth_raw = np.full((h, w), 16.0, dtype=np.float32)
+        depth_raw[100:, :] = np.linspace(16.0, 6.0, h - 100, dtype=np.float32)[:, None]
+        normals_cam = np.zeros((h, w, 3), dtype=np.float32)
+        normals_cam[100:, :, 1] = 1.0  # upward floor normal in OpenGL camera space
+        normals_cam[:100, :, 2] = 1.0
+
+        cam = {
+            "image_width": w,
+            "image_height": h,
+            "focal_length_px": fx,
+            "focal_length_mm": 29.25,
+            "fov_x_deg": 63.0,
+            "principal_point_px": [cx, cy],
+            "v_horizon_norm": 0.5,
+            "vanishing_points": [{"norm_uv": [0.55, 0.50]}],
+        }
+        M = np.eye(4, dtype=np.float64)
+        # Camera space (X right, Y up, Z back) -> World (X right, Y forward, Z up)
+        M[:3, :3] = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.float64)
+        M[:3, 3] = np.array([0.0, 0.0, 3.2], dtype=np.float64)
+        pose_raw = {"eye_height_m": 3.2, "ground_rmse_m": 0.04, "cam_location_world": [0, 0, 3.2], "cam_to_world_4x4": M.tolist()}
+
+        # At z=16m, vertical span dv=0.18*180=32.4px has raw height 32.4*16/260 = 1.994m; target=1.0m -> scale ~0.50
+        depth_cal, pose_cal, cal_rep = space_calibration.calibrate_metric_scale(
+            depth_raw, cam, pose_raw, anchors=["0.50,0.40,0.58,1.00:post"]
+        )
+        self.assertTrue(cal_rep["calibrated"])
+        self.assertAlmostEqual(cal_rep["scale_factor"], 0.5015, delta=0.03)
+        self.assertAlmostEqual(pose_cal["eye_height_m"], 1.60, delta=0.10)
+
+        sp = space_calibration.measure_reference_space(depth_cal, depth_raw, normals_cam, cam, pose_cal, raw_max_depth_m=80.0)
+        spec = space_calibration.emit_ref_scale_spec(sp, cal_rep)
+        self.assertIn("corridor_width_m", spec["thresholds"])
+        with tempfile.TemporaryDirectory() as td:
+            plan_p = space_calibration.render_metric_plan(sp, cal_rep, cam, Path(td) / "plan.png")
+            self.assertTrue(plan_p.is_file())
+
+        # Choreography depth comparison: identical layout = corr ~1.0, inverted depth = low corr
+        m_same, _ = choreography_check.compare_depth_choreography(depth_cal, depth_cal)
+        m_flip, _ = choreography_check.compare_depth_choreography(depth_cal, depth_cal[::-1, :])
+        self.assertGreater(m_same["depth_rank_corr"], 0.99)
+        self.assertLess(m_flip["depth_rank_corr"], 0.25)
+
 
 if __name__ == "__main__":
     unittest.main()
