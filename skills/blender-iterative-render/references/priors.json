@@ -1,0 +1,126 @@
+{
+  "schema": "blender-craft-priors/v1",
+  "objects": {
+    "jersey_barrier": {
+      "patterns": ["jersey", "road_barrier", "concrete_barrier", "barrier"],
+      "height_m": [0.76, 0.87],
+      "nominal_height_m": 0.813,
+      "base_width_m": [0.55, 0.67],
+      "nominal_base_width_m": 0.61,
+      "top_width_m": 0.152,
+      "max_aniso_scale": 1.25
+    },
+    "oil_drum_55gal": {
+      "patterns": ["drum", "barrel"],
+      "diameter_m": [0.54, 0.61],
+      "nominal_diameter_m": 0.572,
+      "height_m": [0.82, 0.91],
+      "nominal_height_m": 0.851,
+      "max_aniso_scale": 1.15
+    },
+    "wooden_crate": {
+      "patterns": ["crate", "case_"],
+      "height_m": [0.35, 1.25],
+      "max_aniso_scale": 1.30
+    },
+    "hvac_aircon": {
+      "patterns": ["aircon", "hvac", "condens"],
+      "height_m": [0.55, 2.05],
+      "max_aniso_scale": 1.30
+    },
+    "generator_portable": {
+      "patterns": ["generator", "genset", "compressor"],
+      "height_m": [0.50, 1.50],
+      "max_aniso_scale": 1.25
+    },
+    "stair_riser": {
+      "height_m": [0.15, 0.19]
+    },
+    "guardrail": {
+      "height_m": [0.99, 1.15],
+      "nominal_height_m": 1.07
+    },
+    "doorway_industrial": {
+      "height_m": [2.05, 4.50],
+      "width_m": [0.90, 5.50]
+    },
+    "default_donor": {
+      "max_aniso_scale": 1.35,
+      "max_ground_gap_mm": 10.0
+    }
+  },
+  "uv_pitch_m": {
+    "brick_course_m": [0.065, 0.085],
+    "brick_tile_m": [0.80, 2.40],
+    "asphalt_tile_m": [1.80, 3.60],
+    "concrete_tile_m": [1.50, 4.00],
+    "corrugated_pitch_m": [0.06, 0.12]
+  },
+  "materials": {
+    "aged_asphalt": {
+      "albedo_linear": [0.04, 0.16],
+      "dry_roughness": [0.68, 0.92]
+    },
+    "weathered_concrete": {
+      "albedo_linear": [0.16, 0.42],
+      "dry_roughness": [0.65, 0.90]
+    },
+    "weathered_brick": {
+      "albedo_linear": [0.10, 0.35],
+      "dry_roughness": [0.70, 0.92]
+    },
+    "industrial_yellow_paint": {
+      "albedo_linear": [0.25, 0.58],
+      "dry_roughness": [0.32, 0.70]
+    },
+    "rusty_steel": {
+      "albedo_linear": [0.05, 0.22],
+      "dry_roughness": [0.55, 0.90]
+    },
+    "galvanized_steel": {
+      "albedo_linear": [0.22, 0.55],
+      "dry_roughness": [0.25, 0.60]
+    },
+    "weathered_wood": {
+      "albedo_linear": [0.08, 0.32],
+      "dry_roughness": [0.65, 0.92]
+    },
+    "dielectric_max_luma": 0.82
+  },
+  "wetness": {
+    "min_coat_weight": 0.05,
+    "min_substrate_roughness": 0.25,
+    "pool_fraction": [0.03, 0.18],
+    "min_glint_fragmentation": 0.16,
+    "max_largest_bright_blob_pct": 5.5
+  },
+  "mechanisms": {
+    "semi_gantry_crane": {
+      "requires": ["elevated_runway_rail", "structural_columns_to_slab", "ground_rail"],
+      "prohibited_direct_mounts": ["brick", "masonry", "cladding"],
+      "min_rail_overhang_ratio": 1.3,
+      "max_wheel_rail_gap_mm": 8.0,
+      "max_contact_gap_mm": 40.0
+    }
+  },
+  "cloth": {
+    "tattered_scrim": {
+      "max_solidify_mm": 0.4,
+      "max_total_mass_kg": 1.2,
+      "hard_mass_limit_kg": 1.5,
+      "min_dihedral_p90_deg": 18.0,
+      "require_uv": true,
+      "require_translucency": true,
+      "min_backlight_transmittance": 0.05,
+      "hard_backlight_transmittance": 0.04,
+      "max_pin_gap_mm": 15.0
+    }
+  },
+  "skyline": {
+    "min_far_distance_m": 35.0,
+    "min_bare_box_tris": 120,
+    "min_facade_tex_px": 256,
+    "max_bare_cluster_count": 2,
+    "max_bare_cluster_fraction": 0.20
+  }
+}
