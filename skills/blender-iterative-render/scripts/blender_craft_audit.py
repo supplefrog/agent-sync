@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = "craft-audit/v1"
-ALL_CHECKS = ("tessellation", "wetness", "cloth", "mechanism", "donors", "skyline")
+ALL_CHECKS = ("tessellation", "wetness", "cloth", "mechanism", "donors", "skyline", "crispness")
 DEFAULT_PRIORS_PATH = (Path(__file__).resolve().parent.parent / "references" / "priors.json").resolve()
 
 
@@ -64,8 +64,10 @@ def build_parser() -> argparse.ArgumentParser:
         (("--blueprint",), dict(help="Optional blueprint.json")),
         (("--camera",), dict(default="CAM_Hero", help="Camera name")),
         (("--priors",), dict(default=str(DEFAULT_PRIORS_PATH), help="Path to priors.json")),
-        (("--render",), dict(help="Optional Cycles render PNG/EXR for wet glint ROI")),
+        (("--render",), dict(help="Optional Cycles render PNG/EXR for wet glint ROI & crispness")),
         (("--eevee-render",), dict(help="Optional EEVEE render PNG/EXR for sparkle-aliasing & parity check")),
+        (("--ref",), dict(help="Optional reference image PNG for micro-contrast / crispness lock")),
+        (("--champion-render",), dict(help="Optional all-time surface champion PNG for non-regression lock")),
         (("--checks",), dict(default="all", help="all or comma-separated checks")),
         (("--strict",), dict(action="store_true", help="Exit 1 on blocker")),
         (("--blender",), dict(help="Explicit Blender executable")),
@@ -793,6 +795,68 @@ def _run_blender_worker(args: argparse.Namespace) -> int:
                 lbl = ", ".join(b["object"] for b in bare[:3]) + (f" (+{len(bare)-3} more)" if len(bare) > 3 else "")
                 _block(failures, "skyline", lbl, f"{len(bare)}/{len(sky_vis)} visible buildings are bare boxes (<{sp['min_bare_box_tris']} tris, {bare[0]['tex_px']}px tex)", f">={sp['min_bare_box_tris']} tris + mullions OR >={sp['min_facade_tex_px']}px tex OR .spz", "replace bare boxes with textured/articulated mid-rise donors or .spz 3DGS skyline")
 
+    # 7. CRISPNESS / MICRO-CONTRAST REGRESSION LOCK (vs --ref and/or --champion-render)
+    if "crispness" in checks and args.render and Path(args.render).is_file() and ((args.ref and Path(args.ref).is_file()) or (args.champion_render and Path(args.champion_render).is_file())):
+        crp = priors.get("crispness", {})
+
+        def _load_srgb_luma(img_path: str, tw: int = 960, th: int = 540) -> Any:
+            im_c = bpy.data.images.load(str(Path(img_path).resolve()), check_existing=False)
+            wi, hi = im_c.size[0], im_c.size[1]
+            raw = np.empty(wi * hi * 4, dtype=np.float32)
+            im_c.pixels.foreach_get(raw)
+            bpy.data.images.remove(im_c)
+            rgb = np.clip(raw.reshape((hi, wi, 4))[::-1, :, :3], 0.0, 1.0)
+            # Encode linear Blender buffer back to display sRGB [0..255] so Sobel/RMS match display contrast
+            srgb = np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * np.power(np.maximum(rgb, 1e-8), 1.0 / 2.4) - 0.055)
+            ys = np.linspace(0, hi - 1, th).astype(np.int32)
+            xs = np.linspace(0, wi - 1, tw).astype(np.int32)
+            s = np.clip(srgb[np.ix_(ys, xs)], 0.0, 1.0)
+            return (255.0 * (0.2126 * s[:, :, 0] + 0.7152 * s[:, :, 1] + 0.0722 * s[:, :, 2])).astype(np.float32)
+
+        def _crisp_stats(g: Any) -> dict[str, float]:
+            p = np.pad(g, 1, mode="edge")
+            gx = (-p[:-2, :-2] + p[:-2, 2:] - 2.0 * p[1:-1, :-2] + 2.0 * p[1:-1, 2:] - p[2:, :-2] + p[2:, 2:])
+            gy = (-p[:-2, :-2] - 2.0 * p[:-2, 1:-1] - p[:-2, 2:] + p[2:, :-2] + 2.0 * p[2:, 1:-1] + p[2:, 2:])
+            mag = np.hypot(gx, gy)
+            # Local RMS micro-contrast via 9x9 separable box filter (~15px equivalent at 1080p)
+            r = 4
+            pg = np.pad(g, r, mode="edge")
+            cs = np.cumsum(np.pad(pg, ((1, 0), (0, 0)), mode="constant"), axis=0)
+            v_mean = (cs[2 * r + 1 :, :] - cs[: -2 * r - 1, :]) / (2 * r + 1)
+            cs2 = np.cumsum(np.pad(v_mean, ((0, 0), (1, 0)), mode="constant"), axis=1)
+            mu = (cs2[:, 2 * r + 1 :] - cs2[:, : -2 * r - 1]) / (2 * r + 1)
+            pg2 = pg * pg
+            csq = np.cumsum(np.pad(pg2, ((1, 0), (0, 0)), mode="constant"), axis=0)
+            v_sq = (csq[2 * r + 1 :, :] - csq[: -2 * r - 1, :]) / (2 * r + 1)
+            csq2 = np.cumsum(np.pad(v_sq, ((0, 0), (1, 0)), mode="constant"), axis=1)
+            mu2 = (csq2[:, 2 * r + 1 :] - csq2[:, : -2 * r - 1]) / (2 * r + 1)
+            lrms = float(np.sqrt(np.maximum(0.0, mu2 - mu * mu)).mean())
+            h_g, w_g = g.shape
+            wall_mag = float(mag[int(0.14 * h_g) : int(0.79 * h_g), : int(0.30 * w_g)].mean())
+            deck_mag = float(mag[int(0.60 * h_g) :, :].mean())
+            return {"grad": round(float(mag.mean()), 2), "lrms": round(lrms, 2), "wall_grad": round(wall_mag, 2), "deck_grad": round(deck_mag, 2)}
+
+        cur_s = _crisp_stats(_load_srgb_luma(args.render))
+        c_rep: dict[str, Any] = {"render": cur_s}
+        if args.ref and Path(args.ref).is_file():
+            ref_s = _crisp_stats(_load_srgb_luma(args.ref))
+            c_rep["ref"] = ref_s
+            c_rep["ratios_vs_ref"] = {k: round(cur_s[k] / max(ref_s[k], 1e-6), 3) for k in cur_s}
+            for k, pkey in (("grad", "min_grad_ratio_vs_ref"), ("lrms", "min_lrms_ratio_vs_ref"), ("wall_grad", "min_wall_grad_ratio_vs_ref"), ("deck_grad", "min_deck_grad_ratio_vs_ref")):
+                lim = float(crp.get(pkey, 0.80))
+                rat = cur_s[k] / max(ref_s[k], 1e-6)
+                if rat < lim:
+                    _block(failures, "crispness", Path(args.render).name, f"{k}={cur_s[k]} ({rat:.2f}x ref {ref_s[k]})", f">={lim:.2f}x ref ({lim*ref_s[k]:.1f})", "transplant high-frequency champion PBR textures/displacement and sharpen key-to-fill raking light (cut soft fill wash)")
+        if args.champion_render and Path(args.champion_render).is_file():
+            ch_s = _crisp_stats(_load_srgb_luma(args.champion_render))
+            c_rep["champion"] = ch_s
+            rat_c = cur_s["grad"] / max(ch_s["grad"], 1e-6)
+            c_rep["grad_ratio_vs_champion"] = round(rat_c, 3)
+            lim_c = float(crp.get("min_grad_ratio_vs_champion", 0.78))
+            if rat_c < lim_c:
+                _block(failures, "crispness", Path(args.render).name, f"grad={cur_s['grad']} ({rat_c:.2f}x champion {ch_s['grad']})", f">={lim_c:.2f}x all-time champion ({lim_c*ch_s['grad']:.1f})", "carry forward verified champion PBR stack & lighting contrast; never regress crispness on layout rewrites")
+        metrics["crispness"] = c_rep
+
     report = {
         "schema": SCHEMA_VERSION, "timestamp_utc": datetime.now(timezone.utc).isoformat(), "blend": str(Path(args.blend).resolve()),
         "camera": cam.name if cam else None, "checks_run": checks, "passed": len(failures) == 0,
@@ -819,6 +883,10 @@ def _run_host(args: argparse.Namespace) -> int:
         cmd.extend(["--render", str(Path(args.render).resolve())])
     if args.eevee_render:
         cmd.extend(["--eevee-render", str(Path(args.eevee_render).resolve())])
+    if args.ref:
+        cmd.extend(["--ref", str(Path(args.ref).resolve())])
+    if args.champion_render:
+        cmd.extend(["--champion-render", str(Path(args.champion_render).resolve())])
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     sha_after = _sha256(blend_p)
     if proc.returncode != 0 or not report_p.is_file():

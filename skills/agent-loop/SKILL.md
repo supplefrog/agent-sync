@@ -45,6 +45,7 @@ Use this workflow when quality, architecture, or visual/behavioral fidelity actu
 
 ## 5. Lesson Compiler & Eval-Driven Skill Hillclimbing (`skill_eval_runner.py`)
 - **Lesson Compiler Rule:** Every blocking failure must compile into a **structured prior (`priors.json`), executable gate check, eval shortcut trap, or targeted critic question**—NEVER free-form prose bloat appended to `SKILL.md`.
+- **Champion-Preservation & All-Time Benchmark Rule:** When executing a clean-slate layout/architecture rewrite, explicitly transplant verified champion PBR/asset stacks rather than rewriting softer replacements from scratch, and always gate/blind-judge against BOTH the design reference AND the **all-time surface/quality champion** (not only the immediately preceding fork).
 - Prove prompt/skill/routing changes beat baseline on concrete shortcut traps (`references/shortcut-traps.suite.json`) instead of guessing:
   ```bash
   python -B skills/agent-loop/scripts/skill_eval_runner.py grade <suite.json> --variant <name> --submission <sub.json> --out <run.json>

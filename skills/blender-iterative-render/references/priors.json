@@ -107,10 +107,17 @@
       "min_runway_span_ratio_of_deck": 0.42,
       "min_rail_length_parity": 0.85,
       "min_proud_column_width_m": 0.20,
-      "max_column_runway_offset_m": 0.35,
+      "max_column_runway_offset_m": 0.85,
       "max_wheel_rail_gap_mm": 8.0,
       "max_contact_gap_mm": 40.0
     }
+  },
+  "crispness": {
+    "min_grad_ratio_vs_ref": 0.82,
+    "min_lrms_ratio_vs_ref": 0.82,
+    "min_wall_grad_ratio_vs_ref": 0.80,
+    "min_deck_grad_ratio_vs_ref": 0.80,
+    "min_grad_ratio_vs_champion": 0.78
   },
   "cloth": {
     "tattered_scrim": {

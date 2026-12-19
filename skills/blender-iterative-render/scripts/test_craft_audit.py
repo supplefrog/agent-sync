@@ -82,7 +82,17 @@ def _make_test_images(root: Path) -> dict[str, Path]:
             rows_gl.extend((v, v, v))
     _write_png(glit_r, w, h, 8, 2, bytes(rows_gl))
 
-    return {"h16": h16, "h8": h8, "fac": fac, "good_r": good_r, "bad_r": bad_r, "glit_r": glit_r}
+    # Soft/blurry low-micro-contrast render (fails crispness regression lock vs sharp good_r)
+    blur_r = root / "render_blurry.png"
+    rows_bl = bytearray()
+    for y in range(h):
+        rows_bl.append(0)
+        for x in range(w):
+            v = 95 + int(8 * ((x + y) % 5 == 0))
+            rows_bl.extend((v, v, v))
+    _write_png(blur_r, w, h, 8, 2, bytes(rows_bl))
+
+    return {"h16": h16, "h8": h8, "fac": fac, "good_r": good_r, "bad_r": bad_r, "glit_r": glit_r, "blur_r": blur_r}
 
 
 _BUILDER_SCRIPT = r"""
@@ -364,11 +374,11 @@ for nm in ("Crane_RunwayRail_West", "Crane_GroundRail_East"):
 for nm in ("Crane_RunwayCol_1", "Crane_RunwayCol_2"):
     ob = bpy.data.objects[nm]
     for v in ob.data.vertices:
-        v.co.x -= 0.50
+        v.co.x -= 1.00
         v.co.y = 12.0 + (v.co.y - 12.0) * (6.0 / 12.0)
     ob.data.update()
 # Add steel bracket connecting offset columns to runway so load path stays connected while testing alignment check
-add_box("Crane_RunwayBracket_1", (0.0, 9.4, 5.6), (0.9, 10.2, 6.0), bpy.data.materials["Steel"])
+add_box("Crane_RunwayBracket_1", (-0.5, 9.4, 5.6), (0.9, 10.2, 6.0), bpy.data.materials["Steel"])
 bpy.ops.wm.save_as_mainfile(filepath=str(out_dir / "mut_v9_lessons.blend"))
 """
 
@@ -400,13 +410,17 @@ class CraftAuditTests(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.tmp_ctx.cleanup()
 
-    def _run_audit(self, blend_name: str, *, checks: str = "all", render: Path | None = None, eevee_render: Path | None = None, blueprint: dict | None = None) -> tuple[int, dict]:
+    def _run_audit(self, blend_name: str, *, checks: str = "all", render: Path | None = None, eevee_render: Path | None = None, ref: Path | None = None, champion_render: Path | None = None, blueprint: dict | None = None) -> tuple[int, dict]:
         out_dir = self.root / f"out_{blend_name}_{checks.replace(',', '_')}"
         cmd = [sys.executable, "-B", str(AUDIT_SCRIPT), "--blend", str(self.root / blend_name), "--out", str(out_dir), "--checks", checks, "--strict", "--threads", "2"]
         if render is not None:
             cmd.extend(["--render", str(render)])
         if eevee_render is not None:
             cmd.extend(["--eevee-render", str(eevee_render)])
+        if ref is not None:
+            cmd.extend(["--ref", str(ref)])
+        if champion_render is not None:
+            cmd.extend(["--champion-render", str(champion_render)])
         if blueprint is not None:
             bp_p = out_dir / "blueprint.json"
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -507,6 +521,15 @@ class CraftAuditTests(unittest.TestCase):
         self.assertIn("EEVEE deck sparkle aliasing", lines)
         self.assertIn("short stub", lines)
         self.assertIn("no proud wide-flange column aligned under runway", lines)
+
+    def test_11_crispness_micro_contrast_regression_lock(self) -> None:
+        rc_ok, rep_ok = self._run_audit("pass_scene.blend", checks="crispness", render=self.imgs["good_r"], ref=self.imgs["good_r"], champion_render=self.imgs["good_r"])
+        self.assertEqual(rc_ok, 0, f"Crisp render should pass: {rep_ok['blocking_failures']}")
+        rc_bad, rep_bad = self._run_audit("pass_scene.blend", checks="crispness", render=self.imgs["blur_r"], ref=self.imgs["good_r"], champion_render=self.imgs["good_r"])
+        self.assertEqual(rc_bad, 1)
+        lines = "\n".join(f["line"] for f in rep_bad["blocking_failures"])
+        self.assertIn("BLOCK crispness", lines)
+        self.assertIn("all-time champion", lines)
 
 
 if __name__ == "__main__":

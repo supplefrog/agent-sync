@@ -75,6 +75,6 @@ Set the intended first read or action, camera, and approved invariants. Let the 
 
 ## 3. Production Safeguards
 
-- Preserve the immutable source and approved work. Stage edits with `save_version = 0`; keep environments and GPU caches outside the repo. Patch the owner, not unrelated caches. Preserve the feature being fixed unless removal is approved.
+- Preserve the immutable source and approved work. Stage edits with `save_version = 0`; keep environments and GPU caches outside the repo. Patch the owner, not unrelated caches. Preserve the feature being fixed unless removal is approved. On clean-slate geometry/scale rebuilds, append/transplant proven hero PBR datablocks from the prior surface champion and gate sharpness/micro-contrast with `blender_craft_audit.py --ref <concept.png> --champion-render <champ.png> --strict` so layout gains never regress tactile crispness.
 - Follow project locks, stage gates, named timeline and spec. For multi-stage films keep beats in `timeline.json`, approved outcomes separate from open notes in `DESIGN_SPEC.md`, and camera axes and exact names in `SCENE_ARCHITECTURE.md`.
 - Full-resolution, full-timeline Cycles requires explicit user approval. Restore final settings, render resumable PNGs in `renders/final/<short-sha>/`, verify count, FPS and audio with `ffprobe`, and deliver `outputs/<name> - editable.blend`. Review `clean --root <project> --check` before applying cleanup; remove only owned scratch.
