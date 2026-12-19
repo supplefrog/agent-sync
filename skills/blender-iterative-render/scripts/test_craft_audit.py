@@ -531,6 +531,33 @@ class CraftAuditTests(unittest.TestCase):
         self.assertIn("BLOCK crispness", lines)
         self.assertIn("all-time champion", lines)
 
+    def test_12_localized_muddy_region_caught_by_scene_agnostic_3x3_grid(self) -> None:
+        # Build a sharp textured image (nonzero high-freq contrast across all 3x3 cells) and muddy ONLY top-right + mid-right
+        w, h = 320, 180
+        sharp_p = self.root / "sharp_grid.png"
+        local_mud_p = self.root / "local_muddy_right.png"
+        rows_s, rows_m = bytearray(), bytearray()
+        for y in range(h):
+            rows_s.append(0)
+            rows_m.append(0)
+            for x in range(w):
+                v = 110 + (48 if ((x // 3 + y // 3) % 2 == 0) else -48)
+                rows_s.extend((v, v, v))
+                in_muddy = (x >= (2 * w) // 3) and (y < (2 * h) // 3)
+                vm = 110 if in_muddy else v
+                rows_m.extend((vm, vm, vm))
+        _write_png(sharp_p, w, h, 8, 2, bytes(rows_s))
+        _write_png(local_mud_p, w, h, 8, 2, bytes(rows_m))
+
+        rc_ok, rep_ok = self._run_audit("pass_scene.blend", checks="crispness", render=sharp_p, ref=sharp_p, champion_render=sharp_p)
+        self.assertEqual(rc_ok, 0, f"Identical sharp grid should pass: {rep_ok['blocking_failures']}")
+        # Localized muddying in arbitrary right-hand cells (not Bay-04 wall/deck!) must still block
+        rc_bad, rep_bad = self._run_audit("pass_scene.blend", checks="crispness", render=local_mud_p, ref=sharp_p, champion_render=sharp_p)
+        self.assertEqual(rc_bad, 1, f"Localized muddying must fail 3x3 P25 crispness lock: {rep_bad['metrics']}")
+        lines = "\n".join(f["line"] for f in rep_bad["blocking_failures"])
+        self.assertIn("grid_p25_grad", lines)
+        self.assertIn("right", lines)
+
 
 if __name__ == "__main__":
     unittest.main()

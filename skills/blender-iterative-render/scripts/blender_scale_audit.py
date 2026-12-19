@@ -2755,7 +2755,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--blend", type=str, default=None, help="Path to input .blend file (host mode).")
     p.add_argument("--out", type=str, required=True, help="Output directory for scale_audit.json and clay proofs.")
     p.add_argument("--camera", type=str, default=None, help="Target camera object name (default: active scene camera).")
-    p.add_argument("--preset", type=str, default="rooftop-courtyard", choices=sorted(PRESETS.keys()))
+    p.add_argument("--preset", type=str, default="custom", choices=sorted(PRESETS.keys()), help="Optional layout preset (default: custom; prefer --from-ref or --spec over hardcoded presets).")
+    p.add_argument("--from-ref", type=str, default=None, help="Derive thresholds directly from a ref2layout output directory or ref_scale_spec.json.")
     p.add_argument("--spec", type=str, default=None, help="Optional JSON threshold override/custom spec path.")
     p.add_argument("--hero-pattern", type=str, default=DEFAULT_HERO_PATTERN, help="Regex matching hero overhead machine/crane objects.")
     p.add_argument("--hero-objects", type=str, default=None, help="Optional comma-separated explicit hero machine object names.")
@@ -2768,13 +2769,31 @@ def _build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _resolve_spec_path(args: argparse.Namespace) -> str | None:
+    if args.spec:
+        return args.spec
+    if getattr(args, "from_ref", None):
+        fr = Path(args.from_ref).resolve()
+        if fr.is_dir():
+            cand = fr / "ref_scale_spec.json"
+            if cand.is_file():
+                return str(cand)
+            raise FileNotFoundError(f"No ref_scale_spec.json found inside --from-ref dir: {fr}")
+        if fr.is_file():
+            return str(fr)
+        raise FileNotFoundError(f"--from-ref path not found: {fr}")
+    return None
+
+
 def _run_in_blender(args: argparse.Namespace) -> int:
     import bpy  # type: ignore
 
     out_dir = Path(args.out).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    thresholds = load_thresholds(args.preset, args.spec)
+    spec_path = _resolve_spec_path(args)
+    preset_eff = "custom" if getattr(args, "from_ref", None) else args.preset
+    thresholds = load_thresholds(preset_eff, spec_path)
     hero_objs = [s.strip() for s in args.hero_objects.split(",")] if args.hero_objects else None
 
     auditor = _SceneSpatialAuditor(
@@ -2811,8 +2830,8 @@ def _run_in_blender(args: argparse.Namespace) -> int:
         "blend_sha256_before": None,
         "blend_sha256_after": None,
         "source_sha256_unchanged": True,
-        "preset": args.preset,
-        "spec_path": str(Path(args.spec).resolve()) if args.spec else None,
+        "preset": "ref-derived" if getattr(args, "from_ref", None) else args.preset,
+        "spec_path": str(Path(spec_path).resolve()) if spec_path else None,
         "camera_name": auditor.cam.name,
         "frame": auditor.frame,
         "passed": passed,
@@ -2876,8 +2895,11 @@ def _run_host(args: argparse.Namespace) -> int:
     ]
     if args.camera:
         cmd.extend(["--camera", args.camera])
-    if args.spec:
-        cmd.extend(["--spec", str(Path(args.spec).resolve())])
+    resolved_spec = _resolve_spec_path(args)
+    if resolved_spec:
+        cmd.extend(["--spec", str(Path(resolved_spec).resolve())])
+    if getattr(args, "from_ref", None):
+        cmd.extend(["--from-ref", str(Path(args.from_ref).resolve())])
     if args.hero_objects:
         cmd.extend(["--hero-objects", args.hero_objects])
     if args.frame is not None:

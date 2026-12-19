@@ -822,7 +822,7 @@ def _run_blender_worker(args: argparse.Namespace) -> int:
             luma = (255.0 * (0.2126 * srgb[:, :, 0] + 0.7152 * srgb[:, :, 1] + 0.0722 * srgb[:, :, 2])).astype(np.float32)
             return _bilinear_resize(luma, target_hw[0], target_hw[1]) if target_hw else luma
 
-        def _crisp_stats(g: Any) -> dict[str, float]:
+        def _crisp_stats(g: Any) -> dict[str, Any]:
             p = np.pad(g, 1, mode="edge")
             gx = (-p[:-2, :-2] + p[:-2, 2:] - 2.0 * p[1:-1, :-2] + 2.0 * p[1:-1, 2:] - p[2:, :-2] + p[2:, 2:]) / 4.0
             gy = (-p[:-2, :-2] - 2.0 * p[:-2, 1:-1] - p[:-2, 2:] + p[2:, :-2] + 2.0 * p[2:, 1:-1] + p[2:, 2:]) / 4.0
@@ -841,17 +841,87 @@ def _run_blender_worker(args: argparse.Namespace) -> int:
             mu2 = (csq2[:, 2 * r + 1 :] - csq2[:, : -2 * r - 1]) / (2 * r + 1)
             lrms_map = np.sqrt(np.maximum(0.0, mu2 - mu * mu))
             h_g, w_g = g.shape
-            wall_mag = float(mag[int(0.14 * h_g) : int(0.79 * h_g), : int(0.30 * w_g)].mean())
-            deck_slice = (slice(int(0.72 * h_g), h_g), slice(int(0.18 * w_g), int(0.84 * w_g)))
-            deck_mag = float(mag[deck_slice].mean())
-            deck_lrms = float(lrms_map[deck_slice].mean())
-            # Sky-excluded non-sky surface Sobel (prevents wide breathable open sky from diluting surface sharpness vs cramped corridors!)
+            # Sky-excluded non-sky surface Sobel & 7x7 local RMS (scene-agnostic: works on any framing!)
+            # High luma floor (>182 in encoded luma) ensures flat blurred midtone surfaces cannot disguise themselves as sky
             sky_mask = np.zeros((h_g, w_g), dtype=bool)
-            sky_mask[: int(0.58 * h_g), :] = (g[: int(0.58 * h_g), :] > 125.0) & (lrms_map[: int(0.58 * h_g), :] < 6.0)
+            sky_mask[: int(0.58 * h_g), :] = (g[: int(0.58 * h_g), :] > 182.0) & (lrms_map[: int(0.58 * h_g), :] < 6.0)
             nonsky = ~sky_mask
             ns_grad = float(mag[nonsky].mean()) if nonsky.any() else float(mag.mean())
             ns_lrms = float(lrms_map[nonsky].mean()) if nonsky.any() else float(lrms_map.mean())
-            return {"grad": round(ns_grad, 2), "lrms": round(ns_lrms, 2), "whole_grad": round(float(mag.mean()), 2), "wall_grad": round(wall_mag, 2), "deck_grad": round(deck_mag, 2), "deck_lrms": round(deck_lrms, 2), "sky_pct": round(100.0 * float(sky_mask.mean()), 1)}
+            # Scene-agnostic 3x3 spatial grid non-sky sharpness (catches localized muddying anywhere in frame)
+            r_names, c_names = ("top", "mid", "bottom"), ("left", "center", "right")
+            grid_cells: list[dict[str, Any]] = []
+            for gr in range(3):
+                y0, y1 = int(round(gr * h_g / 3)), int(round((gr + 1) * h_g / 3))
+                for gc in range(3):
+                    x0, x1 = int(round(gc * w_g / 3)), int(round((gc + 1) * w_g / 3))
+                    c_ns = nonsky[y0:y1, x0:x1]
+                    ns_frac = float(c_ns.mean()) if c_ns.size else 0.0
+                    c_mag = float(mag[y0:y1, x0:x1][c_ns].mean()) if c_ns.any() else 0.0
+                    c_lrms = float(lrms_map[y0:y1, x0:x1][c_ns].mean()) if c_ns.any() else 0.0
+                    grid_cells.append({
+                        "region": f"{r_names[gr]}-{c_names[gc]}",
+                        "nonsky_frac": round(ns_frac, 3),
+                        "grad": round(c_mag, 2),
+                        "lrms": round(c_lrms, 2),
+                    })
+            return {
+                "grad": round(ns_grad, 2),
+                "lrms": round(ns_lrms, 2),
+                "whole_grad": round(float(mag.mean()), 2),
+                "sky_pct": round(100.0 * float(sky_mask.mean()), 1),
+                "grid_3x3": grid_cells,
+                "_nonsky_mask": nonsky,
+                "_mag": mag,
+                "_lrms_map": lrms_map,
+            }
+
+        def _grid_p25_ratios(cur_s_full: dict[str, Any], base_s_full: dict[str, Any]) -> dict[str, Any]:
+            # Compare on mutually non-sky pixels so legitimate open sky never registers as muddy,
+            # while bright-floor sky_mask (>182) stops flat blurred midtone surfaces from masquerading as sky.
+            h_g, w_g = cur_s_full["_mag"].shape
+            both_ns_full = cur_s_full["_nonsky_mask"] & base_s_full["_nonsky_mask"]
+            cur_mag, cur_lrms = cur_s_full["_mag"], cur_s_full["_lrms_map"]
+            base_mag, base_lrms = base_s_full["_mag"], base_s_full["_lrms_map"]
+            r_names, c_names = ("top", "mid", "bottom"), ("left", "center", "right")
+            g_rats, l_rats, per_reg = [], [], []
+            for gr in range(3):
+                y0, y1 = int(round(gr * h_g / 3)), int(round((gr + 1) * h_g / 3))
+                for gc in range(3):
+                    x0, x1 = int(round(gc * w_g / 3)), int(round((gc + 1) * w_g / 3))
+                    b_ns = both_ns_full[y0:y1, x0:x1]
+                    if b_ns.size == 0 or float(b_ns.mean()) < 0.30:
+                        continue
+                    bg = float(base_mag[y0:y1, x0:x1][b_ns].mean())
+                    if bg < 2.0:
+                        continue
+                    bl = float(base_lrms[y0:y1, x0:x1][b_ns].mean())
+                    cg = float(cur_mag[y0:y1, x0:x1][b_ns].mean())
+                    cl = float(cur_lrms[y0:y1, x0:x1][b_ns].mean())
+                    ratio_g = cg / max(bg, 1e-6)
+                    ratio_l = cl / max(bl, 1e-6)
+                    g_rats.append(ratio_g)
+                    l_rats.append(ratio_l)
+                    per_reg.append((ratio_g, ratio_l, f"{r_names[gr]}-{c_names[gc]}", cg, bg))
+            if not g_rats:
+                return {"active_cells": 0, "p25_grad_ratio": 1.0, "p25_lrms_ratio": 1.0, "worst_region": None}
+            per_reg.sort(key=lambda t: t[0])
+            w_gr, _w_lr, w_reg, w_cg, w_bg = per_reg[0]
+            # 2nd-worst active cell (tolerates 1 framing-shifted cell while catching >=2 muddy cells anywhere in frame)
+            idx_k = 1 if len(g_rats) >= 4 else 0
+            g_sorted = sorted(g_rats)
+            l_sorted = sorted(l_rats)
+            return {
+                "active_cells": len(g_rats),
+                "p25_grad_ratio": round(float(g_sorted[idx_k]), 3),
+                "p25_lrms_ratio": round(float(l_sorted[idx_k]), 3),
+                "worst_region": w_reg,
+                "worst_grad_ratio": round(float(w_gr), 3),
+                "worst_detail": f"{w_reg} ({w_cg:.1f} vs {w_bg:.1f})",
+            }
+
+        def _strip_priv(d: dict[str, Any]) -> dict[str, Any]:
+            return {k: v for k, v in d.items() if not k.startswith("_")}
 
         ref_g = _load_srgb_luma(args.ref) if (args.ref and Path(args.ref).is_file()) else None
         match_hw = (ref_g.shape[0], ref_g.shape[1]) if ref_g is not None else None
@@ -859,50 +929,65 @@ def _run_blender_worker(args: argparse.Namespace) -> int:
         if match_hw is None:
             match_hw = (cur_g.shape[0], cur_g.shape[1])
         cur_s = _crisp_stats(cur_g)
-        c_rep: dict[str, Any] = {"matched_hw": list(match_hw), "render": cur_s}
+        cur_nonsky = cur_s["_nonsky_mask"]
+        c_rep: dict[str, Any] = {"matched_hw": list(match_hw), "render": _strip_priv(cur_s)}
         if ref_g is not None:
             ref_s = _crisp_stats(ref_g)
-            c_rep["ref"] = ref_s
-            c_rep["ratios_vs_ref"] = {k: round(cur_s[k] / max(ref_s[k], 1e-6), 3) for k in cur_s}
-            for k, pkey in (("grad", "min_grad_ratio_vs_ref"), ("lrms", "min_lrms_ratio_vs_ref"), ("wall_grad", "min_wall_grad_ratio_vs_ref"), ("deck_grad", "min_deck_grad_ratio_vs_ref"), ("deck_lrms", "min_deck_lrms_ratio_vs_ref")):
-                lim = float(crp.get(pkey, 0.80))
+            c_rep["ref"] = _strip_priv(ref_s)
+            grid_ref = _grid_p25_ratios(cur_s, ref_s)
+            c_rep["ratios_vs_ref"] = {
+                "grad": round(cur_s["grad"] / max(ref_s["grad"], 1e-6), 3),
+                "lrms": round(cur_s["lrms"] / max(ref_s["lrms"], 1e-6), 3),
+                "grid_p25_grad": grid_ref["p25_grad_ratio"],
+                "grid_p25_lrms": grid_ref["p25_lrms_ratio"],
+                "worst_region": grid_ref["worst_region"],
+                "worst_grad_ratio": grid_ref.get("worst_grad_ratio"),
+            }
+            for k, pkey in (("grad", "min_grad_ratio_vs_ref"), ("lrms", "min_lrms_ratio_vs_ref")):
+                lim = float(crp.get(pkey, 0.82))
                 rat = cur_s[k] / max(ref_s[k], 1e-6)
                 if rat < lim:
-                    _block(failures, "crispness", Path(args.render).name, f"{k}={cur_s[k]} ({rat:.2f}x ref {ref_s[k]})", f">={lim:.2f}x ref ({lim*ref_s[k]:.1f})", "wire frequency-split tiling micro NormalMap (G25 normal_gl) onto BSDF.Normal, tighten pixel_filter_width<=1.10, and sharpen raking key light")
+                    _block(failures, "crispness", Path(args.render).name, f"{k}={cur_s[k]} ({rat:.2f}x ref {ref_s[k]})", f">={lim:.2f}x ref ({lim*ref_s[k]:.1f})", "restore high-frequency tiling micro NormalMap detail onto BSDF.Normal, keep pixel_filter_width<=1.15, and preserve raking micro-contrast")
+            if grid_ref["active_cells"] > 0:
+                lim_pg = float(crp.get("min_grid_p25_grad_ratio_vs_ref", 0.68))
+                lim_pl = float(crp.get("min_grid_p25_lrms_ratio_vs_ref", 0.68))
+                if grid_ref["p25_grad_ratio"] < lim_pg:
+                    _block(failures, "crispness", Path(args.render).name, f"grid_p25_grad={grid_ref['p25_grad_ratio']:.2f}x ref (worst: {grid_ref['worst_detail']})", f">={lim_pg:.2f}x ref across active 3x3 regions", f"sharpen muddy surface textures/micro-normal detail in {grid_ref['worst_region']} region")
+                if grid_ref["p25_lrms_ratio"] < lim_pl:
+                    _block(failures, "crispness", Path(args.render).name, f"grid_p25_lrms={grid_ref['p25_lrms_ratio']:.2f}x ref (worst: {grid_ref['worst_detail']})", f">={lim_pl:.2f}x ref across active 3x3 regions", f"restore local micro-contrast in {grid_ref['worst_region']} region")
         if args.champion_render and Path(args.champion_render).is_file():
             ch_s = _crisp_stats(_load_srgb_luma(args.champion_render, target_hw=match_hw))
-            c_rep["champion"] = ch_s
+            c_rep["champion"] = _strip_priv(ch_s)
             rat_c = cur_s["grad"] / max(ch_s["grad"], 1e-6)
-            rat_dc = cur_s["deck_grad"] / max(ch_s["deck_grad"], 1e-6)
+            grid_ch = _grid_p25_ratios(cur_s, ch_s)
             c_rep["grad_ratio_vs_champion"] = round(rat_c, 3)
-            c_rep["deck_grad_ratio_vs_champion"] = round(rat_dc, 3)
+            c_rep["grid_p25_grad_ratio_vs_champion"] = grid_ch["p25_grad_ratio"]
+            c_rep["worst_region_vs_champion"] = grid_ch["worst_region"]
             lim_c = float(crp.get("min_grad_ratio_vs_champion", 0.88))
-            lim_dc = float(crp.get("min_deck_grad_ratio_vs_champion", 0.82))
+            lim_pc = float(crp.get("min_grid_p25_grad_ratio_vs_champion", 0.82))
             if rat_c < lim_c:
-                _block(failures, "crispness", Path(args.render).name, f"grad={cur_s['grad']} ({rat_c:.2f}x champion {ch_s['grad']})", f">={lim_c:.2f}x all-time champion ({lim_c*ch_s['grad']:.1f})", "carry forward verified champion PBR micro-normal stack & filter width<=1.10; never regress 1:1 sharpness")
-            if rat_dc < lim_dc:
-                _block(failures, "crispness", Path(args.render).name, f"deck_grad={cur_s['deck_grad']} ({rat_dc:.2f}x champion {ch_s['deck_grad']})", f">={lim_dc:.2f}x all-time champion ({lim_dc*ch_s['deck_grad']:.1f})", "wire tiling high-frequency asphalt NormalMap (1-5mm grain) into BSDF.Normal alongside macro 16-bit displacement")
+                _block(failures, "crispness", Path(args.render).name, f"grad={cur_s['grad']} ({rat_c:.2f}x champion {ch_s['grad']})", f">={lim_c:.2f}x all-time champion ({lim_c*ch_s['grad']:.1f})", "carry forward verified champion PBR micro-normal stack & filter width<=1.15; never regress 1:1 sharpness")
+            if grid_ch["active_cells"] > 0 and grid_ch["p25_grad_ratio"] < lim_pc:
+                _block(failures, "crispness", Path(args.render).name, f"grid_p25_grad={grid_ch['p25_grad_ratio']:.2f}x champion (worst: {grid_ch['worst_detail']})", f">={lim_pc:.2f}x all-time champion across active 3x3 regions", f"preserve champion micro-normal crispness in {grid_ch['worst_region']} region")
         if args.eevee_render and Path(args.eevee_render).is_file():
             ee_g = _load_srgb_luma(args.eevee_render, target_hw=match_hw)
             ee_s = _crisp_stats(ee_g)
             ee_rat = ee_s["grad"] / max(cur_s["grad"], 1e-6)
-            # Detect glowing white EEVEE-only crack-lip worm lines on dark/midtone asphalt (absent in Cycles)
-            h_g, w_g = cur_g.shape
-            ds = (slice(int(0.72 * h_g), h_g), slice(int(0.18 * w_g), int(0.84 * w_g)))
-            d_c, d_e = cur_g[ds], ee_g[ds]
-            pe = np.pad(d_e, 3, mode="edge")
+            # Detect glowing white EEVEE-only bump-ridge artifacts on non-sky dark/midtone surfaces (scene-agnostic)
+            pe = np.pad(ee_g, 3, mode="edge")
             cse = np.cumsum(np.pad(pe, ((1, 0), (0, 0)), mode="constant"), axis=0)
             ve = (cse[7:, :] - cse[:-7, :]) / 7.0
             cse2 = np.cumsum(np.pad(ve, ((0, 0), (1, 0)), mode="constant"), axis=1)
             me = (cse2[:, 7:] - cse2[:, :-7]) / 7.0
-            ridge_pct = float(100.0 * np.mean((d_c < 95.0) & ((d_e - me) > 12.0) & ((d_e - d_c) > 20.0)))
-            c_rep["eevee"] = {**ee_s, "grad_ratio_vs_cycles": round(ee_rat, 3), "eevee_bright_ridge_pct": round(ridge_pct, 3)}
+            ns_denom = max(1, int(cur_nonsky.sum()))
+            ridge_pct = float(100.0 * np.sum(cur_nonsky & (cur_g < 95.0) & ((ee_g - me) > 12.0) & ((ee_g - cur_g) > 20.0)) / ns_denom)
+            c_rep["eevee"] = {**_strip_priv(ee_s), "grad_ratio_vs_cycles": round(ee_rat, 3), "eevee_bright_ridge_pct": round(ridge_pct, 3)}
             lim_eg = float(crp.get("min_eevee_grad_ratio_vs_cycles", 0.90))
             lim_rp = float(crp.get("max_eevee_bright_ridge_pct", 0.80))
             if ee_rat < lim_eg:
-                _block(failures, "crispness", Path(args.eevee_render).name, f"EEVEE sharpness={ee_s['grad']} ({ee_rat:.2f}x Cycles {cur_s['grad']})", f">={lim_eg:.2f}x Cycles", "use hardware-mipmapped tangent NormalMap on EEVEE BSDF instead of blurred FilterWidth=0.45 Bump")
+                _block(failures, "crispness", Path(args.eevee_render).name, f"EEVEE sharpness={ee_s['grad']} ({ee_rat:.2f}x Cycles {cur_s['grad']})", f">={lim_eg:.2f}x Cycles", "use hardware-mipmapped tangent NormalMap on EEVEE BSDF instead of blurred large-FilterWidth Bump")
             if ridge_pct > lim_rp:
-                _block(failures, "crispness", Path(args.eevee_render).name, f"EEVEE-only bright crack/ridge lines={ridge_pct:.2f}% of deck", f"<={lim_rp:.1f}%", "disable crack-edge seal_ridges & remove crack-height Bump from EEVEE Coat/Substrate Normal")
+                _block(failures, "crispness", Path(args.eevee_render).name, f"EEVEE-only bright ridge artifacts={ridge_pct:.2f}% of non-sky surfaces", f"<={lim_rp:.1f}%", "disable high-frequency height Bump aliasing on EEVEE Coat/Substrate Normal and use mipmapped NormalMap")
         metrics["crispness"] = c_rep
 
     report = {
