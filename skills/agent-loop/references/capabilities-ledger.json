@@ -343,6 +343,90 @@
       ]
     },
     {
+      "probe_id": "probe_2026_12_council_forge_v4_porous_wet_craft_gate",
+      "title": "Response-Based Craft Gate + Dual-Output Porous Wet Adaptive Surface + Lesson Compiler (Clean-Slate v4) vs Unaudited Monolithic Stage-1 Build (v2)",
+      "domain": "3d-craft-workflow",
+      "measured_date": "2026-12-19",
+      "ttl_days": 90,
+      "status": "active",
+      "environment": "Blender 5.3.0 (Cycles OptiX + EEVEE Next OpenGL), RTX 3060 6 GB, GPT-6.3 Astra (pi xhigh) builder, Claude Opus 5.5 (claudeAgent xhigh) fresh blind judge across Rounds 9-10.",
+      "question": "Does replacing monolithic prose checklists with response-based executable craft gates (blender_craft_audit.py), white-furnace calibrated dual-output Cycles/EEVEE porous wet shaders (blender_wet_surface.py), focused 2-slice builds, and Lesson-Compiler feedback eliminate Pass-1 shortcuts and lift blind realism?",
+      "winner": "council_forge_v4_response_gated",
+      "routing_rule": "Use blender_wet_surface.py (16-bit depression-fill hydrology + Blender 5.3 native Adaptive Subdivision + dual target='CYCLES'/'EEVEE' Toksvig AA outputs) and gate every slice with blender_craft_audit.py --strict --render <cycles> --eevee-render <eevee> + blender_scale_audit.py --strict; compile every escaped blind-judge blocker back into priors.json/gates before re-forging.",
+      "comparison_summary": "Live negative control caught 29 real shortcuts in v2; Council Forge + Lesson Compiler lifted fresh blind Opus scores from 4.5/4.0 (v2) -> 6.5/5.0 (v3) -> 7.0/6.5 (v4, READY TO SHIP, 0 blockers), slashing EEVEE deck glitter 16.4x (44.3 -> 2.7/10k px), deck MAE 17.66 -> 10.74/255, and enforcing full 20.35m paired crane rails on 3 proud 0.00m-offset H-columns in 3.73 GB peak VRAM.",
+      "tags": [
+        "blender-5.3",
+        "adaptive-subdivision",
+        "porous-wetness",
+        "eevee-parity",
+        "craft-gate",
+        "lesson-compiler",
+        "structural-engineering"
+      ],
+      "arms": [
+        {
+          "arm_id": "council_forge_v4_response_gated",
+          "label": "Clean-Slate v4 (Response-Based Craft Gate + Dual Cycles/EEVEE Porous Wet Shader + Lesson Compiler)",
+          "role": "winner",
+          "metrics": {
+            "blind_opus_cycles_score": 7.0,
+            "blind_opus_eevee_score": 6.5,
+            "blind_opus_blocking_defects": 0,
+            "craft_audit_blockers": 0,
+            "eevee_strict_glitter_10k": 2.7,
+            "cycles_strict_glitter_10k": 5.9,
+            "cycles_eevee_deck_mae_255": 10.74,
+            "cycles_eevee_whole_mae_255": 10.59,
+            "shadow_r_minus_b_cycles": 0.7,
+            "shadow_r_minus_b_eevee": 0.6,
+            "runway_length_m": 20.35,
+            "ground_rail_length_m": 20.34,
+            "column_runway_offset_m": 0.0,
+            "cloth_mass_kg": 0.352,
+            "cloth_backlight_transmittance": 0.1458,
+            "peak_vram_gb": 3.732,
+            "render_1080p_cycles_s": 16.15,
+            "ocio_lut_max_err": 0.0
+          },
+          "summary": "Unanimous Round 10 blind sweep with zero blocking defects and READY TO SHIP verdict; proved Pass-1 builder obedience across Slice A, Slice B, and surgical v4 forge.",
+          "failure_boundaries": [
+            "EEVEE lacks Cycles adaptive subpixel dicing; always use dual target='CYCLES'/'EEVEE' material outputs with grazing/distance Toksvig AA and temporary simplify_subdivision_render=2 during EEVEE renders.",
+            "EEVEE Next Vulkan backend can intermittently drop shadows under tight 6 GB VRAM; pass --gpu-backend opengl for deterministic EEVEE renders.",
+            "Blender 5.3 ClothSettings.mass is per-vertex (set sigma*area/N_verts, not total kg)."
+          ],
+          "artifacts": [
+            "slice-lab/clean-slate-v2/v4_delivery/final_clean_v4_cycles.png",
+            "slice-lab/clean-slate-v2/v4_delivery/final_clean_v4_eevee.png",
+            "slice-lab/clean-slate-v2/v4_delivery/final_clean_v4_alt.png",
+            "slice-lab/clean-slate-v2/v4_delivery/final_clean_v4_crops.png",
+            "slice-lab/clean-slate-v2/v4_delivery/craft_audit_1080p/craft_audit.json",
+            "slice-lab/clean-slate-v2/wet_surface_proof/wet_ab_grazing.png"
+          ]
+        },
+        {
+          "arm_id": "clean_v2_unaudited_monolithic",
+          "label": "Clean-Slate v2 (Monolithic Stage-1 Prompt Without Response-Based Craft Gate)",
+          "role": "baseline",
+          "metrics": {
+            "blind_opus_cycles_score": 4.5,
+            "blind_opus_eevee_score": 4.0,
+            "craft_audit_blockers": 29,
+            "cycles_eevee_whole_mae_255": 14.46,
+            "cloth_mass_kg": 350.0,
+            "cloth_backlight_transmittance": 0.0005
+          },
+          "summary": "Locked breathable 11.9m x 26.5m clay scale, but without response-based craft gates the builder cut corners on uint8 heightmaps, mirror pools, 350kg opaque cloth, masonry-bolted crane, 1.83x stretched barriers, floating genset, and bare skyline boxes.",
+          "failure_boundaries": [
+            "Monolithic 12-goal briefs without response-based executable gates invite silent shortcuts on ungated secondary assets."
+          ],
+          "artifacts": [
+            "slice-lab/clean-slate-v2/final_delivery/final_clean_v2_cycles.png",
+            "slice-lab/clean-slate-v2/craft_audit_proof/clean_v2_neg_control/craft_audit.json"
+          ]
+        }
+      ]
+    },
+    {
       "probe_id": "probe_2026_12_model_role_split_architecture",
       "title": "Model Role Split: Astra Craft + Fresh Blind Opus Audit + Coordinator Expert Inversion vs Single-Model Self-Graded Loop",
       "domain": "multi-agent-orchestration",

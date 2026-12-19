@@ -14,6 +14,7 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 | web-3d-rendering | `probe_2026_12_browser_3d_webgl2_architecture` | 2026-12-18 | 90d | v3 Tiling UV0 2K PBR + UV2 Cycles GI + Planar HDR | Export complex architectural/industrial WebGL2 scenes using tiling 2K UV0 PBR + 8x anisotropy + baked UV2 Cycles GI lightmaps + half-res HDR planar wet reflections; never collapse multi-meter architecture into unique 128-512 px Smart-UV bakes. |
 | 3d-lighting-lookdev | `probe_2026_12_cinematography_lightgroup_relight` | 2026-12-18 | 90d | lever8 Physical Dusk Key-to-Fill + 6 Cycles Lightgroups | Eliminate broad studio fill area lights in outdoor scenes; drive shadows from sky dome + tight-angle sun (<=1 deg) + inverse-square practicals assigned to Cycles Lightgroups so 50+ lighting balances evaluate in <0.4s with zero re-renders. |
 | color-grading-optics | `probe_2026_12_color_grade_restraint` | 2026-12-18 | 90d | final_v7 Neutral --no-warm-shift + GPT-2.5 PBR | Fix material albedos and scene lighting ratio first, then finish with neutral --no-warm-shift tone/optics (calibration.split = 0); never mask pale or mismatched assets with global shadow warm-split band-aids. |
+| 3d-craft-workflow | `probe_2026_12_council_forge_v4_porous_wet_craft_gate` | 2026-12-19 | 90d | Clean-Slate v4 (Response-Based Craft Gate + Dual Cycles/EEVEE Porous Wet Shader + Lesson Compiler) | Use blender_wet_surface.py (16-bit depression-fill hydrology + Blender 5.3 native Adaptive Subdivision + dual target='CYCLES'/'EEVEE' Toksvig AA outputs) and gate every slice with blender_craft_audit.py --strict --render <cycles> --eevee-render <eevee> + blender_scale_audit.py --strict; compile every escaped blind-judge blocker back into priors.json/gates before re-forging. |
 | multi-agent-orchestration | `probe_2026_12_model_role_split_architecture` | 2026-12-18 | 90d | GPT-6.3 Astra (Craft) + Blind Claude Opus 5.5 (xhigh Audit) + Expert Inversion | Route 2D/3D craft to GPT-6.3 Astra (pi), audit actual anonymized outputs via fresh-context blind Claude Opus 5.5 (claudeAgent, xhigh) with Blocking vs Nits split, and steer via Coordinator Expert Inversion; never let a builder self-certify consequential work. |
 | 3d-procedural-dressing | `probe_2026_12_procedural_content_density_story_dress` | 2026-12-18 | 90d | blender_story_dress.py (Unified BVH Wind-Trap Clutter + Snapped Cables + Overhang Runoff) | Run blender_story_dress.py (--passes corner-clutter,cables,runoff --camera-frustum) after base kitbash/physics to auto-populate concave wind-trap micro-clutter, surface-snapped cables with wall clips, and overhang-raycast rain/rust streaks in <20s instead of manual hand-placing. |
 | 3d-environment-architecture | `probe_2026_12_stage0_scale_gate_and_lut_distill` | 2026-12-18 | 90d | Clean-Slate v2 (Stage-0 Scale Gate + Focal Crane LOD + Neutral .cube LUT) | ALWAYS pass blender_scale_audit.py --strict --clay-proof (width/depth/clear lane/facade/crane span/sky breathing with 1.75 m mannequins) in bare clay BEFORE starting texturing or lighting, concentrate hero LOD on the top focal silhouettes, and distill target grading into native engine lamp multipliers + a 33^3 neutral .cube LUT instead of a heavy runtime neural filter. |
@@ -154,6 +155,35 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 - `slice-lab/step-lab/final_v6/final_v6_cycles.png`
 - `slice-lab/step-lab/final_v6/final_v6_optics_metrics.json`
 - `slice-lab/step-lab/final_v6/diff_report_final_v6.json`
+
+### Response-Based Craft Gate + Dual-Output Porous Wet Adaptive Surface + Lesson Compiler (Clean-Slate v4) vs Unaudited Monolithic Stage-1 Build (v2) (`probe_2026_12_council_forge_v4_porous_wet_craft_gate`)
+
+- **Domain:** `3d-craft-workflow` | **Measured:** `2026-12-19` | **TTL:** `90` days
+- **Environment:** Blender 5.3.0 (Cycles OptiX + EEVEE Next OpenGL), RTX 3060 6 GB, GPT-6.3 Astra (pi xhigh) builder, Claude Opus 5.5 (claudeAgent xhigh) fresh blind judge across Rounds 9-10.
+- **Question:** Does replacing monolithic prose checklists with response-based executable craft gates (blender_craft_audit.py), white-furnace calibrated dual-output Cycles/EEVEE porous wet shaders (blender_wet_surface.py), focused 2-slice builds, and Lesson-Compiler feedback eliminate Pass-1 shortcuts and lift blind realism?
+- **Routing Rule:** Use blender_wet_surface.py (16-bit depression-fill hydrology + Blender 5.3 native Adaptive Subdivision + dual target='CYCLES'/'EEVEE' Toksvig AA outputs) and gate every slice with blender_craft_audit.py --strict --render <cycles> --eevee-render <eevee> + blender_scale_audit.py --strict; compile every escaped blind-judge blocker back into priors.json/gates before re-forging.
+- **Measured Verdict:** Live negative control caught 29 real shortcuts in v2; Council Forge + Lesson Compiler lifted fresh blind Opus scores from 4.5/4.0 (v2) -> 6.5/5.0 (v3) -> 7.0/6.5 (v4, READY TO SHIP, 0 blockers), slashing EEVEE deck glitter 16.4x (44.3 -> 2.7/10k px), deck MAE 17.66 -> 10.74/255, and enforcing full 20.35m paired crane rails on 3 proud 0.00m-offset H-columns in 3.73 GB peak VRAM.
+
+| Arm | Role | Key Measured Metrics | Summary |
+| --- | --- | --- | --- |
+| Clean-Slate v4 (Response-Based Craft Gate + Dual Cycles/EEVEE Porous Wet Shader + Lesson Compiler) | **winner** | `blind_opus_cycles_score=7`, `blind_opus_eevee_score=6.5`, `blind_opus_blocking_defects=0`, `craft_audit_blockers=0`, `eevee_strict_glitter_10k=2.7`, `cycles_strict_glitter_10k=5.9`, `cycles_eevee_deck_mae_255=10.74`, `cycles_eevee_whole_mae_255=10.59`, `shadow_r_minus_b_cycles=0.7`, `shadow_r_minus_b_eevee=0.6`, `runway_length_m=20.35`, `ground_rail_length_m=20.34`, `column_runway_offset_m=0`, `cloth_mass_kg=0.352`, `cloth_backlight_transmittance=0.1458`, `peak_vram_gb=3.732`, `render_1080p_cycles_s=16.15`, `ocio_lut_max_err=0` | Unanimous Round 10 blind sweep with zero blocking defects and READY TO SHIP verdict; proved Pass-1 builder obedience across Slice A, Slice B, and surgical v4 forge. |
+| Clean-Slate v2 (Monolithic Stage-1 Prompt Without Response-Based Craft Gate) | baseline | `blind_opus_cycles_score=4.5`, `blind_opus_eevee_score=4`, `craft_audit_blockers=29`, `cycles_eevee_whole_mae_255=14.46`, `cloth_mass_kg=350`, `cloth_backlight_transmittance=0.0005` | Locked breathable 11.9m x 26.5m clay scale, but without response-based craft gates the builder cut corners on uint8 heightmaps, mirror pools, 350kg opaque cloth, masonry-bolted crane, 1.83x stretched barriers, floating genset, and bare skyline boxes. |
+
+**Failure Boundaries:**
+- **Clean-Slate v4 (Response-Based Craft Gate + Dual Cycles/EEVEE Porous Wet Shader + Lesson Compiler):** EEVEE lacks Cycles adaptive subpixel dicing; always use dual target='CYCLES'/'EEVEE' material outputs with grazing/distance Toksvig AA and temporary simplify_subdivision_render=2 during EEVEE renders.
+- **Clean-Slate v4 (Response-Based Craft Gate + Dual Cycles/EEVEE Porous Wet Shader + Lesson Compiler):** EEVEE Next Vulkan backend can intermittently drop shadows under tight 6 GB VRAM; pass --gpu-backend opengl for deterministic EEVEE renders.
+- **Clean-Slate v4 (Response-Based Craft Gate + Dual Cycles/EEVEE Porous Wet Shader + Lesson Compiler):** Blender 5.3 ClothSettings.mass is per-vertex (set sigma*area/N_verts, not total kg).
+- **Clean-Slate v2 (Monolithic Stage-1 Prompt Without Response-Based Craft Gate):** Monolithic 12-goal briefs without response-based executable gates invite silent shortcuts on ungated secondary assets.
+
+**Verified Artifacts:**
+- `slice-lab/clean-slate-v2/v4_delivery/final_clean_v4_cycles.png`
+- `slice-lab/clean-slate-v2/v4_delivery/final_clean_v4_eevee.png`
+- `slice-lab/clean-slate-v2/v4_delivery/final_clean_v4_alt.png`
+- `slice-lab/clean-slate-v2/v4_delivery/final_clean_v4_crops.png`
+- `slice-lab/clean-slate-v2/v4_delivery/craft_audit_1080p/craft_audit.json`
+- `slice-lab/clean-slate-v2/wet_surface_proof/wet_ab_grazing.png`
+- `slice-lab/clean-slate-v2/final_delivery/final_clean_v2_cycles.png`
+- `slice-lab/clean-slate-v2/craft_audit_proof/clean_v2_neg_control/craft_audit.json`
 
 ### Model Role Split: Astra Craft + Fresh Blind Opus Audit + Coordinator Expert Inversion vs Single-Model Self-Graded Loop (`probe_2026_12_model_role_split_architecture`)
 
