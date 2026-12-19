@@ -1591,13 +1591,13 @@ def diff_snapshots(
                          "AUTHORED_MOTION_FLATTENED", "animation", label,
                          f"{obj_name}: {win_name} window ({rw['frames'][0]}-{rw['frames'][1]}) centroid motion flattened vs {label} ({r_cr:.4f} -> {w_cr:.4f})",
                          obj=obj_name, details={"window": win_name, "frames": rw["frames"], "before": r_cr, "after": w_cr})
-                # Check deformation/expansion range flattening (e.g., closing gape wiped out!)
+                # Check deformation/expansion range flattening (e.g., closing aperture dilation wiped out!)
                 r_dr = float(rw.get("diag_range", 0.0))
                 w_dr = float(ww.get("diag_range", 0.0))
                 if r_dr > max(0.02, 0.02 * ref_diag) and w_dr < r_dr * (1.0 - motion_flatten_pct / 100.0):
                     _add("CRITICAL" if label == "orig" else "WARNING",
                          "AUTHORED_DEFORM_FLATTENED", "animation", label,
-                         f"{obj_name}: {win_name} window ({rw['frames'][0]}-{rw['frames'][1]}) shape/gape envelope flattened vs {label} (diag_range {r_dr:.4f} -> {w_dr:.4f})",
+                         f"{obj_name}: {win_name} window ({rw['frames'][0]}-{rw['frames'][1]}) shape/dilation envelope flattened vs {label} (diag_range {r_dr:.4f} -> {w_dr:.4f})",
                          obj=obj_name, details={"window": win_name, "frames": rw["frames"], "before": r_dr, "after": w_dr})
                 r_def = float(rw.get("deform_rms_mean", 0.0))
                 w_def = float(ww.get("deform_rms_mean", 0.0))
@@ -1607,7 +1607,7 @@ def diff_snapshots(
                          f"{obj_name}: {win_name} window ({rw['frames'][0]}-{rw['frames'][1]}) vertex deformation flattened vs {label} ({r_def:.5f} -> {w_def:.5f}/frame)",
                          obj=obj_name, details={"window": win_name, "frames": rw["frames"], "before": r_def, "after": w_def})
 
-            # End-of-shot state preservation (catches closing frame gape/pose erased vs orig!)
+            # End-of-shot state preservation (catches closing frame aperture/pose erased vs orig!)
             w_last = we.get("last_frame")
             r_last = re_.get("last_frame")
             if w_last and r_last:
