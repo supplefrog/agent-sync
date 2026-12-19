@@ -1,36 +1,42 @@
-# Photoreal Kitbashing, Weathering & Real-Time EEVEE Parity
+# Photoreal Kitbashing, Real-Scan PBR Simplicity & Weather-Matched Lighting
 
-Distilled from controlled small-slice A/B and blind 1:1 native-crop evaluations (`Cycles OptiX` + `EEVEE Next`) comparing pure procedural box worlds, pure asset kitbashing, bespoke storytelling overlays, and unified synthesis.
+Distilled from controlled 1:1 native-crop evaluations (`Cycles OptiX` + `EEVEE Next`) comparing procedural node-soup shaders against real photographic PBR scans and physical atmospheric lighting.
 
 ## 1. Vertical-Slice First, Asset-First (Zero Procedural Box Worlds)
 
-- **Prove visual realism on one ~15 m × 15 m hero sightline before scaling** to a full map, multi-room set, or playable runtime. A large broken scene wastes orders of magnitude more tokens than two competing small-slice experiments.
-- **Anchor on a locked art-direction plate + curated real 3D geometry:** Before modeling, search Poly Haven (`--type model|hdri|texture`) and ambientCG (including CC0 PBR **Decals**: leaks, road lines, manholes, grates) and inspect real-world photo references or a GPT Images concept plate.
-- **Introspect modular `.blend` kits before placement:** Many CC0 modular packs (e.g., `modular_factory_facade`, `modular_fire_escape`, `modular_chainlink_fence`, `flood_lights`) store dozens of separate sub-pieces laid out side by side. Always dump exact sub-object names, triangle counts, world dimensions, and ground-contact Z offsets (`-min_z`) in one fast headless Blender pass first—append only the needed sub-objects, recenter local origins, and snap ground assets flush to `Z = 0`.
-- **Keep real structural depth:** Never fake recessed openings (bays, windows, doorways) with dark cards. Dress a real interior behind open shutters/doors with practical lighting so warm bounce naturally spills onto the exterior deck.
+- **Prove realism on one hero sightline before scaling** to a full map or multi-room set.
+- **Pair concept plates with real-world material photos (Two-Authority Rule):** AI concept plates nail mood and silhouette, not micro-surface physics. Pull 2–3 real close-up reference photos for hero materials (e.g., actual weathered painted steel, rain-damp cracked concrete, hazy sunset sky) so materials match photographic morphology rather than painterly smudges or CG noise.
+- **Introspect modular `.blend` kits before placement:** Dump sub-object names, triangle counts, dimensions, and `-min_z` ground offsets in one headless pass; append only needed sub-objects, recenter origins, and snap ground assets flush to `Z = 0`.
+- **Keep real structural depth:** Dress real recessed interiors behind open shutters/windows with practical bounce instead of faking depth with dark cards.
 
-## 2. Anti-Roblox Weathering (Beat Both "Clean Kitbash" and "Procedural Leopard Spots")
+## 2. Real-Scan PBR Simplicity Over Procedural Node Soup ("No Swiss-Cheese Shaders")
 
-Blind 1:1 native-crop reviews consistently fail two extremes:
-1. **Clean kitbash:** Stock scanned assets placed on clean surfaces with no local grime, water stains, or ground-contact rubble.
-2. **Procedural noise blotches:** Isotropic mid-frequency noise painted over painted steel (e.g., yellow cranes) or brick-plaster blends—immediately reads as CG "leopard spots" and erases real mortar relief.
+Blind 1:1 native-crop reviews fail two opposite traps:
+1. **Clean stock kitbash:** Unweathered scans dropped onto flat ground with zero contact grime or runoff.
+2. **Procedural "Swiss-cheese" / node-soup shaders:** Stacking 50–250+ `Math`/`MapRange`/`Noise` nodes or hard-thresholded `Noise -> MapRange` paint cutouts onto yellow steel or roads. Sharp black-on-yellow noise holes exploit Sobel sharpness metrics while looking unmistakably synthetic at 1:1.
 
-Use **directional, physically anchored weathering** instead:
-- **Preserve source micro-relief & metallic anisotropy:** Keep real brick mortar depth, concrete aggregate, wood grain, and corrugated/louvered sheet-metal slat specular intact; layer grime multiplicatively along crevices and lower splash bands rather than smearing roughness/tint globally (global orange/brown oxidation washes make painted AC housings read like clay and turn metal shutters blotchy).
-- **Break clone stamps across adjacent assets:** Never repeat the exact same stencil ID (e.g., identical crate markings) or identical mottling tile across neighboring structural bays/girders; offset world-space coordinates per bay and vary stencil plates across stacked props.
-- **Reusable geometry-driven node stack:** Combine `ShaderNodeAmbientOcclusion` (local crevice/contact darkening), `Bevel` / `Pointiness` (edge wear), a `0–0.6 m` world-Z ground splash/damp band, and very low-frequency macro variation (`~0.4–0.6 / m`) to kill tiling without creating spots.
-- **Gravity-anchored runoff streaks:** Place explicit vertical water, soot, and rust-runoff decals (`Leaking*` or custom alpha streaks) directly *beneath* roof gutters, lintels, window sills, AC brackets, and pipe clamps—never randomly on open walls.
-- **Gravity-settled contact debris:** Bank gravel, concrete chips, and wind-trapped grit strictly along barrier bases, wall curbs, and tire/crate contact seams. Never scatter debris uniformly across open floors.
-- **Integrated signage:** Stencil markings (`BAY 04`, clearance headers, hazard lines) must be weathered and value-calibrated into the underlying brick/concrete relief rather than glowing crisp white.
+Keep hero shaders **clean, photographic, and lean (~10–25 nodes per material)**:
+- **Real scanned PBR first:** Start from authentic 2K–4K weathered photo-scans (Poly Haven, ambientCG, or orthographic `img2pbr` plates) for concrete roads, painted rusted steel, masonry, and wood—never synthesize primary rust/concrete patterns from stacked isotropic `TEX_NOISE`.
+- **Multi-stage physical oxidation, not binary holes:** Real weathered paint transitions continuously (sun-bleached chalky paint → warm brown oxide stain → textured rust → dark crevice grease) anchored under overhangs, weld seams, rivet lines, and vertical gravity streaks—never uniform dark cheese-holes punched across flat panels.
+- **Break clones cleanly:** Offset world-space UVs per structural bay and vary decals/stencils across stacked props. Use subtle crevice AO/edge wear and gravity-anchored runoff decals strictly beneath lintels, sills, flanges, and brackets.
+- **Keep contact debris grounded:** Bank gravel/grit strictly along barrier bases, curbs, and corners—never scatter uniform dark pebbles across open floors.
 
-## 3. Porous Wet Surfaces & Adaptive Micro-Relief
+## 3. Low-Poly Frequency-Split Relief & Continuous Damp Surfaces (Cycles + EEVEE + WebGL2 Parity)
 
-- Never fake rain-wet asphalt with uniform plastic mirror basins or crushed base roughness (`< 0.25`)—use `scripts/blender_wet_surface.py` to compute porous tarry hydrology (3–18% recessed pooling, capillary darkening, broken aggregate glints via dielectric `Coat Weight` / IOR `1.333`) paired with 16-bit/float height maps and native Blender 5.3 adaptive subdivision (`SUBSURF.use_adaptive_subdivision = True`).
-- Never multiply `ShaderNodeAmbientOcclusion` (or baked AO maps) into `Base Color` in Cycles, and never double-wire the same height image into both `BOTH` displacement and `Principled.Normal`.
-- Enforce Pass-1 surface, wetness, cloth, mechanism, donor, and skyline fidelity automatically via `scripts/blender_craft_audit.py --blend <scene.blend> --out <dir> [--render <img.png>] --strict` against `references/priors.json`.
+You do **not** need high polygon counts on simple slabs/roads to look photoreal:
+- **Keep base road/wall meshes lightweight** (hundreds to ~2k quads—never bake millions of static polygons).
+- **Frequency-split relief:**
+  - **Macro silhouette relief (`> 5 mm` slab joints, deep fractures, ruts):** Cycles render-time **Adaptive Subdivision** (`SUBSURF.use_adaptive_subdivision = True`, `dicing_rate ~ 1.0–1.5 px`) + **16-bit/float `DISPLACEMENT`** tessellates strictly in camera screen space (fine up close, coarse at distance, zero permanent mesh bloat).
+  - **Fine micro-grain (`0.5–5 mm` concrete aggregate, hairline cracks, grit):** Hardware-mipmapped **2K–4K Tangent `NormalMap` + real `Roughness` breakup** (**zero extra polygons**, fast GPU evaluation, identical crispness in Cycles, EEVEE Next, and WebGL2).
+- **Continuous damp sheen beats mercury puddle blobs:** Real post-rain concrete/asphalt gets its look from **broad mid-roughness (`0.15–0.42`) damp micro-grain catching long broken reflections**, with only subtle recessed puddles feathered through capillary rims—never hard-edged mirror chrome blobs (`0.01` roughness) sitting on flat muddy grey. Treat `scripts/blender_wet_surface.py` strictly as an optional specialist tool, not a mandatory 200-node road stack.
+- Never multiply `ShaderNodeAmbientOcclusion` (or baked AO) into `Base Color` in Cycles, and never double-wire the same height image into both `BOTH` displacement and `Principled.Normal`.
 
-## 4. Lighting Alignment, Unseen Angles & Real-Time EEVEE Next Parity
+## 4. Weather-Matched Physical Lighting & Real-Time EEVEE Next Parity
 
-- **0° sun alignment + optical halation:** Align the physical `SUN` key directly with the visible HDRI sunset/sun glow so every cast shadow agrees with the sky. Never leave an unbloomed hard white sun disc; use a high-threshold Compositor `Glare` (`FOG_GLOW`) so only bare light emitters, sunset glare, and wet specular pinpoints bloom softly.
-- **Check structural joinery from an elevated off-axis `CAM_Alt`:** Loose-prop intersection checks miss structural clashes (e.g., crane legs intersecting stair landings) and depthless skyline cheats. Build distant horizons from real multi-story architectural facades + rooftop silhouettes stepped into **distance-matched aerial haze** (`View Z Depth` / bounded scatter), never untextured blocks or uniform flat-altitude fog.
-- **Real-time EEVEE Next parity without heavy engines:** In Blender 5.3 EEVEE, raise `scene.eevee.shadow_pool_size = '1024'` (prevents `Shadow buffer full (2048)` overflow and cuts render time dramatically), use `DITHERED` alpha on decal planes (shadow rays disabled), keep fence wire gauge readable at 1:1, and verify EEVEE vs Cycles side-by-side (`mean pixel diff < 0.05`). Strong asset + weathering + lighting craft carries straight into real-time rasterization.
+- **Match `SUN.angle` to atmospheric haze (don't leave default `0.53°` desert sun in cloudy skies):**
+  - Clear dry noon sky: `0.53°–1.0°` crisp shadows.
+  - Low sunset through clouds, haze, or post-rain mist: Mie forward-scattering widens the effective solar source to **`4°–12°`** (soft broad penumbra shadows) with a **lower direct-sun-to-sky-dome ratio**.
+- **Real HDRI / physical Nishita Sky — never a pasted constant sun ball:** Use a real high-DR Poly Haven HDRI or Blender's physical `Nishita` Sky (`TEX_SKY`) aligned to the key sun so glare and horizon glow roll off naturally. Never stamp high-value constant RGB circles (`> 15`) into a procedural World shader.
+- **Unify shadow color temperature (`shadow B/R`):** Check `blender_ref_diff.py`'s `radiometry_audit` against `--ref`. Do not add contradictory cold-blue area fill cards during warm golden-hour shots (which push `shadow B/R -> 1.0` against warm `~0.65` atmospheric bounce).
+- **Distance-matched aerial perspective & practical hierarchy:** Step distant horizons into view-depth aerial haze (never uniform flat fog washing foreground blacks) and let practical emitters (sconces, floodlights) register with authentic warm glow and subtle optical halation (`FOG_GLOW`).
+- **EEVEE Next parity:** Set `scene.eevee.shadow_pool_size = '1024'`, use `DITHERED` alpha on decal planes (`visible_shadow = False`), keep mipmapped tangent `NormalMap`s instead of heavy procedural `Bump`, and verify EEVEE vs Cycles side-by-side.
