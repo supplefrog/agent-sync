@@ -64,7 +64,8 @@ def build_parser() -> argparse.ArgumentParser:
         (("--blueprint",), dict(help="Optional blueprint.json")),
         (("--camera",), dict(default="CAM_Hero", help="Camera name")),
         (("--priors",), dict(default=str(DEFAULT_PRIORS_PATH), help="Path to priors.json")),
-        (("--render",), dict(help="Optional render PNG/EXR for wet glint ROI")),
+        (("--render",), dict(help="Optional Cycles render PNG/EXR for wet glint ROI")),
+        (("--eevee-render",), dict(help="Optional EEVEE render PNG/EXR for sparkle-aliasing & parity check")),
         (("--checks",), dict(default="all", help="all or comma-separated checks")),
         (("--strict",), dict(action="store_true", help="Exit 1 on blocker")),
         (("--blender",), dict(help="Explicit Blender executable")),
@@ -392,6 +393,18 @@ def _run_blender_worker(args: argparse.Namespace) -> int:
                 _block(failures, "wetness", o.name, f"Coat Weight={c_val:.2f} (linked={c_lnk})", f">{wp['min_coat_weight']} driven water coat", "drive Principled Coat Weight + Coat Roughness (IOR 1.333) via blender_wet_surface.py")
             if min_r < float(wp["min_substrate_roughness"]):
                 _block(failures, "wetness", o.name, f"substrate Roughness crushed to {min_r:.3f}", f">={wp['min_substrate_roughness']} porous substrate", f"keep substrate Roughness >={wp['min_substrate_roughness']} and shift wet sheen to Coat")
+            cn_in = bsdf.inputs.get("Coat Normal")
+            max_cb = float(wp.get("max_coat_bump_distance_m", 0.0045))
+            if cn_in and cn_in.is_linked:
+                for bn in _upstream(cn_in):
+                    if bn.type == "BUMP" and "conformal" not in (bn.label or "").lower():
+                        h_in = bn.inputs.get("Height")
+                        h_imgs = [n.image.name for n in (_upstream(h_in) if (h_in and h_in.is_linked) else []) if n.type == "TEX_IMAGE" and n.image]
+                        if any("coat_height" in im.lower() for im in h_imgs):
+                            continue
+                        bdist = float(bn.inputs["Distance"].default_value) if "Distance" in bn.inputs else 0.0
+                        if bdist > max_cb:
+                            _block(failures, "wetness", o.name, f"extra Coat Normal bump '{bn.name}' Distance={bdist*1000:.1f}mm", f"<={max_cb*1000:.1f}mm (avoid crinkled foil & EEVEE glitter)", "keep Coat Normal driven only by conformal coat_height + <=0.7mm pool ripple, or isolate EEVEE via target='EEVEE' output")
 
         hydro_p = Path(bp["hydrology_meta"]) if bp.get("hydrology_meta") else Path(args.blend).resolve().parent / "hydrology_meta.json"
         if hydro_p.is_file():
@@ -435,6 +448,42 @@ def _run_blender_worker(args: argparse.Namespace) -> int:
             w_info["render_roi"] = {"threshold": round(thr, 3), "glint_fragmentation": round(gf, 4), "largest_bright_blob_pct": round(lp, 2), "blobs": len(sizes)}
             if gf < float(wp["min_glint_fragmentation"]) or lp > float(wp["max_largest_bright_blob_pct"]):
                 _block(failures, "wetness", Path(args.render).name, f"glint_frag={gf:.3f}, largest_blob={lp:.2f}%", f"glint_frag>={wp['min_glint_fragmentation']}, largest_blob<={wp['max_largest_bright_blob_pct']}%", "break smooth mirror pools with porous tarry aggregate normal + Coat hydrology")
+
+            if args.eevee_render and Path(args.eevee_render).is_file():
+                im_e = bpy.data.images.load(str(Path(args.eevee_render).resolve()), check_existing=False)
+                we, he = im_e.size[0], im_e.size[1]
+                arr_e = np.empty(we * he * 4, dtype=np.float32)
+                im_e.pixels.foreach_get(arr_e)
+                bpy.data.images.remove(im_e)
+                arr_e = arr_e.reshape((he, we, 4))[::-1, :, :3]
+                if arr_e.shape != arr.shape:
+                    arr_e = arr_e[np.ix_(np.linspace(0, he - 1, h_i).astype(np.int32), np.linspace(0, we - 1, w_i).astype(np.int32))]
+
+                def _sparkle_per_10k(rgb_roi: Any) -> float:
+                    lum = np.clip(0.2126 * rgb_roi[:, :, 0] + 0.7152 * rgb_roi[:, :, 1] + 0.0722 * rgb_roi[:, :, 2], 0.0, 1.0)
+                    p = np.pad(lum, 1, mode="edge")
+                    nb = (p[:-2, :-2] + p[:-2, 1:-1] + p[:-2, 2:] + p[1:-1, :-2] + p[1:-1, 2:] + p[2:, :-2] + p[2:, 1:-1] + p[2:, 2:]) / 8.0
+                    nb_max = np.maximum.reduce([p[:-2, :-2], p[:-2, 1:-1], p[:-2, 2:], p[1:-1, :-2], p[1:-1, 2:], p[2:, :-2], p[2:, 1:-1], p[2:, 2:]])
+                    sp = (lum > 0.30) & ((lum - nb) > 0.10) & (lum >= nb_max)
+                    return 10000.0 * float(sp.sum()) / max(1, lum.size)
+
+                roi_e = arr_e[int(y0f * h_i) : int(y1f * h_i), int(x0f * w_i) : int(x1f * w_i)]
+                whole_mae = float(np.abs(np.clip(arr, 0, 1) - np.clip(arr_e, 0, 1)).mean() * 255.0)
+                deck_mae = float(np.abs(np.clip(roi, 0, 1) - np.clip(roi_e, 0, 1)).mean() * 255.0)
+                sp_c, sp_e = _sparkle_per_10k(roi), _sparkle_per_10k(roi_e)
+                sp_ratio = sp_e / max(sp_c, 1.0)
+                w_info["eevee_parity"] = {
+                    "whole_mae_255": round(whole_mae, 2), "deck_mae_255": round(deck_mae, 2),
+                    "cycles_sparkles_10k": round(sp_c, 1), "eevee_sparkles_10k": round(sp_e, 1), "sparkle_ratio": round(sp_ratio, 2),
+                }
+                max_sr = float(wp.get("max_eevee_sparkle_ratio", 1.85))
+                max_sp = float(wp.get("max_eevee_sparkles_per_10k", 65.0))
+                max_dm = float(wp.get("max_eevee_deck_mae", 15.0))
+                max_wm = float(wp.get("max_eevee_whole_mae", 14.0))
+                if sp_ratio > max_sr or sp_e > max_sp:
+                    _block(failures, "wetness", Path(args.eevee_render).name, f"EEVEE deck sparkle aliasing={sp_e:.1f}/10k ({sp_ratio:.2f}x Cycles {sp_c:.1f})", f"<={max_sp:.0f}/10k and <={max_sr:.2f}x Cycles", "wire dual target='CYCLES'/'EEVEE' outputs via blender_wet_surface.py with grazing/distance bump AA + Toksvig roughness broadening")
+                if deck_mae > max_dm or whole_mae > max_wm:
+                    _block(failures, "wetness", Path(args.eevee_render).name, f"Cycles-vs-EEVEE MAE whole={whole_mae:.2f}, deck={deck_mae:.2f} (/255)", f"whole<={max_wm:.1f}, deck<={max_dm:.1f}", "align EEVEE roughness/bump AA and lighting response to match Cycles deck")
         metrics["wetness"] = w_info
 
     # 3. CLOTH
@@ -574,6 +623,57 @@ def _run_blender_worker(args: argparse.Namespace) -> int:
                     _block(failures, "mechanism", bridge.name, "runway_columns=0 to Z=0 slab", "connected *Col*/*Column*/*Pilaster* to slab", "add steel I-beam columns under elevated runway to Z=0 slab")
                 if not grails and len(erails) < 2:
                     _block(failures, "mechanism", bridge.name, "ground_rail=0 under yard leg", "connected ground *Rail*/*Track* (Z<=0.35m)", "add ground runway rail + flanged bogie wheels on yard deck")
+
+                if erails:
+                    er_min_t = min(aabb(o)[0][t_ax] for o in erails)
+                    er_max_t = max(aabb(o)[1][t_ax] for o in erails)
+                    er_len = er_max_t - er_min_t
+                    er_s_ctr = 0.5 * (min(aabb(o)[0][s_ax] for o in erails) + max(aabb(o)[1][s_ax] for o in erails))
+                    deck_depth_t = max((aabb(o)[1][t_ax] - aabb(o)[0][t_ax] for o in wets), default=0.0)
+                    min_frac = float(mp.get("min_runway_span_ratio_of_deck", 0.42))
+                    m_info["elevated_runway_len_m"] = round(er_len, 2)
+                    m_info["deck_depth_travel_m"] = round(deck_depth_t, 2)
+                    if deck_depth_t > 12.0 and er_len < min_frac * deck_depth_t:
+                        _block(failures, "mechanism", erails[0].name, f"elevated runway length={er_len:.2f}m ({100*er_len/deck_depth_t:.1f}% of {deck_depth_t:.1f}m deck — short stub)", f">={100*min_frac:.0f}% of deck ({min_frac*deck_depth_t:.1f}m)", "extend steel runway beam + rail (and paired ground rail) along full yard travel span with additional columns")
+                    if grails:
+                        gr_len = max(aabb(o)[1][t_ax] for o in grails) - min(aabb(o)[0][t_ax] for o in grails)
+                        m_info["ground_rail_len_m"] = round(gr_len, 2)
+                        parity = min(er_len, gr_len) / max(er_len, gr_len, 1e-6)
+                        if parity < float(mp.get("min_rail_length_parity", 0.85)):
+                            _block(failures, "mechanism", erails[0].name, f"runway/ground rail length mismatch ({er_len:.2f}m vs {gr_len:.2f}m, ratio={parity:.2f})", f">={mp.get('min_rail_length_parity', 0.85):.2f}", "match elevated runway rail and ground rail lengths")
+                    if rcols:
+                        min_cw = float(mp.get("min_proud_column_width_m", 0.20))
+                        max_off = float(mp.get("max_column_runway_offset_m", 0.35))
+                        proud_cols = []
+                        col_diags = []
+                        for co in rcols:
+                            cmn, cmx = aabb(co)
+                            z_mid = 0.5 * (cmn.z + cmx.z)
+                            me_c = co.data
+                            mw_c = co.matrix_world
+                            pts_mid = []
+                            for ed in me_c.edges:
+                                p0 = mw_c @ me_c.vertices[ed.vertices[0]].co
+                                p1 = mw_c @ me_c.vertices[ed.vertices[1]].co
+                                if (p0.z - z_mid) * (p1.z - z_mid) <= 0.0 and abs(p1.z - p0.z) > 1e-6:
+                                    t = (z_mid - p0.z) / (p1.z - p0.z)
+                                    pts_mid.append(p0.lerp(p1, t))
+                            if pts_mid:
+                                xs_m = [p[s_ax] for p in pts_mid]
+                                yt_m = [p[t_ax] for p in pts_mid]
+                                w_s, w_t = max(xs_m) - min(xs_m), max(yt_m) - min(yt_m)
+                                c_s = 0.5 * (min(xs_m) + max(xs_m))
+                            else:
+                                w_s, w_t = cmx[s_ax] - cmn[s_ax], cmx[t_ax] - cmn[t_ax]
+                                c_s = 0.5 * (cmn[s_ax] + cmx[s_ax])
+                            off = abs(c_s - er_s_ctr)
+                            col_diags.append({"name": co.name, "mid_section_m": [round(w_s, 3), round(w_t, 3)], "runway_offset_m": round(off, 3)})
+                            if w_s >= min_cw and w_t >= min_cw and off <= max_off:
+                                proud_cols.append(co.name)
+                        m_info["column_load_alignment"] = col_diags
+                        if not proud_cols:
+                            best_d = min(col_diags, key=lambda d: d["runway_offset_m"])
+                            _block(failures, "mechanism", best_d["name"], f"no proud wide-flange column aligned under runway (best {best_d['name']}: section={best_d['mid_section_m']}m, offset={best_d['runway_offset_m']}m from runway)", f"section>={min_cw:.2f}m and centerline offset<={max_off:.2f}m", "place heavy wide-flange steel H-columns directly on-axis beneath the steel runway girder down to Z=0 slab")
 
             for dof in bp.get("dof", []):
                 ax = {"x": 0, "y": 1, "z": 2}[str(dof.get("axis", "Y")).lower()]
@@ -717,6 +817,8 @@ def _run_host(args: argparse.Namespace) -> int:
         cmd.extend(["--blueprint", str(Path(args.blueprint).resolve())])
     if args.render:
         cmd.extend(["--render", str(Path(args.render).resolve())])
+    if args.eevee_render:
+        cmd.extend(["--eevee-render", str(Path(args.eevee_render).resolve())])
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     sha_after = _sha256(blend_p)
     if proc.returncode != 0 or not report_p.is_file():

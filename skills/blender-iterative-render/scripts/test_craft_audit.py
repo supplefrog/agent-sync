@@ -45,16 +45,18 @@ def _make_test_images(root: Path) -> dict[str, Path]:
     row_f = b"\x00" + bytes([90, 95, 105] * 256)
     _write_png(fac, 256, 256, 8, 2, row_f * 256)
 
-    # Porous tarry glint render (passes glint_frag>=0.16, largest_blob<=5.5%)
+    # Porous tarry glint render (broken wet aggregate patches: passes glint_frag>=0.16, largest_blob<=5.5%, sparkles<=65/10k)
     good_r = root / "render_porous.png"
     w, h = 320, 180
     rows_g = bytearray()
     for y in range(h):
         rows_g.append(0)
         for x in range(w):
-            # Scattered high-frequency 1-2px glints across lower road ROI
-            bright = y >= int(0.55 * h) and ((x * 37 + y * 53) % 19 == 0) and ((x + y) % 3 == 0)
-            v = 220 if bright else 45
+            # Soft-rimmed broken wet aggregate glints (not 1px terrazzo glitter or solid mirror slab)
+            gx, gy = x % 14, y % 12
+            in_core = y >= int(0.55 * h) and (2 <= gx <= 5) and (2 <= gy <= 4) and (((x // 14) + (y // 12)) % 2 == 0)
+            in_halo = y >= int(0.55 * h) and (1 <= gx <= 6) and (1 <= gy <= 5) and (((x // 14) + (y // 12)) % 2 == 0)
+            v = 185 if in_core else (168 if in_halo else 45)
             rows_g.extend((v, v, v))
     _write_png(good_r, w, h, 8, 2, bytes(rows_g))
 
@@ -69,7 +71,18 @@ def _make_test_images(root: Path) -> dict[str, Path]:
             rows_b.extend((v, v, v))
     _write_png(bad_r, w, h, 8, 2, bytes(rows_b))
 
-    return {"h16": h16, "h8": h8, "fac": fac, "good_r": good_r, "bad_r": bad_r}
+    # EEVEE gold-glitter aliased render (3.5x+ isolated sparkles over Cycles porous render)
+    glit_r = root / "render_eevee_glitter.png"
+    rows_gl = bytearray()
+    for y in range(h):
+        rows_gl.append(0)
+        for x in range(w):
+            is_sp = y >= int(0.55 * h) and ((x % 3 == 1) and (y % 3 == 1))
+            v = 235 if is_sp else 42
+            rows_gl.extend((v, v, v))
+    _write_png(glit_r, w, h, 8, 2, bytes(rows_gl))
+
+    return {"h16": h16, "h8": h8, "fac": fac, "good_r": good_r, "bad_r": bad_r, "glit_r": glit_r}
 
 
 _BUILDER_SCRIPT = r"""
@@ -334,6 +347,29 @@ m_bare.use_nodes = True
 for idx in range(3):
     bpy.data.objects[f"City_Tower_{idx:02d}"].data.materials[0] = m_bare
 bpy.ops.wm.save_as_mainfile(filepath=str(out_dir / "mut_skyline.blend"))
+
+# Mutation 7: extra 9mm Coat Normal bump + short-stub runway + wall-offset columns
+build_base(cfg["h16"], cfg["fac"])
+nt_d = bpy.data.materials["Deck_PorousWet"].node_tree
+bs_d = nt_d.nodes["Principled BSDF"]
+bn_bad = nt_d.nodes.new("ShaderNodeBump")
+bn_bad.inputs["Distance"].default_value = 0.0095
+nt_d.links.new(bn_bad.outputs["Normal"], bs_d.inputs["Coat Normal"])
+# Shrink runway & ground rail to 7m stub (<42% of 28m deck) and offset columns 0.55m away from runway
+for nm in ("Crane_RunwayRail_West", "Crane_GroundRail_East"):
+    ob = bpy.data.objects[nm]
+    for v in ob.data.vertices:
+        v.co.y = 12.0 + (v.co.y - 12.0) * (7.0 / 12.0)
+    ob.data.update()
+for nm in ("Crane_RunwayCol_1", "Crane_RunwayCol_2"):
+    ob = bpy.data.objects[nm]
+    for v in ob.data.vertices:
+        v.co.x -= 0.50
+        v.co.y = 12.0 + (v.co.y - 12.0) * (6.0 / 12.0)
+    ob.data.update()
+# Add steel bracket connecting offset columns to runway so load path stays connected while testing alignment check
+add_box("Crane_RunwayBracket_1", (0.0, 9.4, 5.6), (0.9, 10.2, 6.0), bpy.data.materials["Steel"])
+bpy.ops.wm.save_as_mainfile(filepath=str(out_dir / "mut_v9_lessons.blend"))
 """
 
 
@@ -364,11 +400,13 @@ class CraftAuditTests(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.tmp_ctx.cleanup()
 
-    def _run_audit(self, blend_name: str, *, checks: str = "all", render: Path | None = None, blueprint: dict | None = None) -> tuple[int, dict]:
+    def _run_audit(self, blend_name: str, *, checks: str = "all", render: Path | None = None, eevee_render: Path | None = None, blueprint: dict | None = None) -> tuple[int, dict]:
         out_dir = self.root / f"out_{blend_name}_{checks.replace(',', '_')}"
         cmd = [sys.executable, "-B", str(AUDIT_SCRIPT), "--blend", str(self.root / blend_name), "--out", str(out_dir), "--checks", checks, "--strict", "--threads", "2"]
         if render is not None:
             cmd.extend(["--render", str(render)])
+        if eevee_render is not None:
+            cmd.extend(["--eevee-render", str(eevee_render)])
         if blueprint is not None:
             bp_p = out_dir / "blueprint.json"
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -456,6 +494,19 @@ class CraftAuditTests(unittest.TestCase):
         rc_pass, rep_pass = self._run_audit("mut_skyline.blend", checks="skyline", blueprint={"skyline_spz": str(self.root / "skyline.spz")})
         self.assertEqual(rc_pass, 0, f"SPZ override should pass: {rep_pass['blocking_failures']}")
         self.assertEqual(rep_pass["metrics"]["skyline"]["mode"], "3dgs_spz")
+
+    def test_10_v9_lessons_eevee_glitter_coat_bump_stub_runway_and_offset_cols(self) -> None:
+        # Clean pass with matching Cycles + EEVEE porous renders
+        rc_ok, rep_ok = self._run_audit("pass_scene.blend", checks="wetness,mechanism", render=self.imgs["good_r"], eevee_render=self.imgs["good_r"])
+        self.assertEqual(rc_ok, 0, f"Matching Cycles/EEVEE should pass: {rep_ok['blocking_failures']}")
+        # Failing mutation catches all 4 compiled v9 lessons
+        rc_bad, rep_bad = self._run_audit("mut_v9_lessons.blend", checks="wetness,mechanism", render=self.imgs["good_r"], eevee_render=self.imgs["glit_r"])
+        self.assertEqual(rc_bad, 1)
+        lines = "\n".join(f["line"] for f in rep_bad["blocking_failures"])
+        self.assertIn("extra Coat Normal bump", lines)
+        self.assertIn("EEVEE deck sparkle aliasing", lines)
+        self.assertIn("short stub", lines)
+        self.assertIn("no proud wide-flange column aligned under runway", lines)
 
 
 if __name__ == "__main__":

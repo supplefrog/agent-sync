@@ -406,8 +406,12 @@ def wire_porous_wet_asphalt(
         im.colorspace_settings.name = "Non-Color" if non_color else "sRGB"
         return add("ShaderNodeTexImage", {"Vector": uv_s}, label=fp.name, image=im, interpolation="Cubic" if cubic else "Linear", extension="EXTEND" if extend else "REPEAT").outputs["Color"]
 
-    out, bsdf = add("ShaderNodeOutputMaterial"), add("ShaderNodeBsdfPrincipled")
-    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    out_c = add("ShaderNodeOutputMaterial", target="CYCLES", label="Cycles Output")
+    out_e = add("ShaderNodeOutputMaterial", target="EEVEE", label="EEVEE Output")
+    bsdf = add("ShaderNodeBsdfPrincipled", label="Cycles Wet Asphalt BSDF")
+    bsdf_e = add("ShaderNodeBsdfPrincipled", label="EEVEE AA Wet Asphalt BSDF")
+    nt.links.new(bsdf.outputs["BSDF"], out_c.inputs["Surface"])
+    nt.links.new(bsdf_e.outputs["BSDF"], out_e.inputs["Surface"])
     uv, geom = add("ShaderNodeTexCoord").outputs["UV"], add("ShaderNodeNewGeometry")
 
     # Hydrology textures (strictly Non-Color + Cubic to eliminate raking-light stair-stepping)
@@ -439,19 +443,26 @@ def wire_porous_wet_asphalt(
     k_ld = math_op("DIVIDE", LEKNER_DORF_NUM, math_op("SUBTRACT", 1.0, math_op("MULTIPLY", LEKNER_DORF_RI, luma)))
     k_wet = math_op("MULTIPLY", k_ld, mix_v(stone_tip, 0.38, 0.58), clamp=True)
     wt = add("ShaderNodeCombineColor", {"Red": math_op("MULTIPLY", k_wet, 1.03), "Green": math_op("MULTIPLY", k_wet, 0.99), "Blue": math_op("MULTIPLY", k_wet, 0.94)}).outputs["Color"]
-    feed(bsdf.inputs["Base Color"], mix_v(s_dark, dry_albedo, mix_v(1.0, dry_albedo, wt, "RGBA", "MULTIPLY"), "RGBA"))
+    base_col = mix_v(s_dark, dry_albedo, mix_v(1.0, dry_albedo, wt, "RGBA", "MULTIPLY"), "RGBA")
 
     # Bimodal micro-roughness (chalky dry -> wet binder valleys 0.38, proud stone tips 0.64 -> sparkling breakup)
     r_dry = map_r(load_tex(Path(roughness_path), uv_tile, non_color=True, cubic=False, extend=False), 0.20, 0.95, 0.74, 0.90) if (roughness_path is not None and Path(roughness_path).is_file()) else mix_v(stone_tip, 0.88, 0.75)
-    feed(bsdf.inputs["Roughness"], mix_v(s_tex, r_dry, mix_v(stone_tip, 0.38, 0.64)))
-    feed(bsdf.inputs["Diffuse Roughness"], mix_v(s_tex, 0.82, 0.22))
-    feed(bsdf.inputs["IOR"], mix_v(f_thin, 1.52, 1.22))
-    bsdf.inputs["Specular IOR Level"].default_value = 0.5
+    base_rough = mix_v(s_tex, r_dry, mix_v(stone_tip, 0.38, 0.64))
+    diff_rough = mix_v(s_tex, 0.82, 0.22)
+    ior_val = mix_v(f_thin, 1.52, 1.22)
+    coat_w = mix_v(f_thin, math_op("MULTIPLY", 0.32, s_tex), 0.95)
+    coat_r = mix_v(f_deep, mix_v(f_thin, 0.29, 0.125), 0.035)
 
-    # Decoupled Coat meniscus lobe (subtle tarry sheen -> thin film -> mirror ONLY in deep pools)
-    feed(bsdf.inputs["Coat Weight"], mix_v(f_thin, math_op("MULTIPLY", 0.32, s_tex), 0.95))
-    feed(bsdf.inputs["Coat Roughness"], mix_v(f_deep, mix_v(f_thin, 0.29, 0.125), 0.035))
-    bsdf.inputs["Coat IOR"].default_value = COAT_IOR
+    for b in (bsdf, bsdf_e):
+        feed(b.inputs["Base Color"], base_col)
+        feed(b.inputs["Diffuse Roughness"], diff_rough)
+        feed(b.inputs["IOR"], ior_val)
+        b.inputs["Specular IOR Level"].default_value = 0.5
+        feed(b.inputs["Coat Weight"], coat_w)
+        b.inputs["Coat IOR"].default_value = COAT_IOR
+
+    feed(bsdf.inputs["Roughness"], base_rough)
+    feed(bsdf.inputs["Coat Roughness"], coat_r)
 
     # Coat Normal: conformal over micro-smoothed aggregate on damp splotches, flat horizontal in pools + micro-ripple
     n_up = add("ShaderNodeVectorTransform", {"Vector": (0.0, 0.0, 1.0)}, vector_type="NORMAL", convert_from="OBJECT", convert_to="WORLD").outputs["Vector"]
@@ -464,7 +475,21 @@ def wire_porous_wet_asphalt(
     # Cycles Displacement (BSDF.Normal strictly UNCONNECTED to never double-bump!)
     h_m = map_r(h_tex, 0.0, 1.0, float(meta["height_min_m"]), float(meta["height_max_m"]), clamp=False)
     disp = add("ShaderNodeDisplacement", {"Height": h_m, "Midlevel": 0.0, "Scale": float(displacement_scale)}, space="OBJECT")
-    nt.links.new(disp.outputs["Displacement"], out.inputs["Displacement"])
+    nt.links.new(disp.outputs["Displacement"], out_c.inputs["Displacement"])
+
+    # EEVEE Anti-Aliased Specular & Grazing-Distance Toksvig Path (eliminates subpixel glitter without hurting Cycles)
+    cam_z = add("ShaderNodeCameraData", label="EEVEE View Depth").outputs["View Z Depth"]
+    dist_aa = map_r(cam_z, 3.0, 18.0, 1.0, 0.22, "SMOOTHSTEP")
+    graze_aa = map_r(add("ShaderNodeLayerWeight", {"Blend": 0.45}, label="EEVEE Grazing Factor").outputs["Facing"], 0.08, 0.48, 0.18, 1.0, "SMOOTHSTEP")
+    aa_gain = math_op("MULTIPLY", dist_aa, graze_aa, clamp=True)
+    toksvig = math_op("MULTIPLY", math_op("SUBTRACT", 1.0, aa_gain, clamp=True), math_op("SUBTRACT", 1.0, f_deep, clamp=True), clamp=True)
+    feed(bsdf_e.inputs["Roughness"], math_op("ADD", base_rough, math_op("MULTIPLY", toksvig, 0.10), clamp=True))
+    feed(bsdf_e.inputs["Coat Roughness"], math_op("ADD", coat_r, math_op("MULTIPLY", toksvig, 0.18), clamp=True))
+    b_sub_e = add("ShaderNodeBump", {"Strength": math_op("MULTIPLY", aa_gain, 0.26), "Distance": 0.0035, "Filter Width": 0.42, "Height": h_tex}, label="EEVEE Bandlimited Substrate").outputs["Normal"]
+    feed(bsdf_e.inputs["Normal"], b_sub_e)
+    b_coat_e = add("ShaderNodeBump", {"Strength": math_op("MULTIPLY", aa_gain, 0.36), "Distance": min(coat_span, 0.018), "Filter Width": 0.40, "Height": hc_tex, "Normal": n_up}, label="EEVEE AA Coat Surface").outputs["Normal"]
+    b_rip_e = add("ShaderNodeBump", {"Strength": math_op("MULTIPLY", math_op("MULTIPLY", f_deep, float(ripple_strength)), 0.45), "Distance": 0.0005, "Filter Width": 0.35, "Height": rip, "Normal": b_coat_e}, label="EEVEE AA Pool Ripple").outputs["Normal"]
+    feed(bsdf_e.inputs["Coat Normal"], b_rip_e)
 
     if obj.data.materials:
         obj.data.materials[0] = mat

@@ -92,13 +92,22 @@
     "min_substrate_roughness": 0.25,
     "pool_fraction": [0.03, 0.18],
     "min_glint_fragmentation": 0.16,
-    "max_largest_bright_blob_pct": 5.5
+    "max_largest_bright_blob_pct": 5.5,
+    "max_coat_bump_distance_m": 0.0045,
+    "max_eevee_sparkle_ratio": 1.85,
+    "max_eevee_sparkles_per_10k": 65.0,
+    "max_eevee_deck_mae": 15.0,
+    "max_eevee_whole_mae": 14.0
   },
   "mechanisms": {
     "semi_gantry_crane": {
       "requires": ["elevated_runway_rail", "structural_columns_to_slab", "ground_rail"],
       "prohibited_direct_mounts": ["brick", "masonry", "cladding"],
       "min_rail_overhang_ratio": 1.3,
+      "min_runway_span_ratio_of_deck": 0.42,
+      "min_rail_length_parity": 0.85,
+      "min_proud_column_width_m": 0.20,
+      "max_column_runway_offset_m": 0.35,
       "max_wheel_rail_gap_mm": 8.0,
       "max_contact_gap_mm": 40.0
     }
