@@ -380,6 +380,47 @@ for nm in ("Crane_RunwayCol_1", "Crane_RunwayCol_2"):
 # Add steel bracket connecting offset columns to runway so load path stays connected while testing alignment check
 add_box("Crane_RunwayBracket_1", (-0.5, 9.4, 5.6), (0.9, 10.2, 6.0), bpy.data.materials["Steel"])
 bpy.ops.wm.save_as_mainfile(filepath=str(out_dir / "mut_v9_lessons.blend"))
+
+# Mutation 8: Swiss-cheese procedural noise cutout + 65-node procedural shader soup
+build_base(cfg["h16"], cfg["fac"])
+m_ch = bpy.data.materials.new("Crane_CheeseSoup")
+m_ch.use_nodes = True
+nt_c = m_ch.node_tree
+bs_c = nt_c.nodes["Principled BSDF"]
+n_tex = nt_c.nodes.new("ShaderNodeTexNoise")
+mr_tight = nt_c.nodes.new("ShaderNodeMapRange")
+mr_tight.inputs[1].default_value = 0.45
+mr_tight.inputs[2].default_value = 0.52
+mx_c = nt_c.nodes.new("ShaderNodeMix")
+mx_c.data_type = "RGBA"
+mx_c.inputs[6].default_value = (0.75, 0.55, 0.08, 1.0)
+mx_c.inputs[7].default_value = (0.04, 0.03, 0.03, 1.0)
+nt_c.links.new(n_tex.outputs["Fac"], mr_tight.inputs[0])
+nt_c.links.new(mr_tight.outputs[0], mx_c.inputs[0])
+nt_c.links.new(mx_c.outputs[2], bs_c.inputs["Base Color"])
+for _i in range(60):
+    nt_c.nodes.new("ShaderNodeMath")
+bpy.data.objects["Crane_PrimaryBox"].data.materials[0] = m_ch
+bpy.ops.wm.save_as_mainfile(filepath=str(out_dir / "mut_shading_cheese.blend"))
+
+# Mutation 9: pasted constant RGB world sun disc + razor-hard 0.8deg sun + cold blue fill card
+build_base(cfg["h16"], cfg["fac"])
+w_bad = bpy.data.worlds.new("PastedDiscWorld")
+w_bad.use_nodes = True
+wn = w_bad.node_tree
+w_mix = wn.nodes.new("ShaderNodeMixRGB")
+w_mix.inputs["Color2"].default_value = (48.0, 28.0, 12.0, 1.0)
+wn.links.new(w_mix.outputs["Color"], wn.nodes["Background"].inputs["Color"])
+bpy.context.scene.world = w_bad
+sun_d = bpy.data.lights.new("HardDesertSun", "SUN")
+sun_d.energy = 6.0
+sun_d.angle = math.radians(0.8)
+bpy.context.scene.collection.objects.link(bpy.data.objects.new("HardDesertSun", sun_d))
+fill_d = bpy.data.lights.new("ColdBlueFill", "AREA")
+fill_d.energy = 15.0
+fill_d.color = (0.75, 0.85, 1.0)
+bpy.context.scene.collection.objects.link(bpy.data.objects.new("ColdBlueFill", fill_d))
+bpy.ops.wm.save_as_mainfile(filepath=str(out_dir / "mut_lighting_bad.blend"))
 """
 
 
@@ -557,6 +598,38 @@ class CraftAuditTests(unittest.TestCase):
         lines = "\n".join(f["line"] for f in rep_bad["blocking_failures"])
         self.assertIn("grid_p25_grad", lines)
         self.assertIn("right", lines)
+
+    def test_13_shading_cheese_cutout_and_node_soup_caught(self) -> None:
+        rc_ok, rep_ok = self._run_audit("pass_scene.blend", checks="shading")
+        self.assertEqual(rc_ok, 0, f"Clean PBR scene should pass shading: {rep_ok['blocking_failures']}")
+        rc_bad, rep_bad = self._run_audit("mut_shading_cheese.blend", checks="shading")
+        self.assertEqual(rc_bad, 1)
+        lines = "\n".join(f["line"] for f in rep_bad["blocking_failures"])
+        self.assertIn("node soup", lines)
+        self.assertIn("procedural noise cutout", lines)
+
+    def test_14_lighting_pasted_disc_hard_sun_and_cold_fill_caught(self) -> None:
+        # Build a warm hazy-sunset synthetic reference (warm shadows B/R ~0.55, hazy upper sky)
+        w, h = 160, 90
+        warm_ref = self.root / "ref_warm_hazy.png"
+        rows = bytearray()
+        for y in range(h):
+            rows.append(0)
+            for _x in range(w):
+                if y < h // 2:
+                    rows.extend((215, 185, 160))  # hazy pale sunset sky
+                else:
+                    rows.extend((55, 42, 30))     # warm shaded floor (B/R = 0.55)
+        _write_png(warm_ref, w, h, 8, 2, bytes(rows))
+
+        rc_ok, rep_ok = self._run_audit("pass_scene.blend", checks="lighting", ref=warm_ref)
+        self.assertEqual(rc_ok, 0, f"Clean lighting scene should pass: {rep_ok['blocking_failures']}")
+        rc_bad, rep_bad = self._run_audit("mut_lighting_bad.blend", checks="lighting", ref=warm_ref)
+        self.assertEqual(rc_bad, 1)
+        lines = "\n".join(f["line"] for f in rep_bad["blocking_failures"])
+        self.assertIn("pasted clipped sun disc", lines)
+        self.assertIn("too hard for hazy/clouded reference sky", lines)
+        self.assertIn("cold-blue fill light", lines)
 
 
 if __name__ == "__main__":

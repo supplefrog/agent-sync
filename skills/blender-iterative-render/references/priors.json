@@ -141,5 +141,16 @@
     "min_facade_tex_px": 256,
     "max_bare_cluster_count": 2,
     "max_bare_cluster_fraction": 0.20
+  },
+  "shading": {
+    "max_procedural_nodes_per_material": 55,
+    "max_basecolor_noise_nodes": 3,
+    "min_noise_ramp_span": 0.22
+  },
+  "lighting": {
+    "min_hazy_sun_angle_deg": 2.5,
+    "max_world_const_emitter_rgb": 15.0,
+    "max_cold_fill_br_ratio": 1.08,
+    "min_cold_fill_energy": 5.0
   }
 }

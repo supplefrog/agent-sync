@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = "craft-audit/v1"
-ALL_CHECKS = ("tessellation", "wetness", "cloth", "mechanism", "donors", "skyline", "crispness")
+ALL_CHECKS = ("tessellation", "wetness", "cloth", "mechanism", "donors", "skyline", "crispness", "shading", "lighting")
 DEFAULT_PRIORS_PATH = (Path(__file__).resolve().parent.parent / "references" / "priors.json").resolve()
 
 
@@ -989,6 +989,163 @@ def _run_blender_worker(args: argparse.Namespace) -> int:
             if ridge_pct > lim_rp:
                 _block(failures, "crispness", Path(args.eevee_render).name, f"EEVEE-only bright ridge artifacts={ridge_pct:.2f}% of non-sky surfaces", f"<={lim_rp:.1f}%", "disable high-frequency height Bump aliasing on EEVEE Coat/Substrate Normal and use mipmapped NormalMap")
         metrics["crispness"] = c_rep
+
+    # 8. SHADING (Anti-"Swiss Cheese" Procedural Noise Cutouts & Node-Soup Spaghetti Guard)
+    if "shading" in checks:
+        shp = priors.get("shading", {})
+        max_proc = int(shp.get("max_procedural_nodes_per_material", 55))
+        max_bc_noise = int(shp.get("max_basecolor_noise_nodes", 3))
+        min_ramp_span = float(shp.get("min_noise_ramp_span", 0.22))
+        s_info: dict[str, Any] = {"checked_materials": 0, "node_soup": [], "cheese_cutouts": []}
+        seen_mats: set[str] = set()
+        for o in vis_meshes:
+            if max(o.dimensions) < 0.85 or _match(o.name, r"^(city_|skyline|far_)|spall|gravel|debris|pebble|chip|glass|glaz|lamp|light|bulb"):
+                continue
+            for mat in o.data.materials:
+                if not mat or not mat.node_tree or mat.name in seen_mats:
+                    continue
+                seen_mats.add(mat.name)
+                s_info["checked_materials"] += 1
+                nodes = list(mat.node_tree.nodes)
+                proc_types = {"TEX_NOISE", "TEX_VORONOI", "TEX_MUSGRAVE", "MATH", "MAP_RANGE", "MIX", "MIX_RGB"}
+                proc_cnt = sum(1 for n in nodes if n.type in proc_types)
+                if proc_cnt > max_proc:
+                    s_info["node_soup"].append({"object": o.name, "material": mat.name, "proc_nodes": proc_cnt})
+                    _block(
+                        failures,
+                        "shading",
+                        f"{o.name} ({mat.name})",
+                        f"{proc_cnt} procedural math/noise/ramp nodes (node soup)",
+                        f"<={max_proc} procedural nodes",
+                        "replace sprawling procedural shader with clean 10-25 node real-scanned PBR (albedo/normal/roughness/16-bit disp) + 1-2 subtle damp/crevice layers",
+                    )
+
+                bsdf = _primary_bsdf(mat)
+                if not bsdf or not bsdf.inputs.get("Base Color") or not bsdf.inputs["Base Color"].is_linked:
+                    continue
+                up_bc = _upstream(bsdf.inputs["Base Color"])
+                noise_nodes = [n for n in up_bc if n.type in ("TEX_NOISE", "TEX_VORONOI", "TEX_MUSGRAVE")]
+                tight_cutouts = 0
+                for n in up_bc:
+                    if n.type == "MAP_RANGE" and n.inputs[0].is_linked:
+                        if any(u.type in ("TEX_NOISE", "TEX_VORONOI", "TEX_MUSGRAVE") for u in _upstream(n.inputs[0], max_depth=4)):
+                            span = abs(float(n.inputs[2].default_value) - float(n.inputs[1].default_value))
+                            if 0.0 < span < min_ramp_span:
+                                tight_cutouts += 1
+                    elif n.type == "VALTORGB" and n.inputs["Fac"].is_linked:
+                        if any(u.type in ("TEX_NOISE", "TEX_VORONOI", "TEX_MUSGRAVE") for u in _upstream(n.inputs["Fac"], max_depth=4)):
+                            els = sorted(n.color_ramp.elements, key=lambda e: e.position)
+                            for e0, e1 in zip(els, els[1:]):
+                                l0 = 0.2126 * e0.color[0] + 0.7152 * e0.color[1] + 0.0722 * e0.color[2]
+                                l1 = 0.2126 * e1.color[0] + 0.7152 * e1.color[1] + 0.0722 * e1.color[2]
+                                if (e1.position - e0.position) < 0.16 and abs(l1 - l0) > 0.35:
+                                    tight_cutouts += 1
+                                    break
+                if len(noise_nodes) > max_bc_noise or tight_cutouts >= 2 or (tight_cutouts >= 1 and proc_cnt >= 15):
+                    s_info["cheese_cutouts"].append({
+                        "object": o.name,
+                        "material": mat.name,
+                        "basecolor_noise_nodes": len(noise_nodes),
+                        "tight_cutout_ramps": tight_cutouts,
+                    })
+                    _block(
+                        failures,
+                        "shading",
+                        f"{o.name} ({mat.name})",
+                        f"procedural noise cutout on Base Color (noise_nodes={len(noise_nodes)}, tight_ramps={tight_cutouts})",
+                        f"<={max_bc_noise} noise nodes and no hard binary noise cutouts (span>={min_ramp_span})",
+                        "replace isotropic procedural cheese/leopard cutouts with real weathered photo-scan PBR + gentle crevice/gravity transitions",
+                    )
+        metrics["shading"] = s_info
+
+    # 9. LIGHTING (Weather-Matched Solar Angle, Pasted Sun Disc & Shadow Color-Temp Consistency)
+    if "lighting" in checks:
+        lp_cfg = priors.get("lighting", {})
+        min_hazy_ang = float(lp_cfg.get("min_hazy_sun_angle_deg", 2.5))
+        max_world_rgb = float(lp_cfg.get("max_world_const_emitter_rgb", 15.0))
+        max_cold_br = float(lp_cfg.get("max_cold_fill_br_ratio", 1.08))
+        min_cold_e = float(lp_cfg.get("min_cold_fill_energy", 5.0))
+        l_info: dict[str, Any] = {"world_pasted_emitters": [], "hard_suns": [], "cold_fills": [], "ref_radiometry": None}
+
+        # A. Detect raw unattenuated high-value constant RGB discs stamped in procedural World node tree
+        if scene.world and scene.world.node_tree:
+            w_nodes = list(scene.world.node_tree.nodes)
+            has_phys_sky = any(n.type == "TEX_SKY" for n in w_nodes)
+            for n in w_nodes:
+                if n.type in ("MIX", "MIX_RGB", "EMISSION"):
+                    for inp in n.inputs:
+                        if not inp.is_linked and inp.type == "RGBA":
+                            col = inp.default_value
+                            peak = max(float(col[0]), float(col[1]), float(col[2]))
+                            if peak > max_world_rgb:
+                                l_info["world_pasted_emitters"].append({"node": n.name, "rgb": [round(float(col[0]), 2), round(float(col[1]), 2), round(float(col[2]), 2)]})
+            if l_info["world_pasted_emitters"] and not has_phys_sky:
+                e0 = l_info["world_pasted_emitters"][0]
+                _block(
+                    failures,
+                    "lighting",
+                    f"World/{e0['node']}",
+                    f"constant RGB={e0['rgb']} stamped in World shader (pasted clipped sun disc)",
+                    f"max constant RGB<={max_world_rgb:g} (use real HDRI or physical Nishita Sky)",
+                    "replace pasted constant-color world sun disc with a real high-DR HDRI or physical Nishita Sky + natural Mie scatter",
+                )
+
+        # B. Reference-coupled solar angle & shadow-temperature consistency (fires only when --ref is supplied)
+        if args.ref and Path(args.ref).is_file():
+            im_r = bpy.data.images.load(str(Path(args.ref).resolve()), check_existing=False)
+            rw, rh = im_r.size[0], im_r.size[1]
+            raw_r = np.empty(rw * rh * 4, dtype=np.float32)
+            im_r.pixels.foreach_get(raw_r)
+            bpy.data.images.remove(im_r)
+            rgb_r = np.clip(raw_r.reshape((rh, rw, 4))[::-1, :, :3], 0.0, 1.0)
+            luma_r = 0.2126 * rgb_r[:, :, 0] + 0.7152 * rgb_r[:, :, 1] + 0.0722 * rgb_r[:, :, 2]
+            sh_m = luma_r <= max(float(np.percentile(luma_r, 25.0)), 1e-4)
+            ref_sh_br = float(rgb_r[:, :, 2][sh_m].mean() / max(float(rgb_r[:, :, 0][sh_m].mean()), 1e-4))
+            # Check if upper sky in reference is hazy/clouded (low-to-mid saturation bright sky band, not deep clear blue)
+            top_rgb = rgb_r[: int(0.55 * rh), :, :]
+            top_l = luma_r[: int(0.55 * rh), :]
+            sky_px = top_l >= float(np.percentile(top_l, 80.0))
+            if np.any(sky_px):
+                cmax = np.max(top_rgb[sky_px], axis=-1)
+                cmin = np.min(top_rgb[sky_px], axis=-1)
+                sky_sat = float(np.mean((cmax - cmin) / np.maximum(cmax, 1e-4)))
+                sky_br = float(top_rgb[sky_px][:, 2].mean() / max(float(top_rgb[sky_px][:, 0].mean()), 1e-4))
+                ref_hazy = (sky_sat < 0.42) or (sky_br < 1.05)
+            else:
+                sky_sat, sky_br, ref_hazy = 0.0, 1.0, False
+            l_info["ref_radiometry"] = {"shadow_br": round(ref_sh_br, 3), "sky_sat": round(sky_sat, 3), "sky_br": round(sky_br, 3), "hazy_or_warm_sky": ref_hazy}
+
+            for o in scene.objects:
+                if o.type != "LIGHT" or o.hide_render:
+                    continue
+                ld = o.data
+                if ld.type == "SUN" and ref_hazy and float(ld.energy) >= 3.0:
+                    ang_deg = math.degrees(float(ld.angle))
+                    if ang_deg < min_hazy_ang:
+                        l_info["hard_suns"].append({"object": o.name, "angle_deg": round(ang_deg, 2), "energy": round(float(ld.energy), 2)})
+                        _block(
+                            failures,
+                            "lighting",
+                            o.name,
+                            f"SUN angle={ang_deg:.2f}deg (E={ld.energy:.1f}) too hard for hazy/clouded reference sky",
+                            f">={min_hazy_ang:.1f}deg (4-12deg typical for hazy/cloudy sunset)",
+                            "widen SUN.angle to 4-12 deg and lower direct-sun-to-sky-dome ratio to match soft atmospheric penumbra",
+                        )
+                elif ld.type in ("AREA", "POINT", "SPOT") and ref_sh_br < 0.80 and float(ld.energy) >= min_cold_e:
+                    l_br = float(ld.color[2]) / max(float(ld.color[0]), 1e-4)
+                    if l_br > max_cold_br:
+                        l_info["cold_fills"].append({"object": o.name, "br_ratio": round(l_br, 3), "energy": round(float(ld.energy), 1)})
+            if l_info["cold_fills"]:
+                lbl = ", ".join(c["object"] for c in l_info["cold_fills"][:3])
+                _block(
+                    failures,
+                    "lighting",
+                    lbl,
+                    f"{len(l_info['cold_fills'])} cold-blue fill light(s) (B/R>{max_cold_br:.2f}) fighting warm reference shadows (ref B/R={ref_sh_br:.3f})",
+                    f"fill B/R<={max_cold_br:.2f} when ref shadows are warm (<0.80)",
+                    "remove cold blue fill cards or warm their color to unify shadow temperature with the reference sky",
+                )
+        metrics["lighting"] = l_info
 
     report = {
         "schema": SCHEMA_VERSION, "timestamp_utc": datetime.now(timezone.utc).isoformat(), "blend": str(Path(args.blend).resolve()),
