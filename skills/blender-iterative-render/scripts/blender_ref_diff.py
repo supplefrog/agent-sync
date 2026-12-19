@@ -610,6 +610,182 @@ def _compose_diff_sheet(
     canvas.save(str(out_path), format="PNG", compress_level=6)
 
 
+def _compute_radiometry_audit(
+    ren_rgb: np.ndarray,
+    ref_rgb: np.ndarray,
+    y_ren: np.ndarray,
+    y_ref: np.ndarray,
+    hf_ren: np.ndarray,
+    hf_ref: np.ndarray,
+) -> dict[str, Any]:
+    """Scene-agnostic tonal, shadow color-temp, clipped sun-disc, and mirror-puddle radiometry audit."""
+    h, w = y_ren.shape
+
+    def _band_br(rgb: np.ndarray, luma: np.ndarray) -> dict[str, float]:
+        p25, p75, p92 = np.percentile(luma, [25.0, 75.0, 92.0])
+        sh = luma <= max(p25, 1e-4)
+        mid = (luma > p25) & (luma <= p75)
+        hi = luma >= p92
+        def _ratio(mask: np.ndarray) -> float:
+            if not np.any(mask):
+                return 1.0
+            return round(float(rgb[..., 2][mask].mean() / max(float(rgb[..., 0][mask].mean()), 1e-4)), 4)
+        return {"shadow_br": _ratio(sh), "midtone_br": _ratio(mid), "highlight_br": _ratio(hi)}
+
+    br_ren = _band_br(ren_rgb, y_ren)
+    br_ref = _band_br(ref_rgb, y_ref)
+    sh_br_ratio = br_ren["shadow_br"] / max(br_ref["shadow_br"], 1e-4)
+    sh_br_delta = br_ren["shadow_br"] - br_ref["shadow_br"]
+
+    p_ren = [round(float(v), 4) for v in np.percentile(y_ren, [5, 25, 50, 75, 95])]
+    p_ref = [round(float(v), 4) for v in np.percentile(y_ref, [5, 25, 50, 75, 95])]
+
+    # Hard clipped circular sun-disc detector in upper 62% of frame (pasted white disc vs soft Mie scatter)
+    def _clipped_sky_disc_score(y: np.ndarray) -> dict[str, Any]:
+        top = y[: int(0.62 * h), :]
+        hot = (top > 0.965).astype(np.uint8)
+        n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(hot, connectivity=8)
+        best_score = 0.0
+        best_area_pct = 0.0
+        for idx in range(1, n_lbl):
+            area = int(stats[idx, cv2.CC_STAT_AREA])
+            area_pct = 100.0 * area / max(top.size, 1)
+            if area < 18 or area_pct > 2.5:
+                continue
+            bw = max(1, int(stats[idx, cv2.CC_STAT_WIDTH]))
+            bh = max(1, int(stats[idx, cv2.CC_STAT_HEIGHT]))
+            aspect = min(bw, bh) / max(bw, bh)
+            fill = area / float(bw * bh)
+            if aspect < 0.65 or fill < 0.58:
+                continue
+            # Measure steep step dropoff immediately outside the blob perimeter (hard pasted disc vs smooth glow)
+            comp = (labels == idx).astype(np.uint8)
+            k3 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+            k9 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19))
+            ring_in = (cv2.dilate(comp, k3) - comp) > 0
+            ring_out = (cv2.dilate(comp, k9) - cv2.dilate(comp, k3)) > 0
+            if np.any(ring_in) and np.any(ring_out):
+                drop = float(top[comp > 0].mean() - top[ring_in].mean())
+                if drop > best_score:
+                    best_score = drop
+                    best_area_pct = area_pct
+        return {"sharp_disc_dropoff": round(best_score, 4), "disc_area_pct": round(best_area_pct, 4)}
+
+    disc_ren = _clipped_sky_disc_score(y_ren)
+    disc_ref = _clipped_sky_disc_score(y_ref)
+
+    # Smooth flat mirror-blob puddle detector on lower 38% ground zone (cartoon mercury blobs vs grainy damp sheen)
+    def _mirror_puddle_stats(y: np.ndarray) -> dict[str, float]:
+        fy0 = int(0.62 * h)
+        g_y = y[fy0:, :]
+        gx = cv2.Sobel(g_y, cv2.CV_32F, 1, 0, ksize=3) * 0.25
+        gy = cv2.Sobel(g_y, cv2.CV_32F, 0, 1, ksize=3) * 0.25
+        g_grad = cv2.GaussianBlur(np.hypot(gx, gy), (5, 5), 1.0)
+        thr_y = max(float(np.percentile(g_y, 84.0)), 0.42)
+        smooth_bright = ((g_y >= thr_y) & (g_grad <= 0.022)).astype(np.uint8)
+        n_lbl, _lbls, stats, _ = cv2.connectedComponentsWithStats(smooth_bright, connectivity=8)
+        areas = [int(stats[i, cv2.CC_STAT_AREA]) for i in range(1, n_lbl) if int(stats[i, cv2.CC_STAT_AREA]) >= 40]
+        total_pct = 100.0 * sum(areas) / max(g_y.size, 1)
+        largest_pct = 100.0 * (max(areas) if areas else 0) / max(g_y.size, 1)
+        return {"smooth_mirror_ground_pct": round(total_pct, 3), "largest_mirror_blob_pct": round(largest_pct, 3)}
+
+    pud_ren = _mirror_puddle_stats(y_ren)
+    pud_ref = _mirror_puddle_stats(y_ref)
+
+    findings: list[str] = []
+    if sh_br_ratio > 1.22 or sh_br_delta > 0.15:
+        findings.append(
+            f"COLD_SHADOWS: render shadow B/R={br_ren['shadow_br']:.3f} vs ref {br_ref['shadow_br']:.3f} "
+            f"({sh_br_ratio:.2f}x) — remove cold blue fill lights/world tint or warm atmospheric bounce."
+        )
+    elif sh_br_ratio < 0.78 or sh_br_delta < -0.15:
+        findings.append(
+            f"WARM_SHADOWS: render shadow B/R={br_ren['shadow_br']:.3f} vs ref {br_ref['shadow_br']:.3f} "
+            f"({sh_br_ratio:.2f}x) — shadows are overly warm/orange relative to reference."
+        )
+    if p_ren[0] < p_ref[0] * 0.60 and (p_ref[0] - p_ren[0]) > 0.02:
+        findings.append(
+            f"CRUSHED_BLACKS: render p05 luma={p_ren[0]:.3f} vs ref {p_ref[0]:.3f} — lift sky-dome ambient fill or atmospheric bounce."
+        )
+    if disc_ren["sharp_disc_dropoff"] > max(0.08, disc_ref["sharp_disc_dropoff"] * 2.0) or (
+        disc_ren["sharp_disc_dropoff"] > 0.14 and disc_ren["disc_area_pct"] > max(0.03, disc_ref["disc_area_pct"] * 2.5)
+    ):
+        findings.append(
+            f"CLIPPED_SUN_DISC: sharp clipped sky blob (area={disc_ren['disc_area_pct']:.3f}% vs ref {disc_ref['disc_area_pct']:.3f}%, dropoff={disc_ren['sharp_disc_dropoff']:.3f}) "
+            "— replace pasted constant sun disc with physical HDRI/Nishita Mie glow."
+        )
+    if pud_ren["largest_mirror_blob_pct"] > max(0.45, pud_ref["largest_mirror_blob_pct"] * 2.2):
+        findings.append(
+            f"MERCURY_PUDDLE_BLOBS: smooth ground mirror blob={pud_ren['largest_mirror_blob_pct']:.2f}% vs ref {pud_ref['largest_mirror_blob_pct']:.2f}% "
+            "— break hard mirror pools into continuous grainy damp roughness (0.15-0.42)."
+        )
+
+    return {
+        "color_temp_render": br_ren,
+        "color_temp_ref": br_ref,
+        "shadow_br_ratio": round(sh_br_ratio, 4),
+        "shadow_br_delta": round(sh_br_delta, 4),
+        "luma_percentiles_p05_p25_p50_p75_p95_render": p_ren,
+        "luma_percentiles_p05_p25_p50_p75_p95_ref": p_ref,
+        "sky_disc_render": disc_ren,
+        "sky_disc_ref": disc_ref,
+        "ground_mirror_render": pud_ren,
+        "ground_mirror_ref": pud_ref,
+        "findings": findings,
+    }
+
+
+def _compose_hero_crops_sheet(
+    ren_rgb: np.ndarray,
+    ref_rgb: np.ndarray,
+    top_regions: list[dict[str, Any]],
+    out_path: Path,
+    max_crops: int = 3,
+) -> Path | None:
+    """Emit a labeled 1:1 native-pixel REF-vs-RENDER strip for the Top-K highest-gap regions."""
+    if not top_regions:
+        return None
+    h, w = ren_rgb.shape[:2]
+    ren_u8 = np.clip(np.rint(ren_rgb * 255.0), 0, 255).astype(np.uint8)
+    ref_u8 = np.clip(np.rint(ref_rgb * 255.0), 0, 255).astype(np.uint8)
+
+    crops = top_regions[:max_crops]
+    tile_w, tile_h = 520, 260
+    pad, hdr = 10, 26
+    canvas = Image.new("RGB", (tile_w * 2 + pad * 3, (tile_h + hdr + pad) * len(crops) + pad), (14, 18, 26))
+    draw = ImageDraw.Draw(canvas)
+    f_hdr = _load_font(14, bold=True)
+
+    for idx, reg in enumerate(crops):
+        x0, y0, x1, y1 = reg["bbox"]
+        # Expand tiny boxes to at least 260x130 native pixels centered on the fault so 1:1 surface morphology reads clearly
+        cx_b, cy_b = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+        bw = max(x1 - x0, min(w, 320))
+        bh = max(y1 - y0, min(h, 160))
+        bx0 = int(max(0, min(w - bw, round(cx_b - 0.5 * bw))))
+        by0 = int(max(0, min(h - bh, round(cy_b - 0.5 * bh))))
+        bx1 = int(min(w, bx0 + bw))
+        by1 = int(min(h, by0 + bh))
+
+        c_ref = Image.fromarray(ref_u8[by0:by1, bx0:bx1]).resize((tile_w, tile_h), Image.Resampling.BICUBIC)
+        c_ren = Image.fromarray(ren_u8[by0:by1, bx0:bx1]).resize((tile_w, tile_h), Image.Resampling.BICUBIC)
+
+        ry = pad + idx * (tile_h + hdr + pad)
+        c_col = FAULT_COLORS_RGB.get(reg["dominant_fault"], (235, 240, 248))
+        draw.rectangle([pad, ry, pad + tile_w, ry + hdr], fill=(22, 28, 38))
+        draw.text((pad + 8, ry + 5), f"REF #{reg['rank']}  [{bx0}:{bx1}, {by0}:{by1}]", fill=(220, 230, 242), font=f_hdr)
+        canvas.paste(c_ref, (pad, ry + hdr))
+
+        rx2 = pad * 2 + tile_w
+        draw.rectangle([rx2, ry, rx2 + tile_w, ry + hdr], fill=(22, 28, 38))
+        draw.text((rx2 + 8, ry + 5), f"RENDER #{reg['rank']}  {reg['dominant_fault']} (score={reg['severity_score']:.2f})", fill=c_col, font=f_hdr)
+        canvas.paste(c_ren, (rx2, ry + hdr))
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(str(out_path), format="PNG", compress_level=6)
+    return out_path
+
+
 def analyze_diff(
     render_path: Path,
     ref_path: Path,
@@ -706,6 +882,10 @@ def analyze_diff(
         },
     }
 
+    # --- Radiometry, Atmosphere & Puddle Morphology Audit (scene-agnostic) ---
+    radiometry = _compute_radiometry_audit(ren_rgb, ref_rgb, y_ren, y_ref, hf_ren, hf_ref)
+    global_scores["radiometry_audit"] = radiometry
+
     # --- Fault Fields for Top-5 Actionable Gap Locator ---
     fault_maps = {
         "TOO_DARK": np.clip((-luma_delta_s - 0.04) / 0.34, 0.0, 1.0).astype(np.float32),
@@ -736,20 +916,24 @@ def analyze_diff(
     out_dir.mkdir(parents=True, exist_ok=True)
     suffix = f"_{tag}" if tag else ""
     sheet_path = out_dir / f"diff_sheet{suffix}.png"
+    crops_path = out_dir / f"hero_crops{suffix}.png"
     report_path = out_dir / f"diff_report{suffix}.json"
 
     _compose_diff_sheet(ren_rgb, ref_rgb, heatmaps, top_regions, global_scores, meta, sheet_path)
+    crops_out = _compose_hero_crops_sheet(ren_rgb, ref_rgb, top_regions, crops_path, max_crops=3)
 
     elapsed = round(time.perf_counter() - t0, 3)
     report = {
-        "schema": "ref-diff/v1",
+        "schema": "ref-diff/v2",
         "elapsed_sec": elapsed,
         "inputs": meta,
         "outputs": {
             "diff_sheet": str(sheet_path),
+            "hero_crops": str(crops_out) if crops_out else None,
             "diff_report": str(report_path),
         },
         "global_scores": global_scores,
+        "radiometry_audit": radiometry,
         "top_gap_regions": top_regions,
     }
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")

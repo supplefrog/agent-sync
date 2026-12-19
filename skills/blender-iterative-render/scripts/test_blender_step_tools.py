@@ -73,14 +73,38 @@ class TestRefDiff(unittest.TestCase):
 
             report = blender_ref_diff.analyze_diff(ren_p, ref_p, td_p / "out", tag="unit", top_k=3)
             self.assertIn("global_scores", report)
+            self.assertIn("radiometry_audit", report)
             self.assertGreater(len(report["top_gap_regions"]), 0)
             self.assertTrue((td_p / "out" / "diff_sheet_unit.png").is_file())
+            self.assertTrue((td_p / "out" / "hero_crops_unit.png").is_file())
             self.assertTrue((td_p / "out" / "diff_report_unit.json").is_file())
             top1 = report["top_gap_regions"][0]
             # Top-1 box should overlap our injected fault region [20..110, 100..165]
             x0, y0, x1, y1 = top1["bbox"]
             self.assertGreater(min(x1, 110) - max(x0, 20), 20)
             self.assertGreater(min(y1, 165) - max(y0, 100), 20)
+
+    def test_radiometry_audit_catches_cold_shadows_and_clipped_sun_disc(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            h, w = 180, 320
+            # Warm hazy reference (warm shadows B/R ~0.55, smooth hazy sky)
+            ref = np.zeros((h, w, 3), dtype=np.float32)
+            ref[:90, :] = np.array([0.82, 0.72, 0.62], dtype=np.float32)
+            ref[90:, :] = np.array([0.24, 0.18, 0.13], dtype=np.float32)
+            # Cold-shadow render + pasted hard white clipped sun disc in upper sky
+            ren = ref.copy()
+            ren[90:, :] = np.array([0.16, 0.18, 0.22], dtype=np.float32)  # cold blue shadows (B/R > 1.3)
+            yy, xx = np.mgrid[0:h, 0:w]
+            disc = ((xx - 240) ** 2 + (yy - 50) ** 2) <= 10 ** 2
+            ren[disc] = 1.0
+            ref_p, ren_p = td_p / "ref.png", td_p / "ren.png"
+            Image.fromarray(np.rint(ref * 255).astype(np.uint8)).save(ref_p)
+            Image.fromarray(np.rint(ren * 255).astype(np.uint8)).save(ren_p)
+            report = blender_ref_diff.analyze_diff(ren_p, ref_p, td_p / "out", tag="rad", top_k=3)
+            findings = "\n".join(report["radiometry_audit"]["findings"])
+            self.assertIn("COLD_SHADOWS", findings)
+            self.assertIn("CLIPPED_SUN_DISC", findings)
 
 
 class TestCameraOptics(unittest.TestCase):
