@@ -202,6 +202,83 @@
       ]
     },
     {
+      "probe_id": "probe_2026_12_champion_fusion_v6_frequency_split_crispness",
+      "title": "Champion-Preserving Fusion + Frequency-Split Micro-Normal + Broad-Wet EEVEE (v6) vs Clean-Slate Rewrite (v4) & Cramped Legacy Champion (v8)",
+      "domain": "3d-craft-workflow",
+      "measured_date": "2026-12-19",
+      "ttl_days": 90,
+      "status": "active",
+      "environment": "Blender 5.3.0 (Cycles OptiX + EEVEE Next OpenGL), RTX 3060 6 GB, GPT-6.3 Astra (pi xhigh) builder, Claude Opus 5.5 (claudeAgent xhigh) fresh blind judge across Rounds 11-14.",
+      "question": "Can transplanting verified champion PBR datablocks + frequency-split tiling tangent NormalMaps (1-5mm grain) alongside macro 16-bit displacement + broad low-pass EEVEE wetness (above 0.50 SSR cutoff) fuse wide breathable scale with 1:1 photographic crispness in both Cycles and EEVEE?",
+      "winner": "champion_fusion_v6_freq_split",
+      "routing_rule": "Never rewrite verified champion PBR stacks from scratch on layout rebuilds; append proven hero PBR datablocks, frequency-split tiling tangent NormalMaps onto BSDF.Normal alongside macro 16-bit displacement, keep EEVEE non-pool damp roughness >=0.58 with broad low-pass wet masks (avoiding 0.50 SSR veins), and gate sky-excluded full-res crispness against both ref and all-time champion.",
+      "comparison_summary": "Clean-Slate v6 beat all-time crispness champion v8 across 4/5 pillars in fresh Blind Round 14 (0 blocking defects, READY TO SHIP, 7.0/6.5 UE5 realism), hitting 95% of v8 sky-excluded sharpness (shutter +38% sharper), 0 EEVEE puddle-rim veins, 94.7% EEVEE sharpness retention, and dead-neutral shadows (R-B -0.02/-0.07) on a 12-14m breathable rooftop with full semi-gantry crane.",
+      "tags": [
+        "blender-5.3",
+        "frequency-split-normal",
+        "eevee-ssr-cliff",
+        "champion-preservation",
+        "crispness-lock",
+        "dual-output"
+      ],
+      "arms": [
+        {
+          "arm_id": "champion_fusion_v6_freq_split",
+          "label": "Clean-Slate v6 (Champion PBR Transplant + Frequency-Split NormalMap + Broad Low-Pass EEVEE)",
+          "role": "winner",
+          "metrics": {
+            "blind_r14_pillars_won": 4,
+            "blind_r14_blocking_defects": 0,
+            "blind_r14_cycles_ue5_score": 7.0,
+            "blind_r14_eevee_ue5_score": 6.5,
+            "sky_excluded_sobel_ratio_vs_v8": 0.95,
+            "eevee_sharpness_retention_pct": 94.7,
+            "eevee_subbox_vein_lines": 0,
+            "shadow_r_minus_b_cycles": -0.02,
+            "shadow_r_minus_b_eevee": -0.07,
+            "cycles_eevee_whole_mae": 13.6,
+            "cycles_eevee_deck_mae": 14.7,
+            "ocio_lut_max_err": 0.0
+          },
+          "summary": "Unites expansive breathable rooftop scale, complete engineered semi-gantry crane + flush wall pilasters, backlit cloth, and 1:1 photographic crispness across both Cycles and real-time EEVEE.",
+          "failure_boundaries": [
+            "Whole-deck 2048px 16-bit displacement (~14 mm/texel) looks waxy unless paired with a distinct tiling tangent NormalMap on BSDF.Normal.",
+            "EEVEE Next screen-space raytracing has a ~0.50 roughness cutoff: narrow damp capillary streaks crossing 0.50 create bright tan puddle-rim veins unless EEVEE non-pool damp roughness stays >=0.58 and Coat uses a low-pass broad wetness mask.",
+            "On 6 GB VRAM GPUs at 1080p with max_subdivisions>=10, enable use_auto_tile=True (tile_size=512) + dicing_rate=1.25 to prevent OptiX CUDA illegal-address OOMs."
+          ],
+          "artifacts": [
+            "slice-lab/clean-slate-v2/v6_delivery/final_clean_v6_cycles.png",
+            "slice-lab/clean-slate-v2/v6_delivery/final_clean_v6_eevee.png",
+            "slice-lab/clean-slate-v2/v6_delivery/final_clean_v6_alt.png",
+            "slice-lab/clean-slate-v2/v6_delivery/final_clean_v6_crops.png",
+            "slice-lab/clean-slate-v2/v6_delivery/roi_v6_eevee_vein_fix.png",
+            "slice-lab/Compare.html"
+          ]
+        },
+        {
+          "arm_id": "legacy_v8_cramped_champion",
+          "label": "Legacy Final v8 (Cramped 5-6m Corridor Champion)",
+          "role": "baseline",
+          "metrics": {
+            "blind_r14_pillars_won": 1,
+            "blind_r14_cycles_ue5_score": 7.5,
+            "blind_r14_eevee_ue5_score": 7.0,
+            "eevee_subbox_vein_lines": 2,
+            "deck_glints_cycles": 26.8,
+            "deck_glints_eevee": 36.4
+          },
+          "summary": "Marginally crisper close-up surfaces (+5% sky-excluded Sobel), but failed spatial openness (narrow corridor), crane engineering (brackets bolted on brick, no cab/lattice/bogies), missing fence cloth, and Cycles/EEVEE glint artifacts.",
+          "failure_boundaries": [
+            "Iterative patching on a flawed 6m layout cannot recover expansive scale without a Stage-0 gated rebuild; conversely, clean-slate rewrites lose crispness unless champion PBR stacks are explicitly transplanted."
+          ],
+          "artifacts": [
+            "slice-lab/step-lab/final_v8/final_v8_cycles.png",
+            "slice-lab/step-lab/final_v8/final_v8_eevee.png"
+          ]
+        }
+      ]
+    },
+    {
       "probe_id": "probe_2026_12_cinematography_lightgroup_relight",
       "title": "Cinematography Key-to-Fill Overhaul & Sub-Second Multi-Lightgroup Relighting (v8 vs v7)",
       "domain": "3d-lighting-lookdev",

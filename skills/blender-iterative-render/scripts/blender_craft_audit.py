@@ -845,7 +845,13 @@ def _run_blender_worker(args: argparse.Namespace) -> int:
             deck_slice = (slice(int(0.72 * h_g), h_g), slice(int(0.18 * w_g), int(0.84 * w_g)))
             deck_mag = float(mag[deck_slice].mean())
             deck_lrms = float(lrms_map[deck_slice].mean())
-            return {"grad": round(float(mag.mean()), 2), "lrms": round(float(lrms_map.mean()), 2), "wall_grad": round(wall_mag, 2), "deck_grad": round(deck_mag, 2), "deck_lrms": round(deck_lrms, 2)}
+            # Sky-excluded non-sky surface Sobel (prevents wide breathable open sky from diluting surface sharpness vs cramped corridors!)
+            sky_mask = np.zeros((h_g, w_g), dtype=bool)
+            sky_mask[: int(0.58 * h_g), :] = (g[: int(0.58 * h_g), :] > 125.0) & (lrms_map[: int(0.58 * h_g), :] < 6.0)
+            nonsky = ~sky_mask
+            ns_grad = float(mag[nonsky].mean()) if nonsky.any() else float(mag.mean())
+            ns_lrms = float(lrms_map[nonsky].mean()) if nonsky.any() else float(lrms_map.mean())
+            return {"grad": round(ns_grad, 2), "lrms": round(ns_lrms, 2), "whole_grad": round(float(mag.mean()), 2), "wall_grad": round(wall_mag, 2), "deck_grad": round(deck_mag, 2), "deck_lrms": round(deck_lrms, 2), "sky_pct": round(100.0 * float(sky_mask.mean()), 1)}
 
         ref_g = _load_srgb_luma(args.ref) if (args.ref and Path(args.ref).is_file()) else None
         match_hw = (ref_g.shape[0], ref_g.shape[1]) if ref_g is not None else None

@@ -12,6 +12,7 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 | 3d-asset-synthesis | `probe_2026_12_3d_multiview_pbr_synth` | 2026-12-18 | 90d | ChatGPT Images / GPT Images 2.5 | Default to ChatGPT Images / GPT Images 2.5 (via signed-in T3 side browser) for 3D multi-view references and gritty orthographic PBR plates; fall back to Nano Banana 3 only when user-approved or ChatGPT is unavailable/gated. |
 | 3d-gaussian-splatting | `probe_2026_12_3dgs_mesh_hybrid_and_multiview` | 2026-12-18 | 60d | @sparkjsdev/spark 2.4.0 + .spz Mesh+3DGS Hybrid | Use @sparkjsdev/spark (>=2.4.0) with .spz compression for Three.js Mesh+3DGS hybrids (ideal for distant skylines/backdrops with PBR foreground meshes); set HF_TOKEN before calling zero-a10g Spaces (HunyuanWorld-Mirror, Depth-Anything-3, VGGT-Omega, FLUX.2-klein-relight-brush, LBM_relighting), or use apple/ml-sharp and IC-Light v1 locally on 6 GB VRAM. |
 | web-3d-rendering | `probe_2026_12_browser_3d_webgl2_architecture` | 2026-12-18 | 90d | v3 Tiling UV0 2K PBR + UV2 Cycles GI + Planar HDR | Export complex architectural/industrial WebGL2 scenes using tiling 2K UV0 PBR + 8x anisotropy + baked UV2 Cycles GI lightmaps + half-res HDR planar wet reflections; never collapse multi-meter architecture into unique 128-512 px Smart-UV bakes. |
+| 3d-craft-workflow | `probe_2026_12_champion_fusion_v6_frequency_split_crispness` | 2026-12-19 | 90d | Clean-Slate v6 (Champion PBR Transplant + Frequency-Split NormalMap + Broad Low-Pass EEVEE) | Never rewrite verified champion PBR stacks from scratch on layout rebuilds; append proven hero PBR datablocks, frequency-split tiling tangent NormalMaps onto BSDF.Normal alongside macro 16-bit displacement, keep EEVEE non-pool damp roughness >=0.58 with broad low-pass wet masks (avoiding 0.50 SSR veins), and gate sky-excluded full-res crispness against both ref and all-time champion. |
 | 3d-lighting-lookdev | `probe_2026_12_cinematography_lightgroup_relight` | 2026-12-18 | 90d | lever8 Physical Dusk Key-to-Fill + 6 Cycles Lightgroups | Eliminate broad studio fill area lights in outdoor scenes; drive shadows from sky dome + tight-angle sun (<=1 deg) + inverse-square practicals assigned to Cycles Lightgroups so 50+ lighting balances evaluate in <0.4s with zero re-renders. |
 | color-grading-optics | `probe_2026_12_color_grade_restraint` | 2026-12-18 | 90d | final_v7 Neutral --no-warm-shift + GPT-2.5 PBR | Fix material albedos and scene lighting ratio first, then finish with neutral --no-warm-shift tone/optics (calibration.split = 0); never mask pale or mismatched assets with global shadow warm-split band-aids. |
 | 3d-craft-workflow | `probe_2026_12_council_forge_v4_porous_wet_craft_gate` | 2026-12-19 | 90d | Clean-Slate v4 (Response-Based Craft Gate + Dual Cycles/EEVEE Porous Wet Shader + Lesson Compiler) | Use blender_wet_surface.py (16-bit depression-fill hydrology + Blender 5.3 native Adaptive Subdivision + dual target='CYCLES'/'EEVEE' Toksvig AA outputs) and gate every slice with blender_craft_audit.py --strict --render <cycles> --eevee-render <eevee> + blender_scale_audit.py --strict; compile every escaped blind-judge blocker back into priors.json/gates before re-forging. |
@@ -105,6 +106,35 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 - `slice-lab/step-lab/lever7_web_export/bay04_web_v2/scene.glb`
 - `slice-lab/step-lab/lever7_web_export/bay04_web_v2_webgl2.png`
 - `slice-lab/step-lab/lever7_web_export/bay04_web_v2_alt_webgl2.png`
+
+### Champion-Preserving Fusion + Frequency-Split Micro-Normal + Broad-Wet EEVEE (v6) vs Clean-Slate Rewrite (v4) & Cramped Legacy Champion (v8) (`probe_2026_12_champion_fusion_v6_frequency_split_crispness`)
+
+- **Domain:** `3d-craft-workflow` | **Measured:** `2026-12-19` | **TTL:** `90` days
+- **Environment:** Blender 5.3.0 (Cycles OptiX + EEVEE Next OpenGL), RTX 3060 6 GB, GPT-6.3 Astra (pi xhigh) builder, Claude Opus 5.5 (claudeAgent xhigh) fresh blind judge across Rounds 11-14.
+- **Question:** Can transplanting verified champion PBR datablocks + frequency-split tiling tangent NormalMaps (1-5mm grain) alongside macro 16-bit displacement + broad low-pass EEVEE wetness (above 0.50 SSR cutoff) fuse wide breathable scale with 1:1 photographic crispness in both Cycles and EEVEE?
+- **Routing Rule:** Never rewrite verified champion PBR stacks from scratch on layout rebuilds; append proven hero PBR datablocks, frequency-split tiling tangent NormalMaps onto BSDF.Normal alongside macro 16-bit displacement, keep EEVEE non-pool damp roughness >=0.58 with broad low-pass wet masks (avoiding 0.50 SSR veins), and gate sky-excluded full-res crispness against both ref and all-time champion.
+- **Measured Verdict:** Clean-Slate v6 beat all-time crispness champion v8 across 4/5 pillars in fresh Blind Round 14 (0 blocking defects, READY TO SHIP, 7.0/6.5 UE5 realism), hitting 95% of v8 sky-excluded sharpness (shutter +38% sharper), 0 EEVEE puddle-rim veins, 94.7% EEVEE sharpness retention, and dead-neutral shadows (R-B -0.02/-0.07) on a 12-14m breathable rooftop with full semi-gantry crane.
+
+| Arm | Role | Key Measured Metrics | Summary |
+| --- | --- | --- | --- |
+| Clean-Slate v6 (Champion PBR Transplant + Frequency-Split NormalMap + Broad Low-Pass EEVEE) | **winner** | `blind_r14_pillars_won=4`, `blind_r14_blocking_defects=0`, `blind_r14_cycles_ue5_score=7`, `blind_r14_eevee_ue5_score=6.5`, `sky_excluded_sobel_ratio_vs_v8=0.95`, `eevee_sharpness_retention_pct=94.7`, `eevee_subbox_vein_lines=0`, `shadow_r_minus_b_cycles=-0.02`, `shadow_r_minus_b_eevee=-0.07`, `cycles_eevee_whole_mae=13.6`, `cycles_eevee_deck_mae=14.7`, `ocio_lut_max_err=0` | Unites expansive breathable rooftop scale, complete engineered semi-gantry crane + flush wall pilasters, backlit cloth, and 1:1 photographic crispness across both Cycles and real-time EEVEE. |
+| Legacy Final v8 (Cramped 5-6m Corridor Champion) | baseline | `blind_r14_pillars_won=1`, `blind_r14_cycles_ue5_score=7.5`, `blind_r14_eevee_ue5_score=7`, `eevee_subbox_vein_lines=2`, `deck_glints_cycles=26.8`, `deck_glints_eevee=36.4` | Marginally crisper close-up surfaces (+5% sky-excluded Sobel), but failed spatial openness (narrow corridor), crane engineering (brackets bolted on brick, no cab/lattice/bogies), missing fence cloth, and Cycles/EEVEE glint artifacts. |
+
+**Failure Boundaries:**
+- **Clean-Slate v6 (Champion PBR Transplant + Frequency-Split NormalMap + Broad Low-Pass EEVEE):** Whole-deck 2048px 16-bit displacement (~14 mm/texel) looks waxy unless paired with a distinct tiling tangent NormalMap on BSDF.Normal.
+- **Clean-Slate v6 (Champion PBR Transplant + Frequency-Split NormalMap + Broad Low-Pass EEVEE):** EEVEE Next screen-space raytracing has a ~0.50 roughness cutoff: narrow damp capillary streaks crossing 0.50 create bright tan puddle-rim veins unless EEVEE non-pool damp roughness stays >=0.58 and Coat uses a low-pass broad wetness mask.
+- **Clean-Slate v6 (Champion PBR Transplant + Frequency-Split NormalMap + Broad Low-Pass EEVEE):** On 6 GB VRAM GPUs at 1080p with max_subdivisions>=10, enable use_auto_tile=True (tile_size=512) + dicing_rate=1.25 to prevent OptiX CUDA illegal-address OOMs.
+- **Legacy Final v8 (Cramped 5-6m Corridor Champion):** Iterative patching on a flawed 6m layout cannot recover expansive scale without a Stage-0 gated rebuild; conversely, clean-slate rewrites lose crispness unless champion PBR stacks are explicitly transplanted.
+
+**Verified Artifacts:**
+- `slice-lab/clean-slate-v2/v6_delivery/final_clean_v6_cycles.png`
+- `slice-lab/clean-slate-v2/v6_delivery/final_clean_v6_eevee.png`
+- `slice-lab/clean-slate-v2/v6_delivery/final_clean_v6_alt.png`
+- `slice-lab/clean-slate-v2/v6_delivery/final_clean_v6_crops.png`
+- `slice-lab/clean-slate-v2/v6_delivery/roi_v6_eevee_vein_fix.png`
+- `slice-lab/Compare.html`
+- `slice-lab/step-lab/final_v8/final_v8_cycles.png`
+- `slice-lab/step-lab/final_v8/final_v8_eevee.png`
 
 ### Cinematography Key-to-Fill Overhaul & Sub-Second Multi-Lightgroup Relighting (v8 vs v7) (`probe_2026_12_cinematography_lightgroup_relight`)
 
