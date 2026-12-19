@@ -13,13 +13,14 @@ description: >-
 
 Use this workflow when quality, architecture, or visual/behavioral fidelity actually matters—not for trivial one-step edits.
 
-## 1. Expert Inversion & Live Capability Grounding (Before Touching Files)
+## 1. Expert Inversion, Two-Authority Split & Live Capability Grounding
 - **Throw out the naive "how":** Keep the user's end outcome, constraints, and invariants, then ask: *how would the #1 domain specialist + #1 AI systems architect solve this from first principles?*
-- **Consult live empirical capabilities, never stale training memory:** Check `references/CAPABILITIES.md` (single-source-of-truth view rendered from `references/capabilities-ledger.json`) before locking model/tool/pipeline architecture. Run a 5-minute A/B probe and log it when an assumption is untested or stale:
+- **Two-Authority Rule:** Concept plates/references own **mood, composition, lighting ratio, and palette**; **Engineering & Physics** own **structural load paths, mechanisms, tolerances, and real-world metric scale**—never let a painterly concept plate override physical feasibility.
+- **Load lean `references/ROUTING.md` by default (never stale training memory or bloated logs):** Check `references/ROUTING.md` first (`<=35` lines auto-rendered from `references/capabilities-ledger.json`), and query full archival metrics in `CAPABILITIES.md` only when needed:
   ```bash
   python -B skills/agent-loop/scripts/capability_probe.py stale-check --fail-on-stale
   python -B skills/agent-loop/scripts/capability_probe.py compare --domain <domain> --format text
-  python -B skills/agent-loop/scripts/capability_probe.py record --entry <probe.json> --render-md skills/agent-loop/references/CAPABILITIES.md
+  python -B skills/agent-loop/scripts/capability_probe.py record --entry <probe.json> --render-md skills/agent-loop/references/CAPABILITIES.md --render-routing skills/agent-loop/references/ROUTING.md
   ```
 - **Keep it lean (anti-bloat rule):** Only add subagents or loops where they unlock a real step-function jump. If one tight loop beats five workers, use one.
 
@@ -27,8 +28,9 @@ Use this workflow when quality, architecture, or visual/behavioral fidelity actu
 - Break large goals into atomic slices that can be built, tested, and verified independently (one shader/prop/subsystem, one API boundary, one core interaction).
 - Delegate via **Expert Inversion**: hand specialists the end outcome, concrete bar, locked invariants, and house rules—explicitly authorizing them to invert weak technical recipes from first principles.
 
-## 3. Concrete Bar + Executable Invariant Gates (`verify_gate.py`)
+## 3. Concrete Bar + Response-Over-Implementation Gates (`verify_gate.py`)
 - **Real bar, never adjectives:** Anchor every slice on an inspectable artifact—reference photo/frame, real UX bar, quantitative latency/accuracy/FPS target, or adversarial test suite—never *"make it polished"*.
+- **Response-Over-Implementation Gate Rule:** Test **observable physical/rendered/runtime responses** (transmittance, glint fragmentation, BVH load path, latency, output parity)—never proxy implementation checkboxes like vertex counts or asset-ID presence—and prove every gate catches **real negative-control mutations**.
 - **Fast check sensors during iteration:** Keep inner-loop checks cheap (minimum feasible resolution/samples, fast real-time/EEVEE or isolated unit/DOM probes) so you iterate 10× faster. Reserve slow full-res passes for final verification.
 - **Physically enforce invariants before declaring "done":** Run a declarative JSON/YAML contract through `scripts/verify_gate.py` (`file_exists`, `file_nonempty`, `sha256_unchanged`, `json_metric`, `regex_present`, `regex_absent`, `command_pass`, `image_sanity`). Non-zero exit blocks completion:
   ```bash
@@ -41,10 +43,11 @@ Use this workflow when quality, architecture, or visual/behavioral fidelity actu
 - **Split Blocking vs. Non-Blocking Nits:** Only objective bugs, regressions, or quoted spec violations trigger another build pass; nits never block approval.
 - **Stop at saturation:** Once `verify_gate.py` passes, `blocking_issues == 0`, and the next pass would yield `< +0.2–0.3` gain, stop and ship.
 
-## 5. Eval-Driven Skill & Prompt Hillclimbing (`skill_eval_runner.py`)
-When changing prompts, skills, or harness routing, prove the change beats baseline on concrete shortcut traps (`references/shortcut-traps.suite.json`) instead of guessing:
-```bash
-python -B skills/agent-loop/scripts/skill_eval_runner.py grade <suite.json> --variant <name> --submission <sub.json> --out <run.json>
-python -B skills/agent-loop/scripts/skill_eval_runner.py compare <baseline_run.json> <candidate_run.json> --fail-on-reject
-```
-Ship only on `PROMOTE` (zero new blockers, zero task regressions, meaningful pass-rate or score gain); keep current version on `HOLD` (saturation band) or `REJECT`.
+## 5. Lesson Compiler & Eval-Driven Skill Hillclimbing (`skill_eval_runner.py`)
+- **Lesson Compiler Rule:** Every blocking failure must compile into a **structured prior (`priors.json`), executable gate check, eval shortcut trap, or targeted critic question**—NEVER free-form prose bloat appended to `SKILL.md`.
+- Prove prompt/skill/routing changes beat baseline on concrete shortcut traps (`references/shortcut-traps.suite.json`) instead of guessing:
+  ```bash
+  python -B skills/agent-loop/scripts/skill_eval_runner.py grade <suite.json> --variant <name> --submission <sub.json> --out <run.json>
+  python -B skills/agent-loop/scripts/skill_eval_runner.py compare <baseline_run.json> <candidate_run.json> --fail-on-reject
+  ```
+  Ship only on `PROMOTE` (zero new blockers, zero task regressions, meaningful pass-rate or score gain); keep current version on `HOLD` (saturation band) or `REJECT`.

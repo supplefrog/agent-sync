@@ -25,6 +25,7 @@ UPCOMING_WARNING_DAYS = 14
 _SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_LEDGER_PATH = (_SCRIPT_DIR.parent / "references" / "capabilities-ledger.json").resolve()
 DEFAULT_MD_PATH = (_SCRIPT_DIR.parent / "references" / "CAPABILITIES.md").resolve()
+DEFAULT_ROUTING_PATH = (_SCRIPT_DIR.parent / "references" / "ROUTING.md").resolve()
 
 
 class LedgerError(ValueError):
@@ -407,6 +408,54 @@ def render_markdown(ledger: dict[str, Any]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _compact_clause(text: str, max_chars: int = 128) -> str:
+    clean = " ".join(text.replace("|", "\\|").split()).strip()
+    if len(clean) <= max_chars:
+        return clean
+    first = clean.split("; ")[0].split(". ")[0].strip()
+    if 20 <= len(first) <= max_chars:
+        return first
+    cut = clean[: max_chars - 1].rsplit(" ", 1)[0].rstrip(" ,;:-(")
+    return (cut if len(cut) >= 16 else clean[: max_chars - 1].rstrip()) + "…"
+
+
+def render_routing_markdown(ledger: dict[str, Any]) -> str:
+    """Render compact <=35-line ROUTING.md table from capabilities-ledger.json."""
+    validate_ledger(ledger)
+    active_probes = [p for p in ledger["probes"] if p.get("status", "active") == "active"]
+    lines: list[str] = [
+        "<!-- AUTO-GENERATED from capabilities-ledger.json via scripts/capability_probe.py --render-routing. DO NOT HAND-EDIT. -->",
+        "",
+        "# Live Capability Routing Table (`agent-loop`)",
+        "",
+        "Default lean routing table. Full benchmarks live in `CAPABILITIES.md` (`capability_probe.py compare --domain <domain> --format text`).",
+        "",
+        "| Domain | Winner | 1-Line Rule | #1 Trap |",
+        "| --- | --- | --- | --- |",
+    ]
+    for probe in active_probes:
+        arms_by_id = {a["arm_id"]: a for a in probe["arms"]}
+        w_arm = arms_by_id[probe["winner"]]
+        trap_src = ""
+        for arm in [w_arm] + [a for a in probe["arms"] if a["arm_id"] != probe["winner"]]:
+            if arm.get("failure_boundaries"):
+                trap_src = str(arm["failure_boundaries"][0])
+                break
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    f"`{_escape_md_cell(probe['domain'])}`",
+                    _compact_clause(w_arm["label"], 46),
+                    _compact_clause(probe["routing_rule"], 115),
+                    _compact_clause(trap_src or "Verify with live probe", 95),
+                ]
+            )
+            + " |"
+        )
+    return "\n".join(lines).rstrip() + "\n"
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -422,6 +471,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--ledger", default=str(DEFAULT_LEDGER_PATH), help="Path to capabilities-ledger.json")
     p_rec.add_argument("--entry", required=True, help="Path to probe JSON file (or '-' for stdin)")
     p_rec.add_argument("--render-md", help="Optional CAPABILITIES.md path to regenerate after recording")
+    p_rec.add_argument("--render-routing", help="Optional compact ROUTING.md path to regenerate after recording")
 
     p_cmp = sub.add_parser("compare", help="Compare arms within one or more recorded probes")
     p_cmp.add_argument("--ledger", default=str(DEFAULT_LEDGER_PATH), help="Path to capabilities-ledger.json")
@@ -430,10 +480,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_cmp.add_argument("--tag", help="Filter probes by tag")
     p_cmp.add_argument("--format", choices=["json", "text"], default="json", help="Output format")
 
-    p_md = sub.add_parser("render-md", help="Render CAPABILITIES.md from capabilities-ledger.json")
+    p_md = sub.add_parser("render-md", help="Render CAPABILITIES.md (and optional compact ROUTING.md) from capabilities-ledger.json")
     p_md.add_argument("--ledger", default=str(DEFAULT_LEDGER_PATH), help="Path to capabilities-ledger.json")
     p_md.add_argument("--out", default=str(DEFAULT_MD_PATH), help="Output CAPABILITIES.md path")
-    p_md.add_argument("--check", action="store_true", help="Verify --out matches rendered ledger without writing")
+    p_md.add_argument("--render-routing", help="Optional compact ROUTING.md path to render/check alongside CAPABILITIES.md")
+    p_md.add_argument("--check", action="store_true", help="Verify outputs match rendered ledger without writing")
 
     p_stale = sub.add_parser("stale-check", help="Check whether any active capability probes exceed TTL")
     p_stale.add_argument("--ledger", default=str(DEFAULT_LEDGER_PATH), help="Path to capabilities-ledger.json")
@@ -483,11 +534,17 @@ def main(argv: list[str] | None = None) -> int:
             updated, action = record_probe(ledger, probe)
             save_ledger(updated, ledger_path)
             md_written = None
+            routing_written = None
             if args.render_md:
                 md_path = Path(args.render_md)
                 md_path.parent.mkdir(parents=True, exist_ok=True)
                 md_path.write_text(render_markdown(updated), encoding="utf-8")
                 md_written = str(md_path.resolve())
+            if args.render_routing:
+                rt_path = Path(args.render_routing)
+                rt_path.parent.mkdir(parents=True, exist_ok=True)
+                rt_path.write_text(render_routing_markdown(updated), encoding="utf-8")
+                routing_written = str(rt_path.resolve())
             sys.stdout.write(
                 json.dumps(
                     {
@@ -496,6 +553,7 @@ def main(argv: list[str] | None = None) -> int:
                         "ledger": str(ledger_path.resolve()),
                         "total_probes": len(updated["probes"]),
                         "rendered_md": md_written,
+                        "rendered_routing": routing_written,
                     },
                     indent=2,
                 )
@@ -518,32 +576,40 @@ def main(argv: list[str] | None = None) -> int:
             ledger = load_ledger(args.ledger)
             md = render_markdown(ledger)
             out_path = Path(args.out)
+            rt_md = render_routing_markdown(ledger) if args.render_routing else None
+            rt_path = Path(args.render_routing) if args.render_routing else None
             if args.check:
-                if not out_path.is_file():
-                    sys.stderr.write(json.dumps({"in_sync": False, "reason": f"Missing {out_path}"}) + "\n")
-                    return 1
-                existing = out_path.read_text(encoding="utf-8")
-                if existing != md:
-                    sys.stderr.write(
-                        json.dumps({"in_sync": False, "reason": f"{out_path} is out of sync with {args.ledger}"})
-                        + "\n"
-                    )
-                    return 1
-                sys.stdout.write(json.dumps({"in_sync": True, "path": str(out_path.resolve())}, indent=2) + "\n")
+                checks_to_verify = [(out_path, md)]
+                if rt_path is not None and rt_md is not None:
+                    checks_to_verify.append((rt_path, rt_md))
+                for target_p, expected_txt in checks_to_verify:
+                    if not target_p.is_file():
+                        sys.stderr.write(json.dumps({"in_sync": False, "reason": f"Missing {target_p}"}) + "\n")
+                        return 1
+                    if target_p.read_text(encoding="utf-8") != expected_txt:
+                        sys.stderr.write(
+                            json.dumps({"in_sync": False, "reason": f"{target_p} is out of sync with {args.ledger}"})
+                            + "\n"
+                        )
+                        return 1
+                payload: dict[str, Any] = {"in_sync": True, "path": str(out_path.resolve())}
+                if rt_path is not None:
+                    payload["routing_path"] = str(rt_path.resolve())
+                sys.stdout.write(json.dumps(payload, indent=2) + "\n")
                 return 0
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(md, encoding="utf-8")
-            sys.stdout.write(
-                json.dumps(
-                    {
-                        "rendered": str(out_path.resolve()),
-                        "probes": len(ledger["probes"]),
-                        "bytes": len(md.encode("utf-8")),
-                    },
-                    indent=2,
-                )
-                + "\n"
-            )
+            result: dict[str, Any] = {
+                "rendered": str(out_path.resolve()),
+                "probes": len(ledger["probes"]),
+                "bytes": len(md.encode("utf-8")),
+            }
+            if rt_path is not None and rt_md is not None:
+                rt_path.parent.mkdir(parents=True, exist_ok=True)
+                rt_path.write_text(rt_md, encoding="utf-8")
+                result["rendered_routing"] = str(rt_path.resolve())
+                result["routing_lines"] = len(rt_md.splitlines())
+            sys.stdout.write(json.dumps(result, indent=2) + "\n")
             return 0
 
         if args.cmd == "stale-check":

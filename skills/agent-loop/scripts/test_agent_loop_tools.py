@@ -625,10 +625,16 @@ class CapabilityProbeTests(unittest.TestCase):
             str(REFS_DIR / "capabilities-ledger.json"),
             "--out",
             str(REFS_DIR / "CAPABILITIES.md"),
+            "--render-routing",
+            str(REFS_DIR / "ROUTING.md"),
             "--check",
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertTrue(json.loads(proc.stdout)["in_sync"])
+        out = json.loads(proc.stdout)
+        self.assertTrue(out["in_sync"])
+        routing_lines = (REFS_DIR / "ROUTING.md").read_text(encoding="utf-8").splitlines()
+        self.assertLessEqual(len(routing_lines), 35)
+        self.assertIn("| Domain | Winner | 1-Line Rule | #1 Trap |", routing_lines)
 
     def test_record_compare_render_and_stale_check_lifecycle(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
