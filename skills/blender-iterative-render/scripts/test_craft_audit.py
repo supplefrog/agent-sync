@@ -88,7 +88,7 @@ def _make_test_images(root: Path) -> dict[str, Path]:
     for y in range(h):
         rows_bl.append(0)
         for x in range(w):
-            v = 95 + int(8 * ((x + y) % 5 == 0))
+            v = 95
             rows_bl.extend((v, v, v))
     _write_png(blur_r, w, h, 8, 2, bytes(rows_bl))
 

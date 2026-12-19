@@ -795,31 +795,40 @@ def _run_blender_worker(args: argparse.Namespace) -> int:
                 lbl = ", ".join(b["object"] for b in bare[:3]) + (f" (+{len(bare)-3} more)" if len(bare) > 3 else "")
                 _block(failures, "skyline", lbl, f"{len(bare)}/{len(sky_vis)} visible buildings are bare boxes (<{sp['min_bare_box_tris']} tris, {bare[0]['tex_px']}px tex)", f">={sp['min_bare_box_tris']} tris + mullions OR >={sp['min_facade_tex_px']}px tex OR .spz", "replace bare boxes with textured/articulated mid-rise donors or .spz 3DGS skyline")
 
-    # 7. CRISPNESS / MICRO-CONTRAST REGRESSION LOCK (vs --ref and/or --champion-render)
+    # 7. CRISPNESS / MICRO-CONTRAST & EEVEE SHARPNESS/RIDGE LOCK (full native matched resolution!)
     if "crispness" in checks and args.render and Path(args.render).is_file() and ((args.ref and Path(args.ref).is_file()) or (args.champion_render and Path(args.champion_render).is_file())):
         crp = priors.get("crispness", {})
 
-        def _load_srgb_luma(img_path: str, tw: int = 960, th: int = 540) -> Any:
+        def _bilinear_resize(arr2d: Any, th: int, tw: int) -> Any:
+            h0, w0 = arr2d.shape
+            if (h0, w0) == (th, tw):
+                return arr2d
+            y = np.linspace(0.0, h0 - 1.0, th, dtype=np.float32)
+            x = np.linspace(0.0, w0 - 1.0, tw, dtype=np.float32)
+            y0, x0 = np.floor(y).astype(np.int32), np.floor(x).astype(np.int32)
+            y1, x1 = np.minimum(y0 + 1, h0 - 1), np.minimum(x0 + 1, w0 - 1)
+            wy, wx = (y - y0)[:, None], (x - x0)[None, :]
+            return ((1.0 - wy) * ((1.0 - wx) * arr2d[y0[:, None], x0[None, :]] + wx * arr2d[y0[:, None], x1[None, :]]) +
+                    wy * ((1.0 - wx) * arr2d[y1[:, None], x0[None, :]] + wx * arr2d[y1[:, None], x1[None, :]])).astype(np.float32)
+
+        def _load_srgb_luma(img_path: str, target_hw: tuple[int, int] | None = None) -> Any:
             im_c = bpy.data.images.load(str(Path(img_path).resolve()), check_existing=False)
             wi, hi = im_c.size[0], im_c.size[1]
             raw = np.empty(wi * hi * 4, dtype=np.float32)
             im_c.pixels.foreach_get(raw)
             bpy.data.images.remove(im_c)
             rgb = np.clip(raw.reshape((hi, wi, 4))[::-1, :, :3], 0.0, 1.0)
-            # Encode linear Blender buffer back to display sRGB [0..255] so Sobel/RMS match display contrast
             srgb = np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * np.power(np.maximum(rgb, 1e-8), 1.0 / 2.4) - 0.055)
-            ys = np.linspace(0, hi - 1, th).astype(np.int32)
-            xs = np.linspace(0, wi - 1, tw).astype(np.int32)
-            s = np.clip(srgb[np.ix_(ys, xs)], 0.0, 1.0)
-            return (255.0 * (0.2126 * s[:, :, 0] + 0.7152 * s[:, :, 1] + 0.0722 * s[:, :, 2])).astype(np.float32)
+            luma = (255.0 * (0.2126 * srgb[:, :, 0] + 0.7152 * srgb[:, :, 1] + 0.0722 * srgb[:, :, 2])).astype(np.float32)
+            return _bilinear_resize(luma, target_hw[0], target_hw[1]) if target_hw else luma
 
         def _crisp_stats(g: Any) -> dict[str, float]:
             p = np.pad(g, 1, mode="edge")
-            gx = (-p[:-2, :-2] + p[:-2, 2:] - 2.0 * p[1:-1, :-2] + 2.0 * p[1:-1, 2:] - p[2:, :-2] + p[2:, 2:])
-            gy = (-p[:-2, :-2] - 2.0 * p[:-2, 1:-1] - p[:-2, 2:] + p[2:, :-2] + 2.0 * p[2:, 1:-1] + p[2:, 2:])
+            gx = (-p[:-2, :-2] + p[:-2, 2:] - 2.0 * p[1:-1, :-2] + 2.0 * p[1:-1, 2:] - p[2:, :-2] + p[2:, 2:]) / 4.0
+            gy = (-p[:-2, :-2] - 2.0 * p[:-2, 1:-1] - p[:-2, 2:] + p[2:, :-2] + 2.0 * p[2:, 1:-1] + p[2:, 2:]) / 4.0
             mag = np.hypot(gx, gy)
-            # Local RMS micro-contrast via 9x9 separable box filter (~15px equivalent at 1080p)
-            r = 4
+            # 7x7 local RMS micro-contrast at matched full native resolution (matches 1:1 visual audit!)
+            r = 3
             pg = np.pad(g, r, mode="edge")
             cs = np.cumsum(np.pad(pg, ((1, 0), (0, 0)), mode="constant"), axis=0)
             v_mean = (cs[2 * r + 1 :, :] - cs[: -2 * r - 1, :]) / (2 * r + 1)
@@ -830,31 +839,64 @@ def _run_blender_worker(args: argparse.Namespace) -> int:
             v_sq = (csq[2 * r + 1 :, :] - csq[: -2 * r - 1, :]) / (2 * r + 1)
             csq2 = np.cumsum(np.pad(v_sq, ((0, 0), (1, 0)), mode="constant"), axis=1)
             mu2 = (csq2[:, 2 * r + 1 :] - csq2[:, : -2 * r - 1]) / (2 * r + 1)
-            lrms = float(np.sqrt(np.maximum(0.0, mu2 - mu * mu)).mean())
+            lrms_map = np.sqrt(np.maximum(0.0, mu2 - mu * mu))
             h_g, w_g = g.shape
             wall_mag = float(mag[int(0.14 * h_g) : int(0.79 * h_g), : int(0.30 * w_g)].mean())
-            deck_mag = float(mag[int(0.60 * h_g) :, :].mean())
-            return {"grad": round(float(mag.mean()), 2), "lrms": round(lrms, 2), "wall_grad": round(wall_mag, 2), "deck_grad": round(deck_mag, 2)}
+            deck_slice = (slice(int(0.72 * h_g), h_g), slice(int(0.18 * w_g), int(0.84 * w_g)))
+            deck_mag = float(mag[deck_slice].mean())
+            deck_lrms = float(lrms_map[deck_slice].mean())
+            return {"grad": round(float(mag.mean()), 2), "lrms": round(float(lrms_map.mean()), 2), "wall_grad": round(wall_mag, 2), "deck_grad": round(deck_mag, 2), "deck_lrms": round(deck_lrms, 2)}
 
-        cur_s = _crisp_stats(_load_srgb_luma(args.render))
-        c_rep: dict[str, Any] = {"render": cur_s}
-        if args.ref and Path(args.ref).is_file():
-            ref_s = _crisp_stats(_load_srgb_luma(args.ref))
+        ref_g = _load_srgb_luma(args.ref) if (args.ref and Path(args.ref).is_file()) else None
+        match_hw = (ref_g.shape[0], ref_g.shape[1]) if ref_g is not None else None
+        cur_g = _load_srgb_luma(args.render, target_hw=match_hw)
+        if match_hw is None:
+            match_hw = (cur_g.shape[0], cur_g.shape[1])
+        cur_s = _crisp_stats(cur_g)
+        c_rep: dict[str, Any] = {"matched_hw": list(match_hw), "render": cur_s}
+        if ref_g is not None:
+            ref_s = _crisp_stats(ref_g)
             c_rep["ref"] = ref_s
             c_rep["ratios_vs_ref"] = {k: round(cur_s[k] / max(ref_s[k], 1e-6), 3) for k in cur_s}
-            for k, pkey in (("grad", "min_grad_ratio_vs_ref"), ("lrms", "min_lrms_ratio_vs_ref"), ("wall_grad", "min_wall_grad_ratio_vs_ref"), ("deck_grad", "min_deck_grad_ratio_vs_ref")):
+            for k, pkey in (("grad", "min_grad_ratio_vs_ref"), ("lrms", "min_lrms_ratio_vs_ref"), ("wall_grad", "min_wall_grad_ratio_vs_ref"), ("deck_grad", "min_deck_grad_ratio_vs_ref"), ("deck_lrms", "min_deck_lrms_ratio_vs_ref")):
                 lim = float(crp.get(pkey, 0.80))
                 rat = cur_s[k] / max(ref_s[k], 1e-6)
                 if rat < lim:
-                    _block(failures, "crispness", Path(args.render).name, f"{k}={cur_s[k]} ({rat:.2f}x ref {ref_s[k]})", f">={lim:.2f}x ref ({lim*ref_s[k]:.1f})", "transplant high-frequency champion PBR textures/displacement and sharpen key-to-fill raking light (cut soft fill wash)")
+                    _block(failures, "crispness", Path(args.render).name, f"{k}={cur_s[k]} ({rat:.2f}x ref {ref_s[k]})", f">={lim:.2f}x ref ({lim*ref_s[k]:.1f})", "wire frequency-split tiling micro NormalMap (G25 normal_gl) onto BSDF.Normal, tighten pixel_filter_width<=1.10, and sharpen raking key light")
         if args.champion_render and Path(args.champion_render).is_file():
-            ch_s = _crisp_stats(_load_srgb_luma(args.champion_render))
+            ch_s = _crisp_stats(_load_srgb_luma(args.champion_render, target_hw=match_hw))
             c_rep["champion"] = ch_s
             rat_c = cur_s["grad"] / max(ch_s["grad"], 1e-6)
+            rat_dc = cur_s["deck_grad"] / max(ch_s["deck_grad"], 1e-6)
             c_rep["grad_ratio_vs_champion"] = round(rat_c, 3)
-            lim_c = float(crp.get("min_grad_ratio_vs_champion", 0.78))
+            c_rep["deck_grad_ratio_vs_champion"] = round(rat_dc, 3)
+            lim_c = float(crp.get("min_grad_ratio_vs_champion", 0.88))
+            lim_dc = float(crp.get("min_deck_grad_ratio_vs_champion", 0.82))
             if rat_c < lim_c:
-                _block(failures, "crispness", Path(args.render).name, f"grad={cur_s['grad']} ({rat_c:.2f}x champion {ch_s['grad']})", f">={lim_c:.2f}x all-time champion ({lim_c*ch_s['grad']:.1f})", "carry forward verified champion PBR stack & lighting contrast; never regress crispness on layout rewrites")
+                _block(failures, "crispness", Path(args.render).name, f"grad={cur_s['grad']} ({rat_c:.2f}x champion {ch_s['grad']})", f">={lim_c:.2f}x all-time champion ({lim_c*ch_s['grad']:.1f})", "carry forward verified champion PBR micro-normal stack & filter width<=1.10; never regress 1:1 sharpness")
+            if rat_dc < lim_dc:
+                _block(failures, "crispness", Path(args.render).name, f"deck_grad={cur_s['deck_grad']} ({rat_dc:.2f}x champion {ch_s['deck_grad']})", f">={lim_dc:.2f}x all-time champion ({lim_dc*ch_s['deck_grad']:.1f})", "wire tiling high-frequency asphalt NormalMap (1-5mm grain) into BSDF.Normal alongside macro 16-bit displacement")
+        if args.eevee_render and Path(args.eevee_render).is_file():
+            ee_g = _load_srgb_luma(args.eevee_render, target_hw=match_hw)
+            ee_s = _crisp_stats(ee_g)
+            ee_rat = ee_s["grad"] / max(cur_s["grad"], 1e-6)
+            # Detect glowing white EEVEE-only crack-lip worm lines on dark/midtone asphalt (absent in Cycles)
+            h_g, w_g = cur_g.shape
+            ds = (slice(int(0.72 * h_g), h_g), slice(int(0.18 * w_g), int(0.84 * w_g)))
+            d_c, d_e = cur_g[ds], ee_g[ds]
+            pe = np.pad(d_e, 3, mode="edge")
+            cse = np.cumsum(np.pad(pe, ((1, 0), (0, 0)), mode="constant"), axis=0)
+            ve = (cse[7:, :] - cse[:-7, :]) / 7.0
+            cse2 = np.cumsum(np.pad(ve, ((0, 0), (1, 0)), mode="constant"), axis=1)
+            me = (cse2[:, 7:] - cse2[:, :-7]) / 7.0
+            ridge_pct = float(100.0 * np.mean((d_c < 95.0) & ((d_e - me) > 12.0) & ((d_e - d_c) > 20.0)))
+            c_rep["eevee"] = {**ee_s, "grad_ratio_vs_cycles": round(ee_rat, 3), "eevee_bright_ridge_pct": round(ridge_pct, 3)}
+            lim_eg = float(crp.get("min_eevee_grad_ratio_vs_cycles", 0.90))
+            lim_rp = float(crp.get("max_eevee_bright_ridge_pct", 0.80))
+            if ee_rat < lim_eg:
+                _block(failures, "crispness", Path(args.eevee_render).name, f"EEVEE sharpness={ee_s['grad']} ({ee_rat:.2f}x Cycles {cur_s['grad']})", f">={lim_eg:.2f}x Cycles", "use hardware-mipmapped tangent NormalMap on EEVEE BSDF instead of blurred FilterWidth=0.45 Bump")
+            if ridge_pct > lim_rp:
+                _block(failures, "crispness", Path(args.eevee_render).name, f"EEVEE-only bright crack/ridge lines={ridge_pct:.2f}% of deck", f"<={lim_rp:.1f}%", "disable crack-edge seal_ridges & remove crack-height Bump from EEVEE Coat/Substrate Normal")
         metrics["crispness"] = c_rep
 
     report = {

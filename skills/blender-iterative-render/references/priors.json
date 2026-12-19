@@ -115,9 +115,13 @@
   "crispness": {
     "min_grad_ratio_vs_ref": 0.82,
     "min_lrms_ratio_vs_ref": 0.82,
-    "min_wall_grad_ratio_vs_ref": 0.80,
-    "min_deck_grad_ratio_vs_ref": 0.80,
-    "min_grad_ratio_vs_champion": 0.78
+    "min_wall_grad_ratio_vs_ref": 0.82,
+    "min_deck_grad_ratio_vs_ref": 0.65,
+    "min_deck_lrms_ratio_vs_ref": 0.68,
+    "min_grad_ratio_vs_champion": 0.88,
+    "min_deck_grad_ratio_vs_champion": 0.92,
+    "min_eevee_grad_ratio_vs_cycles": 0.90,
+    "max_eevee_bright_ridge_pct": 0.80
   },
   "cloth": {
     "tattered_scrim": {

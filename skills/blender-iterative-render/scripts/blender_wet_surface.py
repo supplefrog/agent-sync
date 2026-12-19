@@ -238,7 +238,7 @@ def bake_hydrology(
     out_dir: str | Path, *, micro_height: str | Path | None = None, size: int = 2048,
     world_size_m: float = 14.0, evap_mm: float = 1.4, wick_mm: float = 35.0,
     seed: int = 42, drains: Sequence[Sequence[float]] = ((0.15, 0.22), (0.88, 0.85)),
-    with_seal_ridges: bool = True,
+    with_seal_ridges: bool = False,
 ) -> dict:
     """Generate aligned 16-bit physical hydrology & height maps + SHA-256 metadata sidecar."""
     out = Path(out_dir)
@@ -348,7 +348,8 @@ def bake_hydrology(
 def wire_porous_wet_asphalt(
     obj, hydrology_dir: str | Path, *, material_name: str = "Porous_Wet_Asphalt",
     albedo_path: str | Path | None = None, roughness_path: str | Path | None = None,
-    tile_repeat: float | None = None, adaptive_pixel_size: float = 1.5, dicing_rate: float = 1.0,
+    normal_path: str | Path | None = None, normal_strength: float = 1.35,
+    tile_repeat: float | None = None, adaptive_pixel_size: float = 1.0, dicing_rate: float = 1.0,
     max_subdivisions: int = 12, offscreen_dicing_scale: float = 4.0, render_levels: int = 4,
     displacement_scale: float = 1.0, ripple_strength: float = 0.08, scene=None,
 ):
@@ -450,8 +451,11 @@ def wire_porous_wet_asphalt(
     base_rough = mix_v(s_tex, r_dry, mix_v(stone_tip, 0.38, 0.64))
     diff_rough = mix_v(s_tex, 0.82, 0.22)
     ior_val = mix_v(f_thin, 1.52, 1.22)
-    coat_w = mix_v(f_thin, math_op("MULTIPLY", 0.32, s_tex), 0.95)
-    coat_r = mix_v(f_deep, mix_v(f_thin, 0.29, 0.125), 0.035)
+    # Distinct dry vs wet contrast: Coat Weight strictly 0.0 on dry oxidized asphalt (s < 0.14)
+    # so dry stone never reads as a continuous waxy lacquer film; wet sheen strictly inside dark tarry splotches & pools.
+    s_coat = map_r(s_tex, 0.14, 0.72, 0.0, 1.0, "SMOOTHSTEP")
+    coat_w = mix_v(f_thin, math_op("MULTIPLY", 0.34, s_coat), 0.92)
+    coat_r = mix_v(f_deep, mix_v(f_thin, 0.30, 0.13), 0.04)
 
     for b in (bsdf, bsdf_e):
         feed(b.inputs["Base Color"], base_col)
@@ -464,6 +468,17 @@ def wire_porous_wet_asphalt(
     feed(bsdf.inputs["Roughness"], base_rough)
     feed(bsdf.inputs["Coat Roughness"], coat_r)
 
+    # Frequency-split micro-normal: tiling tangent-space Normal Map (1-6 mm aggregate grain, distinct from
+    # macro 16-bit displacement height_16bit.png) delivers native 1:1 mineral crispness in BOTH Cycles & mipmapped EEVEE!
+    n_micro_c = None
+    n_micro_e = None
+    if normal_path is not None and Path(normal_path).is_file():
+        n_tex = load_tex(Path(normal_path), uv_tile, non_color=True, cubic=False, extend=False)
+        n_str_dry = math_op("MULTIPLY", float(normal_strength), math_op("SUBTRACT", 1.0, math_op("MULTIPLY", f_deep, 0.65), clamp=True))
+        n_micro_c = add("ShaderNodeNormalMap", {"Strength": n_str_dry, "Color": n_tex}, label="Micro Aggregate Normal").outputs["Normal"]
+        feed(bsdf.inputs["Normal"], n_micro_c)
+        n_micro_e = add("ShaderNodeNormalMap", {"Strength": math_op("MULTIPLY", n_str_dry, 0.95), "Color": n_tex}, label="EEVEE Micro Aggregate Normal").outputs["Normal"]
+
     # Coat Normal: conformal over micro-smoothed aggregate on damp splotches, flat horizontal in pools + micro-ripple
     n_up = add("ShaderNodeVectorTransform", {"Vector": (0.0, 0.0, 1.0)}, vector_type="NORMAL", convert_from="OBJECT", convert_to="WORLD").outputs["Vector"]
     coat_span = max(1e-5, float(meta["coat_height_max_m"]) - float(meta["coat_height_min_m"])) * float(displacement_scale)
@@ -472,23 +487,26 @@ def wire_porous_wet_asphalt(
     b_rip = add("ShaderNodeBump", {"Strength": math_op("MULTIPLY", f_deep, float(ripple_strength)), "Distance": 0.0007, "Height": rip, "Normal": b_coat}, label="Pool Ripple").outputs["Normal"]
     feed(bsdf.inputs["Coat Normal"], b_rip)
 
-    # Cycles Displacement (BSDF.Normal strictly UNCONNECTED to never double-bump!)
+    # Cycles Displacement (macro basins & physical cracks via height_16bit.png; distinct from tiling micro-normal!)
     h_m = map_r(h_tex, 0.0, 1.0, float(meta["height_min_m"]), float(meta["height_max_m"]), clamp=False)
     disp = add("ShaderNodeDisplacement", {"Height": h_m, "Midlevel": 0.0, "Scale": float(displacement_scale)}, space="OBJECT")
     nt.links.new(disp.outputs["Displacement"], out_c.inputs["Displacement"])
 
-    # EEVEE Anti-Aliased Specular & Grazing-Distance Toksvig Path (eliminates subpixel glitter without hurting Cycles)
+    # EEVEE Anti-Aliased Specular Path: uses hardware-mipmapped tangent Normal Map (zero blur, zero crack-lip worm lines!)
+    # plus gentle grazing/distance Toksvig coat broadening (no sharp crack-lip Bump on EEVEE Coat Normal!).
     cam_z = add("ShaderNodeCameraData", label="EEVEE View Depth").outputs["View Z Depth"]
-    dist_aa = map_r(cam_z, 3.0, 18.0, 1.0, 0.22, "SMOOTHSTEP")
-    graze_aa = map_r(add("ShaderNodeLayerWeight", {"Blend": 0.45}, label="EEVEE Grazing Factor").outputs["Facing"], 0.08, 0.48, 0.18, 1.0, "SMOOTHSTEP")
+    dist_aa = map_r(cam_z, 4.0, 22.0, 1.0, 0.40, "SMOOTHSTEP")
+    graze_aa = map_r(add("ShaderNodeLayerWeight", {"Blend": 0.45}, label="EEVEE Grazing Factor").outputs["Facing"], 0.06, 0.42, 0.30, 1.0, "SMOOTHSTEP")
     aa_gain = math_op("MULTIPLY", dist_aa, graze_aa, clamp=True)
     toksvig = math_op("MULTIPLY", math_op("SUBTRACT", 1.0, aa_gain, clamp=True), math_op("SUBTRACT", 1.0, f_deep, clamp=True), clamp=True)
-    feed(bsdf_e.inputs["Roughness"], math_op("ADD", base_rough, math_op("MULTIPLY", toksvig, 0.10), clamp=True))
-    feed(bsdf_e.inputs["Coat Roughness"], math_op("ADD", coat_r, math_op("MULTIPLY", toksvig, 0.18), clamp=True))
-    b_sub_e = add("ShaderNodeBump", {"Strength": math_op("MULTIPLY", aa_gain, 0.26), "Distance": 0.0035, "Filter Width": 0.42, "Height": h_tex}, label="EEVEE Bandlimited Substrate").outputs["Normal"]
-    feed(bsdf_e.inputs["Normal"], b_sub_e)
-    b_coat_e = add("ShaderNodeBump", {"Strength": math_op("MULTIPLY", aa_gain, 0.36), "Distance": min(coat_span, 0.018), "Filter Width": 0.40, "Height": hc_tex, "Normal": n_up}, label="EEVEE AA Coat Surface").outputs["Normal"]
-    b_rip_e = add("ShaderNodeBump", {"Strength": math_op("MULTIPLY", math_op("MULTIPLY", f_deep, float(ripple_strength)), 0.45), "Distance": 0.0005, "Filter Width": 0.35, "Height": rip, "Normal": b_coat_e}, label="EEVEE AA Pool Ripple").outputs["Normal"]
+    feed(bsdf_e.inputs["Roughness"], math_op("ADD", base_rough, math_op("MULTIPLY", toksvig, 0.06), clamp=True))
+    feed(bsdf_e.inputs["Coat Roughness"], math_op("ADD", coat_r, math_op("MULTIPLY", toksvig, 0.12), clamp=True))
+    if n_micro_e is not None:
+        feed(bsdf_e.inputs["Normal"], n_micro_e)
+    else:
+        b_sub_e = add("ShaderNodeBump", {"Strength": math_op("MULTIPLY", aa_gain, 0.20), "Distance": 0.0020, "Filter Width": 0.25, "Height": h_tex}, label="EEVEE Bandlimited Substrate").outputs["Normal"]
+        feed(bsdf_e.inputs["Normal"], b_sub_e)
+    b_rip_e = add("ShaderNodeBump", {"Strength": math_op("MULTIPLY", math_op("MULTIPLY", f_deep, float(ripple_strength)), 0.40), "Distance": 0.0005, "Filter Width": 0.25, "Height": rip, "Normal": n_up}, label="EEVEE AA Pool Ripple").outputs["Normal"]
     feed(bsdf_e.inputs["Coat Normal"], b_rip_e)
 
     if obj.data.materials:
