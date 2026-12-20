@@ -245,5 +245,20 @@ class TestRef2LayoutGeometry(unittest.TestCase):
         self.assertLess(m_flip["depth_rank_corr"], 0.25)
 
 
+class TestPBRHelpers(unittest.TestCase):
+    def test_hdri_shoulder_preserves_midtones_and_compresses_peaks(self):
+        import blender_pbr_helpers
+
+        mid = np.array([[[0.5, 0.8, 1.2]]], dtype=np.float32)
+        out_mid = blender_pbr_helpers.compress_hdri_shoulder(mid, knee=2.3, rolloff=2.4)
+        np.testing.assert_allclose(out_mid, mid, atol=1e-6)
+
+        peak = np.array([[[60.0, 30.0, 15.0]]], dtype=np.float32)
+        out_peak = blender_pbr_helpers.compress_hdri_shoulder(peak, knee=2.3, rolloff=2.4)
+        self.assertLess(float(out_peak.max()), 20.0)
+        # Hue ratio R:G:B remains strictly preserved under scalar luma rolloff
+        np.testing.assert_allclose(out_peak[0, 0] / out_peak[0, 0, 2], np.array([4.0, 2.0, 1.0]), atol=1e-4)
+
+
 if __name__ == "__main__":
     unittest.main()
