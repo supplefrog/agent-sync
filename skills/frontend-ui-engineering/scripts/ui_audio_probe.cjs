@@ -819,8 +819,10 @@ async function main() {
         await page.waitForTimeout(200);
       }
 
-      // 5. Transport / deep mode + release tail
-      const playTransport = actionBtns.find(c => /\b(play|start|seq|loop|chord|arp|strum|inspect|cutaway)\b/i.test(c.label));
+      // 5. Transport / deep mode + release tail (prefer audio transport over visual inspect modes)
+      const playTransport =
+        actionBtns.find(c => /\b(play|start|seq|loop|chord|arp|strum)\b/i.test(c.label)) ||
+        actionBtns.find(c => /\b(inspect|cutaway|deep|mode)\b/i.test(c.label));
       if (playTransport) {
         await page.evaluate(() => window.__audioMark('DEEP'));
         await page.mouse.click(playTransport.x, playTransport.y);
