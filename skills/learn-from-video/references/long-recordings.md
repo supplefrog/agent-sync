@@ -1,6 +1,6 @@
-# Long recordings (>20 min or >attachment cap)
+# Long recordings (full-coverage lessons >20 min or >24 MiB)
 
-Use this workflow when a recording exceeds ~20 minutes, exceeds your harness attachment cap (e.g., `24 MiB` on Antigravity), or requires exhaustive course-level coverage. Replace `S` with this skill’s `scripts` directory and `W` with fresh scratch space outside checked-out repos; delete `W` after delivery.
+Use this workflow for complete lessons or coursebooks when a recording exceeds ~20 minutes or exceeds your harness attachment cap (e.g., `24 MiB` on Antigravity). For a narrow single-topic question on a long recording, skip this full pipeline—locate the passage via [portable-tools.md](portable-tools.md) and inspect only that window. Replace `S` with this skill’s `scripts` directory and `W` with fresh scratch space outside checked-out repos; delete `W` after delivery.
 
 ## 1. Map full `[0, duration]` without dropping quiet Q&As
 
@@ -14,16 +14,16 @@ python S/map_timeline.py SOURCE.mp4 --output W/timeline.json --overlap 12 --capt
 - `--silence-db` defaults to `-48` dB so quiet off-mic audience questions on a static slide are preserved instead of exiled to `skipped_spans`. Pass `--captions` whenever captions exist so captioned speech is never marked silent.
 - Scene detection scans at `1 fps` and motion windows require `>=3.5s` of non-frozen activity; `--skip-scene` leaves silent visuals unexamined. Always inspect any `skipped_span >= 60s` (especially near chapter or recording tails) before treating it as non-instructional.
 
-## 2. Adaptive byte-capped batch slicing
+## 2. Byte-capped batch slicing
 
-Slice the manifest in one command while respecting `24 MiB` attachment ceilings:
+Slice the manifest in one command while respecting `24 MiB` attachment ceilings (default packet cap `23_000_000` bytes / ~21.9 MiB):
 
 ```text
 python S/slice_clip.py SOURCE.mp4 --batch-manifest W/timeline.json --output-dir W/packets --with-keyframes --audio-ext .m4a --max-bytes 23000000 --receipt W/batch.json
 ```
 
-- `slice_clip.py` defaults to `--audio-ext .m4a` (~4–5x smaller than `.wav`) and `--max-bytes 23000000` (~21.9 MiB). If a high-motion `.mp4` packet exceeds the byte limit, re-map with a shorter `--packet-duration` (e.g., `240` or `180` seconds).
-- **Native-video static-slide cost avoidance:** Use the middle tier (`audio_plus_keyframes`: compressed `.m4a` audio + settled keyframes) on static-slide chapters, and force `--audio-only --with-keyframes` on talking-head or Q&A segments where lecturer movement defeats `freezedetect`. If keeping video on low-motion slides, encode compactly (`--fps 2 --crf 30 --mono --audio-bitrate 48k`). Keep full frame rate only for live coding, UI/cursor demos, animations, and embedded clips.
+- `slice_clip.py` defaults to `--audio-ext .m4a` (~4–5x smaller than `.wav`) and `--max-bytes 23000000` (~21.9 MiB). If a high-motion `.mp4` packet is marked `blocked` for exceeding the byte cap, re-slice **only that blocked packet** into shorter halves (or lower `--height`/`--crf`) instead of re-mapping the entire recording.
+- **Native-video static-slide cost avoidance:** Use the middle tier (`audio_plus_keyframes`: compressed `.m4a` audio + settled keyframes) on static-slide chapters. For talking-head or Q&A packets where lecturer movement defeated `freezedetect`, set `"mode": "audio_plus_keyframes"` on those packet entries in `W/timeline.json` before running `--batch-manifest --with-keyframes` (do **not** pass `--audio-only` in a mixed batch, which drops video from every packet). If keeping video on low-motion slides, encode compactly (`--fps 2 --crf 30 --mono --audio-bitrate 48k`). Keep full frame rate only for live coding, UI/cursor demos, animations, and embedded clips.
 - **Deduplicate pictures, never the corresponding speech:** `capture_frames.py` / `--with-keyframes` reuses repeated slides in `slide_timeline` without dropping audio coverage. Check `truncated` in keyframe receipts before assuming visual completeness.
 
 ## 3. Coordinate chapters by time window (no manual coverage ledgers)
@@ -44,5 +44,5 @@ python S/lint_lesson.py W/lesson.md --coverage W/timeline.json --strict
 python S/lint_lesson.py W/ch01.md W/ch02.md --coverage "Day 1=W/day1.json" --coverage "Day 2=W/day2.json" --strict
 ```
 
-- `lint_lesson.py --coverage` merges cited source ranges per recording (crediting only endpoints of overbroad `>10 min` umbrella spans), subtracts verified non-silent/frozen `skipped_spans`, and reports the longest uncovered head, interior, and tail gaps with neighboring manuscript lines.
-- Re-open only the flagged `coverage_gap` windows: either teach the missing content or record verified non-instructional skips (breaks, dead air, music) in an external JSON file passed via `--allow-gaps W/gaps.json` (`[{"start": "00:45:00", "end": "00:52:00", "reason": "coffee break", "source": "Day 1"}]`). Keep gap-disposition files out of learner prose.
+- `lint_lesson.py --coverage` merges cited source ranges per recording (crediting only endpoints of overbroad `>10 min` umbrella spans, padding standalone point stamps by default `±30s`, and flagging gaps `>=120s`), subtracts verified silent-and-frozen `skipped_spans`, and reports the longest uncovered head, interior, and tail gaps with neighboring manuscript lines. Timestamp coverage verifies temporal distribution—not semantic completeness.
+- Re-open only the flagged `coverage_gap` windows: either teach the missing content or record verified non-instructional skips (breaks, dead air, music) in an external JSON file passed via `--allow-gaps W/gaps.json` (`[{"start": "00:45:00", "end": "00:52:00", "reason": "coffee break"}]`; include `"source": "Day 1"` when using multiple `--coverage` specs). Keep gap-disposition files out of learner prose.

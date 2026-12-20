@@ -125,8 +125,12 @@ def parse_vtt(path: Path, *, start=0.0, end=None, source_origin=0.0) -> list[dic
         if not new_words:
             continue
         seconds = round(max(start, cue_start) + source_origin, 6)
+        raw_end = cue_end if cue_end > cue_start else cue_start
+        if end is not None:
+            raw_end = min(end, raw_end)
+        end_seconds = round(max(max(start, cue_start), raw_end) + source_origin, 6)
         content = " ".join(new_words)
-        segment = {"seconds": seconds, "timestamp": stamp(seconds), "text": content}
+        segment = {"seconds": seconds, "end_seconds": end_seconds, "timestamp": stamp(seconds), "text": content}
         if speaker:
             segment["speaker"] = speaker
             segment["text"] = f"{speaker}: {content}"
@@ -161,37 +165,68 @@ def caption_intervals(path: Path, *, start=0.0, end=None, source_origin=0.0) -> 
     return spans
 
 
-def compact_lines(segments, *, gap_threshold: float | None = 30.0, duration: float | None = None):
-    """Group nearby cue starts for reading, preserving words, speaker changes, and long silent gaps."""
+def _cue_end(cue) -> float:
+    return max(float(cue["seconds"]), float(cue.get("end_seconds", cue.get("_end_seconds", cue["seconds"]))))
+
+
+def compact_lines(
+    segments,
+    *,
+    gap_threshold: float | None = 30.0,
+    duration: float | None = None,
+    window_start: float | None = None,
+    window_end: float | None = None,
+):
+    """Group nearby cues for reading, preserving words, speaker changes, and true silent gaps."""
     if gap_threshold is not None and (not math.isfinite(gap_threshold) or gap_threshold <= 0):
         raise ValueError("gap_threshold must be positive")
     if duration is not None and (not math.isfinite(duration) or duration <= 0):
         raise ValueError("duration must be positive")
+    if window_start is not None and (not math.isfinite(window_start) or window_start < 0):
+        raise ValueError("window_start must be finite and nonnegative")
+    if window_end is not None and (not math.isfinite(window_end) or window_end <= 0):
+        raise ValueError("window_end must be finite and positive")
+
+    check_bounds = (window_start is not None) or (window_end is not None) or (duration is not None)
+    eff_start = window_start if window_start is not None else 0.0
+    eff_end = window_end if window_end is not None else duration
+    if eff_end is not None and eff_end < eff_start:
+        raise ValueError("window_end must be greater than or equal to window_start")
+
     if not segments:
-        if duration is not None and gap_threshold is not None and duration >= gap_threshold:
-            yield f"[gap 00:00:00–{stamp(duration)} ({int(round(duration))}s no captions)]"
+        if eff_end is not None and gap_threshold is not None and (eff_end - eff_start) >= gap_threshold:
+            yield f"[gap {stamp(eff_start)}–{stamp(eff_end)} ({int(round(eff_end - eff_start))}s no captions)]"
         return
-    if duration is not None and gap_threshold is not None and segments[0]["seconds"] >= gap_threshold:
-        lead = int(round(segments[0]["seconds"]))
-        yield f"[gap 00:00:00–{segments[0]['timestamp']} ({lead}s no captions)]"
+
+    if check_bounds and gap_threshold is not None:
+        lead = segments[0]["seconds"] - eff_start
+        if lead >= gap_threshold:
+            yield f"[gap {stamp(eff_start)}–{segments[0]['timestamp']} ({int(round(lead))}s no captions)]"
+
     group = []
+    group_max_end = 0.0
     for cue in segments:
-        gap = (cue["seconds"] - group[-1]["seconds"]) if group else 0.0
-        if group and (cue["seconds"] - group[0]["seconds"] >= 30
-                      or gap > 8
-                      or cue.get("speaker") != group[-1].get("speaker")):
-            yield f"[{group[0]['timestamp']}] " + " ".join(item["text"] for item in group)
-            prev_ts = group[-1]["timestamp"]
-            group.clear()
-            if gap_threshold is not None and gap >= gap_threshold:
-                yield f"[gap {prev_ts}–{cue['timestamp']} ({int(round(gap))}s no captions)]"
+        if group:
+            start_gap = cue["seconds"] - group[-1]["seconds"]
+            silent_gap = max(0.0, cue["seconds"] - group_max_end)
+            if (cue["seconds"] - group[0]["seconds"] >= 30
+                    or start_gap > 8
+                    or cue.get("speaker") != group[-1].get("speaker")):
+                yield f"[{group[0]['timestamp']}] " + " ".join(item["text"] for item in group)
+                prev_end = group_max_end
+                group.clear()
+                group_max_end = 0.0
+                if gap_threshold is not None and silent_gap >= gap_threshold:
+                    yield f"[gap {stamp(prev_end)}–{cue['timestamp']} ({int(round(silent_gap))}s no captions)]"
         group.append(cue)
+        group_max_end = max(group_max_end, _cue_end(cue))
+
     if group:
         yield f"[{group[0]['timestamp']}] " + " ".join(item["text"] for item in group)
-        if duration is not None and gap_threshold is not None:
-            tail = duration - group[-1]["seconds"]
+        if eff_end is not None and gap_threshold is not None:
+            tail = eff_end - group_max_end
             if tail >= gap_threshold:
-                yield f"[gap {group[-1]['timestamp']}–{stamp(duration)} ({int(round(tail))}s no captions)]"
+                yield f"[gap {stamp(group_max_end)}–{stamp(eff_end)} ({int(round(tail))}s no captions)]"
 
 
 def expand_context_windows(all_segments, hit_segments, context_seconds: float):
@@ -275,7 +310,8 @@ def main() -> None:
         parser.error(str(exc))
     sys.stdout.reconfigure(encoding="utf-8")
     if args.format == "json":
-        print(json.dumps(segments, ensure_ascii=False, indent=2))
+        public = [{k: v for k, v in seg.items() if k != "end_seconds"} for seg in segments]
+        print(json.dumps(public, ensure_ascii=False, indent=2))
     elif windows is not None:
         for idx, window in enumerate(windows):
             if idx:
@@ -289,7 +325,17 @@ def main() -> None:
                 for segment in window:
                     print(f"[{segment['timestamp']}] {segment['text']}")
     elif args.format == "compact":
-        for line in compact_lines(segments, duration=args.duration):
+        local_end = (
+            min(args.end, args.duration)
+            if (args.end is not None and args.duration is not None)
+            else (args.end if args.end is not None else args.duration)
+        )
+        if local_end is not None and local_end <= args.start:
+            parser.error("Window end/duration must be later than --start")
+        has_window = (args.start > 0) or (args.end is not None) or (args.duration is not None)
+        w_start = (args.start + args.source_origin) if has_window else None
+        w_end = (local_end + args.source_origin) if local_end is not None else None
+        for line in compact_lines(segments, window_start=w_start, window_end=w_end):
             print(line)
     elif args.format == "text":
         print(" ".join(str(segment["text"]) for segment in segments))

@@ -100,7 +100,7 @@ def slice_media(media, output, start, duration, height=720, crf=28,
     is_mpegts = 'mpegts' in src_fmt_name
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    ext = output.suffix.lower() or ('.wav' if audio_only else '.mp4')
+    ext = output.suffix.lower() or (DEFAULT_BATCH_AUDIO_EXT if audio_only else '.mp4')
     if is_mpegts:
         # MPEG-TS resets single-stream PTS to stream.start_time unless -copyts is set; trim on the
         # unified container clock (fmt_start + start .. fmt_start + start + duration) so delayed

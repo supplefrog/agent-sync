@@ -7,7 +7,6 @@ import re
 import subprocess
 import sys
 
-from capture_frames import scene_seconds
 from clean_vtt import caption_intervals
 from media_common import (
     MEDIA_INPUT_OPTIONS,
@@ -53,29 +52,26 @@ def silence_intervals(media, duration, silence_db, min_silence, *,
     return breaks
 
 
-def freeze_intervals(media, video_start, video_end, *, freeze_noise=0.002, freeze_duration=2.0, timeout=180):
-    """Detect visually frozen/static intervals mapped back onto the common container clock."""
-    result = run_media(
-        ['ffmpeg', '-nostdin', '-hide_banner', '-v', 'info', '-nostats', '-xerror',
-         *MEDIA_INPUT_OPTIONS, '-i', str(media), '-map', '0:v:0', '-an', '-sn',
-         '-vf', f'setpts=PTS-STARTPTS,fps=2,scale=min(320\\,iw):-2,freezedetect=n={freeze_noise}:d={freeze_duration}',
-         '-f', 'null', '-'],
-        timeout=timeout,
-        check=True,
-    )
-    frozen = []
-    start = None
-    for edge, value in re.findall(r'\bfreeze_(start|end):\s+([-+\d.eE]+)', result.stderr):
-        second = min(video_end, max(video_start, video_start + float(value)))
-        if edge == 'start':
-            start = second
-        elif start is not None:
-            if second > start:
-                frozen.append(interval(start, second))
-            start = None
-    if start is not None and start < video_end:
-        frozen.append(interval(start, video_end))
-    return frozen
+def subtract_intervals(spans, cutouts, *, min_duration=0.0):
+    """Subtract merged cutouts from spans, retaining only residual fragments >= min_duration."""
+    merged_cutouts = merge_intervals(cutouts)
+    if not merged_cutouts:
+        return [s for s in merge_intervals(spans) if s['duration'] >= min_duration]
+    residuals = []
+    for span in merge_intervals(spans):
+        cursor = span['start']
+        end = span['end']
+        for cut in merged_cutouts:
+            if cut['end'] <= cursor:
+                continue
+            if cut['start'] >= end:
+                break
+            if cut['start'] > cursor and (cut['start'] - cursor) >= min_duration:
+                residuals.append(interval(cursor, cut['start']))
+            cursor = max(cursor, cut['end'])
+        if cursor < end and (end - cursor) >= min_duration:
+            residuals.append(interval(cursor, end))
+    return residuals
 
 
 def complement_intervals(spans, end_limit, *, start_limit=0.0, min_duration=0.0):
@@ -256,14 +252,28 @@ def recommend_packets(active, native_windows, packet_duration, overlap, *,
 
 def analyze_video_activity(media, video_start, video_end, *, scene_threshold=0.30,
                            freeze_noise=0.002, freeze_duration=2.0, timeout=180):
-    """Detect 1 fps scene cuts and 2 fps frozen spans in a single FFmpeg video decode pass."""
+    """Detect 1 fps scene cuts, native-FPS closing-tail cuts, and 2 fps freezes in ONE decode pass."""
     if not math.isfinite(scene_threshold) or not 0 <= scene_threshold <= 1:
         raise ValueError('Scene threshold must be between 0 and 1')
-    filter_graph = (
-        f"[0:v:0]setpts=PTS-STARTPTS,split[s][f];"
-        f"[s]fps=1:round=up,scale=min(320\\,iw):-2,select='gt(scene,{scene_threshold})',settb=AVTB,showinfo,nullsink;"
-        f"[f]fps=2,scale=min(320\\,iw):-2,freezedetect=n={freeze_noise}:d={freeze_duration}[out]"
-    )
+    span = video_end - video_start
+    last_tick = video_start + math.floor(max(0.0, span - 1e-6))
+    need_tail = (video_end - last_tick) > 0.05
+    if need_tail:
+        # Include a 0.25s predecessor before last_tick on the stream-local clock so a cut at/after
+        # last_tick has a prior frame, all inside the same single decode pass (no MPEG-TS re-decode!).
+        tail_local = max(0.0, (last_tick - 0.25) - video_start)
+        filter_graph = (
+            f"[0:v:0]setpts=PTS-STARTPTS,split=3[s][f][t];"
+            f"[s]fps=1:round=up,scale=min(320\\,iw):-2,select='gt(scene,{scene_threshold})',settb=AVTB,showinfo,nullsink;"
+            f"[t]trim=start={tail_local:.6f},scale=min(320\\,iw):-2,select='gt(scene,{scene_threshold})',settb=AVTB,showinfo,nullsink;"
+            f"[f]fps=2,scale=min(320\\,iw):-2,freezedetect=n={freeze_noise}:d={freeze_duration}[out]"
+        )
+    else:
+        filter_graph = (
+            f"[0:v:0]setpts=PTS-STARTPTS,split[s][f];"
+            f"[s]fps=1:round=up,scale=min(320\\,iw):-2,select='gt(scene,{scene_threshold})',settb=AVTB,showinfo,nullsink;"
+            f"[f]fps=2,scale=min(320\\,iw):-2,freezedetect=n={freeze_noise}:d={freeze_duration}[out]"
+        )
     result = run_media(
         ['ffmpeg', '-nostdin', '-hide_banner', '-v', 'info', '-nostats', '-xerror',
          *MEDIA_INPUT_OPTIONS, '-i', str(media), '-an', '-sn',
@@ -271,26 +281,18 @@ def analyze_video_activity(media, video_start, video_end, *, scene_threshold=0.3
         timeout=timeout,
         check=True,
     )
-    raw_scenes = {
+    raw_scenes = sorted({
         round(video_start + int(match) / 1_000_000, 6)
         for match in re.findall(r'showinfo[^\r\n]*\bpts:\s*(-?\d+)', result.stderr)
-    }
-    changes = sorted(sec for sec in raw_scenes if video_start <= sec < video_end)
-
-    # Preserve brief closing slides in the <1s tail past the final 1 fps tick (parity with capture_frames.scene_seconds).
-    span = video_end - video_start
-    last_tick = video_start + math.floor(max(0.0, span - 1e-6))
-    if video_end - last_tick > 0.05:
-        tail_start = max(video_start, last_tick - 0.25)
-        tail_hits = scene_seconds(
-            media, scene_threshold, start=tail_start, end=video_end,
-            sample_fps=None, timeout=min(timeout, 30),
-        )
-        merged = set(changes)
-        for hit in tail_hits:
-            if hit >= last_tick - 1e-6 and all(abs(hit - existing) > 0.15 for existing in merged):
-                merged.add(hit)
-        changes = sorted(sec for sec in merged if video_start <= sec < video_end)
+    })
+    changes = []
+    for sec in raw_scenes:
+        if not (video_start <= sec < video_end):
+            continue
+        # Coalesce duplicate hits from the overlapping [s] and [t] branches near last_tick.
+        if changes and sec - changes[-1] <= 0.15:
+            continue
+        changes.append(sec)
 
     frozen = []
     start = None
@@ -368,7 +370,6 @@ def map_timeline(media, *, silence_db=-48, min_silence=15, scene_threshold=.30,
             silent = merge_intervals([*silent, interval(audio_end, duration)])
         elif silent and audio_end is not None and 0 < duration - audio_end <= 0.25 and silent[-1]['end'] >= audio_end - 1e-6:
             silent[-1] = interval(silent[-1]['start'], duration)
-    active = list(active_intervals(silent, duration))
     if captions is not None:
         cap_spans = [
             interval(max(0.0, s), min(duration, e))
@@ -376,7 +377,10 @@ def map_timeline(media, *, silence_db=-48, min_silence=15, scene_threshold=.30,
             if min(duration, e) > max(0.0, s)
         ]
         if cap_spans:
-            active = merge_intervals([*active, *cap_spans])
+            # Subtract captioned speech from silent breaks and drop fragments shorter than min_silence
+            # so natural 1-3s inter-cue pauses never shatter a quiet Q&A into micro-packets.
+            silent = subtract_intervals(silent, cap_spans, min_duration=min_silence)
+    active = list(active_intervals(silent, duration))
 
     changes = []
     frozen = []

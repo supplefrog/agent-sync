@@ -21,8 +21,8 @@ python S/clean_vtt.py captions.json3 --find "pressure drop" "pressure loss" --co
 python S/clean_vtt.py captions.vtt --start 1800 --end 2160 --format compact --duration 3600
 ```
 
-- `--format compact` preserves all cleaned words and speaker changes under 30-second anchors and marks inter-cue silent gaps (`>=30s`)—plus leading/trailing gaps when `--duration` is passed—so silent demos and off-mic Q&As stand out immediately. Omit `--format compact` when exact per-cue timestamps are needed.
-- If a visual event is unspoken, query an already-running local **VideoSeek** index (`text_search` / `image_search` on `127.0.0.1:8765/api/v1` or `18765`; see `skills/sequence-director/SKILL.md` for Windows launch flags) or run `scout_video.py`:
+- `--format compact` preserves all cleaned words and speaker changes under 30-second anchors and marks true silent gaps (`>=30s` between cue ends and starts)—plus leading/trailing gaps within the selected `--start`/`--end` window when bounded or `--duration` is passed—so silent demos and off-mic Q&As stand out immediately. Omit `--format compact` when exact per-cue timestamps are needed.
+- If a visual event is unspoken, query an already-running local **VideoSeek** index (`text_search` / `image_search` on `127.0.0.1:8765/api/v1` or `18765`; see the `sequence-director` skill for Windows launch flags) or run `scout_video.py`:
 
 ```text
 python S/scout_video.py SOURCE.mp4 --output W/map.jpg --count 12 --cols 4
@@ -39,7 +39,7 @@ python S/frame_sheet.py SOURCE.mp4 --start 82.1 --end 82.4 --crop 80 120 400 240
 ```
 
 - `--pair X Y W H` places a second synchronized region from the exact same frame beside `--crop` (useful for pairing an edit control with a distant counter). Verify their original spatial relationship on the overview.
-- Default `frame_sheet.py` mode ranks visual changes across up to ~240 samples and can skip brief flashes or gradual builds. **For exact order, counts, timing, or typed edits**, narrow to the transition and pass `--every-frame` (capped at 4 megapixels; if it exceeds budget, split into adjacent `[start, end)` intervals rather than accepting subsampling). Check printed PTS timestamps for continuity; occluded hand/cursor actions remain uncertain even at every frame.
+- Default `frame_sheet.py` mode ranks visual changes across up to ~240 samples and can skip brief flashes or gradual builds. **For exact order, counts, timing, or typed edits**, narrow to the transition and pass `--every-frame` (capped at 4 megapixels; if it exceeds budget, split into adjacent `[start, end)` intervals rather than accepting subsampling). Compare the last clear state before the change, test competing orders against intermediate frames and end states, and distinguish typed inputs from accepted results. Check printed PTS timestamps for continuity; occluded hand/cursor actions remain uncertain even at every frame.
 - For clean archival figures or settled slide decks (always against the **original source video**):
 
 ```text
@@ -59,7 +59,7 @@ python S/slice_clip.py SOURCE.mp4 --start 1800 --duration 90 --output W/clip.mp4
 ```
 
 - Pass `source_origin_seconds` from clip receipts as `--source-origin` when running clip-local sheets or captions so timestamps stay in original source time.
-- **External / untrusted media validation only:** `slice_clip.py` already probes, decodes, and hashes its own packets—do not run a redundant `source_ready.py` pass on freshly sliced packets. Use `source_ready.py` to validate externally downloaded or untrusted bounded clips (`--require-audio` for video+audio; `--audio-only` for audio packets):
+- **External / untrusted media validation only:** `slice_clip.py` already encodes, probes, and hashes its own packets—do not run a redundant `source_ready.py` pass on freshly sliced packets. Use `source_ready.py` for full output-decode validation on externally downloaded or untrusted bounded clips (`--require-audio` for video+audio; `--audio-only` for audio packets):
 
 ```text
 python S/source_ready.py W/ext-clip.mp4 --duration 90 --min-height 480 --require-audio --receipt W/ready.json

@@ -64,6 +64,52 @@ class CaptionSearchTests(unittest.TestCase):
             '[gap 00:01:50–00:03:00 (70s no captions)]',
         ])
 
+    def test_compact_uses_cue_ends_and_clips_gaps_to_selected_window(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Two continuous 30s cues [0..30] and [30..60] must emit ZERO false gaps.
+            cont = Path(tmp) / 'continuous.vtt'
+            cont.write_text(
+                'WEBVTT\n\n'
+                '00:00:00.000 --> 00:00:30.000\nFirst long cue.\n\n'
+                '00:00:30.000 --> 00:01:00.000\nSecond long cue.\n',
+                encoding='utf-8',
+            )
+            proc = subprocess.run([
+                sys.executable, str(Path(__file__).with_name('clean_vtt.py')), str(cont),
+                '--format', 'compact', '--duration', '60',
+            ], check=True, capture_output=True, text=True, encoding='utf-8')
+            self.assertNotIn('[gap ', proc.stdout)
+
+            # 2. Chapter slice --start 1800 --end 2160 --duration 3600 on continuous chapter emits ZERO outside gaps.
+            chap = Path(tmp) / 'chapter.vtt'
+            blocks = ['WEBVTT\n']
+            for t in range(1800, 2160, 15):
+                s = f'{t // 3600:02d}:{(t % 3600) // 60:02d}:{t % 60:02d}.000'
+                e_t = t + 14
+                e = f'{e_t // 3600:02d}:{(e_t % 3600) // 60:02d}:{e_t % 60:02d}.000'
+                blocks.append(f'{s} --> {e}\nLine at {t}\n')
+            chap.write_text('\n'.join(blocks), encoding='utf-8')
+            cproc = subprocess.run([
+                sys.executable, str(Path(__file__).with_name('clean_vtt.py')), str(chap),
+                '--start', '1800', '--end', '2160', '--format', 'compact', '--duration', '3600',
+            ], check=True, capture_output=True, text=True, encoding='utf-8')
+            self.assertNotIn('[gap ', cproc.stdout)
+
+            # 3. Empty chapter slice [600..900] reports gap strictly inside [00:10:00–00:15:00].
+            eproc = subprocess.run([
+                sys.executable, str(Path(__file__).with_name('clean_vtt.py')), str(chap),
+                '--start', '600', '--end', '900', '--format', 'compact', '--duration', '3600',
+            ], check=True, capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(eproc.stdout.strip(), '[gap 00:10:00–00:15:00 (300s no captions)]')
+
+            # 4. --source-origin shifts window bounds cleanly without fabricating a leading gap.
+            oproc = subprocess.run([
+                sys.executable, str(Path(__file__).with_name('clean_vtt.py')), str(cont),
+                '--format', 'compact', '--source-origin', '3600', '--duration', '60',
+            ], check=True, capture_output=True, text=True, encoding='utf-8')
+            self.assertNotIn('[gap ', oproc.stdout)
+            self.assertIn('[01:00:00]', oproc.stdout)
+
     def test_find_with_context_and_caption_intervals(self):
         with tempfile.TemporaryDirectory() as tmp:
             vtt = Path(tmp) / 'lecture.vtt'

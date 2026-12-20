@@ -1415,11 +1415,19 @@ class MediaToolTests(unittest.TestCase):
         self.assertTrue(any(s['start'] >= 5.5 and s['end'] >= 9.5 for s in no_cap['skipped_spans']), no_cap)
 
         vtt = self.root / 'qa_caps.vtt'
-        vtt.write_text('WEBVTT\n\n00:00:06.500 --> 00:00:09.500\nAudience question about edge cases.\n', encoding='utf-8')
+        # Multi-cue Q&A with natural 1s inter-cue pauses must merge into ONE continuous packet (no micro-packet shatter).
+        vtt.write_text(
+            'WEBVTT\n\n'
+            '00:00:06.200 --> 00:00:07.000\nAudience question part one.\n\n'
+            '00:00:07.800 --> 00:00:08.500\nAudience question part two.\n\n'
+            '00:00:09.100 --> 00:00:09.900\nSpeaker clarifies edge case.\n',
+            encoding='utf-8',
+        )
         with_cap = map_timeline(qa_media, min_silence=2.0, packet_duration=20, overlap=0, captions=vtt)
         self.assertTrue(with_cap['captions_applied'])
-        self.assertTrue(any(p['start'] <= 6.5 and p['end'] >= 9.5 for p in with_cap['packets']), with_cap)
-        self.assertFalse(any(s['duration'] >= 2.0 for s in with_cap['skipped_spans']), with_cap)
+        self.assertEqual(len(with_cap['packets']), 1, with_cap)
+        self.assertEqual(with_cap['silent_breaks'], [], with_cap)
+        self.assertEqual(with_cap['skipped_spans'], [], with_cap)
 
     def test_unified_default_packet_byte_cap_below_24mib(self):
         import media_common
@@ -1684,11 +1692,58 @@ class LessonCoverageTests(unittest.TestCase):
         # Verified skip [600..900] split the first half instead of remaining inside an uncovered gap.
         self.assertFalse(any(g['start_seconds'] <= 600 and g['end_seconds'] >= 900 for g in gaps), gaps)
 
-        # Invalid --allow-gaps (empty reason) fails CLI validation loudly.
-        bad_allow = self.root / 'bad_gaps.json'
-        bad_allow.write_text(json.dumps([{'start': 0, 'end': 60, 'reason': '   '}]), encoding='utf-8')
-        bad_res = cli('lint_lesson.py', lesson, '--coverage', '3600', '--allow-gaps', bad_allow)
-        self.assertNotEqual(bad_res.returncode, 0)
+        # Invalid --allow-gaps (empty string or JSON null reason) fails CLI validation loudly.
+        for bad_name, bad_payload in (
+            ('empty_reason.json', [{'start': 0, 'end': 60, 'reason': '   '}]),
+            ('null_reason.json', [{'start': 0, 'end': 60, 'reason': None}]),
+        ):
+            bad_allow = self.root / bad_name
+            bad_allow.write_text(json.dumps(bad_payload), encoding='utf-8')
+            bad_res = cli('lint_lesson.py', lesson, '--coverage', '3600', '--allow-gaps', bad_allow)
+            self.assertNotEqual(bad_res.returncode, 0, bad_name)
+
+        # Repeated unlabelled --coverage specs must fail loudly instead of pooling ambiguously.
+        dup_cov = cli('lint_lesson.py', lesson, '--coverage', '3600', '--coverage', '4800')
+        self.assertNotEqual(dup_cov.returncode, 0)
+
+    def test_coverage_rejects_html_comments_unknown_skips_oob_pad_and_warns_allow_gaps(self):
+        # Timestamps hidden in HTML comments, unknown skip reasons, and OOB ranges must NOT pass coverage.
+        md = self.root / 'tricky.md'
+        md.write_text(
+            '# Tricky Coverage\n\n'
+            '<!-- Hidden comment `00:00:00–00:10:00` and `00:10:00–00:20:00` -->\n'
+            'Real section at `00:00:00–00:05:00` and OOB `01:00:10–01:02:00` [1].\n\n'
+            '<details markdown="1"><summary>Check</summary>\n\nDone.\n\n</details>\n\n'
+            '## Sources\n\n- [1] [Src](https://example.org/src)\n',
+            encoding='utf-8',
+        )
+        timeline = self.root / 'unknown_skip.json'
+        timeline.write_text(json.dumps({
+            'duration_seconds': 3600.0,
+            'active_segments': [{'start': 300.0, 'end': 900.0}],
+            'skipped_spans': [
+                {'start': 900.0, 'end': 1500.0, 'reason': 'unverified_custom_skip'},
+            ],
+        }), encoding='utf-8')
+        allow = self.root / 'mixed_allow.json'
+        allow.write_text(json.dumps([
+            {'start': 400, 'end': 500, 'reason': 'Claimed break during active speech'},
+            {'source': 'Nonexistent Day', 'start': 1500, 'end': 1600, 'reason': 'Typo source'},
+        ]), encoding='utf-8')
+        res = cli('lint_lesson.py', md, '--coverage', str(timeline), '--allow-gaps', allow, '--json')
+        payload = json.loads(res.stdout)
+        codes = {i['code'] for i in payload['issues']}
+        self.assertIn('timestamp_out_of_bounds', codes)
+        self.assertIn('allow_gap_overlaps_speech', codes)
+        self.assertIn('unmatched_allow_gap', codes)
+        gaps = payload['coverage'][0]['gaps']
+        # Unverified custom skip [900..1500], hidden comment [500..900], and OOB tail [3570..3600] stay uncovered!
+        self.assertTrue(any(g['start_seconds'] <= 900 and g['end_seconds'] >= 3600 for g in gaps), gaps)
+        self.assertEqual(payload['coverage'][0]['allowed_gap_seconds'], 100.0)
+
+        # >=100-minute MM:SS duration string (e.g. 105:00) parses consistently with TS_PART.
+        mmss = cli('lint_lesson.py', md, '--coverage', '105:00', '--json')
+        self.assertEqual(json.loads(mmss.stdout)['coverage'][0]['duration_seconds'], 6300.0)
 
 
 if __name__ == '__main__':

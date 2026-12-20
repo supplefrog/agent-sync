@@ -337,6 +337,10 @@ def scan(path, report):
     return definitions, citations, saw_sources, styles, h1_lines, has_checks
 
 
+VERIFIED_SKIP_REASONS = {'silence_and_frozen_visuals', 'silence_no_video'}
+HTML_COMMENT_RE = re.compile(r'<!--[\s\S]*?-->')
+
+
 def _normalize_label(label):
     return ' '.join(str(label).strip().casefold().split())
 
@@ -348,7 +352,7 @@ def _parse_time_seconds(raw, *, allow_zero=True):
         text = raw.strip()
         if not text:
             raise ValueError('Time value cannot be empty')
-        if ':' in text and re.fullmatch(r'\d{1,2}:[0-5]\d(?::[0-5]\d)?', text):
+        if ':' in text and re.fullmatch(r'(?:\d{1,2}:[0-5]\d:[0-5]\d|\d{2,}:[0-5]\d)', text):
             val = float(parse_timestamp_seconds(text))
         else:
             val = float(text)
@@ -397,18 +401,24 @@ def _parse_coverage_specs(raw_specs, manuscripts):
 
         val_path = Path(value)
         skipped_spans = []
+        active_segments = []
         if val_path.is_file() or value.lower().endswith('.json'):
             if not val_path.is_file():
                 raise ValueError(f'Coverage timeline file not found: {value}')
             data = json.loads(val_path.read_text(encoding='utf-8-sig'))
             duration = _parse_time_seconds(data.get('duration_seconds'), allow_zero=False)
             for span in data.get('skipped_spans', []):
-                if span.get('reason') == 'silence_visuals_not_scanned':
+                if span.get('reason') not in VERIFIED_SKIP_REASONS:
                     continue
                 s = _parse_time_seconds(span['start'], allow_zero=True)
                 e = _parse_time_seconds(span['end'], allow_zero=True)
                 if e > s:
                     skipped_spans.append((max(0.0, s), min(duration, e)))
+            for seg in data.get('active_segments', []):
+                s = _parse_time_seconds(seg['start'], allow_zero=True)
+                e = _parse_time_seconds(seg['end'], allow_zero=True)
+                if e > s:
+                    active_segments.append((max(0.0, s), min(duration, e)))
         else:
             duration = _parse_time_seconds(value, allow_zero=False)
 
@@ -420,6 +430,7 @@ def _parse_coverage_specs(raw_specs, manuscripts):
                 'norm_label': None,
                 'duration': duration,
                 'skipped_spans': skipped_spans,
+                'active_segments': active_segments,
             })
             continue
 
@@ -445,6 +456,7 @@ def _parse_coverage_specs(raw_specs, manuscripts):
                 'norm_label': _normalize_label(target_path.name),
                 'duration': duration,
                 'skipped_spans': skipped_spans,
+                'active_segments': active_segments,
             })
         else:
             specs.append({
@@ -454,7 +466,15 @@ def _parse_coverage_specs(raw_specs, manuscripts):
                 'norm_label': _normalize_label(target),
                 'duration': duration,
                 'skipped_spans': skipped_spans,
+                'active_segments': active_segments,
             })
+
+    all_count = sum(1 for s in specs if s['scope'] == 'all')
+    if all_count > 1 or (all_count == 1 and len(specs) > 1):
+        raise ValueError(
+            'Multiple --coverage specifications require explicit TARGET=SPEC labels or filenames '
+            '(cannot combine unlabelled --coverage specs)'
+        )
     return specs
 
 
@@ -469,17 +489,21 @@ def _load_allow_gaps(path):
             raise ValueError(f'--allow-gaps entry {idx} must be an object')
         start = _parse_time_seconds(item.get('start'), allow_zero=True)
         end = _parse_time_seconds(item.get('end'), allow_zero=True)
-        reason = str(item.get('reason', '')).strip()
+        raw_reason = item.get('reason')
         if end <= start:
             raise ValueError(f'--allow-gaps entry {idx} must have end > start')
-        if not reason:
-            raise ValueError(f'--allow-gaps entry {idx} requires a non-empty reason')
-        source = item.get('source')
+        if not isinstance(raw_reason, str) or not raw_reason.strip():
+            raise ValueError(f'--allow-gaps entry {idx} requires a non-empty string reason')
+        reason = raw_reason.strip()
+        raw_source = item.get('source')
+        if raw_source is not None and (not isinstance(raw_source, str) or not raw_source.strip()):
+            raise ValueError(f'--allow-gaps entry {idx} source must be a non-empty string when provided')
         allowed.append({
             'start': start,
             'end': end,
             'reason': reason,
-            'source': _normalize_label(source) if source else None,
+            'source': _normalize_label(raw_source) if raw_source else None,
+            'raw_source': raw_source.strip() if raw_source else None,
         })
     return allowed
 
@@ -494,13 +518,15 @@ def _match_label_in_text(text, label_patterns, *, at_end=False):
 def _extract_coverage_refs(path, known_labels):
     raw_text = path.read_text(encoding='utf-8-sig')
     _meta, body_text, line_offset = strip_frontmatter(raw_text)
-    lines = list(unfenced(body_text.splitlines()))
+    # Strip hidden HTML comments while preserving newlines so comments cannot credit coverage.
+    visible_body = HTML_COMMENT_RE.sub(lambda m: re.sub(r'[^\n]', ' ', m.group(0)), body_text)
+    lines = list(unfenced(visible_body.splitlines()))
     ordered_labels = sorted(set(known_labels), key=len, reverse=True)
     label_patterns = [
         (
             lbl,
             re.compile(rf'(?<![A-Za-z0-9]){re.escape(lbl)}(?![A-Za-z0-9])', re.I),
-            re.compile(rf'(?<![A-Za-z0-9]){re.escape(lbl)}[\s:,\-–—()\[\]]*$', re.I),
+            re.compile(rf'(?<![A-Za-z0-9]){re.escape(lbl)}(?:\s+at\b)?[\s:,\-–—()\[\]~]*$', re.I),
         )
         for lbl in ordered_labels
     ]
@@ -610,6 +636,7 @@ def _evaluate_coverage(specs, all_refs, manuscripts, allow_gaps, *,
     summary = []
     default_file = manuscripts[0]
     single_spec = len(specs) == 1
+    matched_allow_indices = set()
 
     for spec in specs:
         duration = spec['duration']
@@ -625,7 +652,8 @@ def _evaluate_coverage(specs, all_refs, manuscripts, allow_gaps, *,
             fallback_path = refs[0]['path'] if refs else default_file
 
         credited = list(spec['skipped_spans'])
-        for entry in allow_gaps:
+        allowed_spans_for_spec = []
+        for idx, entry in enumerate(allow_gaps):
             esrc = entry['source']
             if esrc is None and single_spec:
                 matched = True
@@ -641,10 +669,22 @@ def _evaluate_coverage(specs, all_refs, manuscripts, allow_gaps, *,
             else:
                 matched = False
             if matched:
+                matched_allow_indices.add(idx)
                 s = max(0.0, min(duration, entry['start']))
                 e = max(0.0, min(duration, entry['end']))
                 if e > s:
                     credited.append((s, e))
+                    allowed_spans_for_spec.append((s, e))
+                    for a_s, a_e in spec.get('active_segments', []):
+                        if min(e, a_e) - max(s, a_s) >= 15.0:
+                            label_note = f" for {spec['label']}" if spec['label'] else ''
+                            report(
+                                fallback_path, 1, 'warning', 'allow_gap_overlaps_speech',
+                                f"Allowed gap {format_stamp(s, always_hours=duration >= 3600)}–"
+                                f"{format_stamp(e, always_hours=duration >= 3600)}{label_note} "
+                                f"overlaps active speech in timeline",
+                            )
+                            break
 
         for ref in refs:
             t1, t2 = ref['start'], ref['end']
@@ -669,7 +709,7 @@ def _evaluate_coverage(specs, all_refs, manuscripts, allow_gaps, *,
                     e = max(0.0, min(duration, t2))
                     if e > s:
                         credited.append((s, e))
-                    elif point_pad > 0:
+                    elif t1 == t2 and point_pad > 0:
                         s_p = max(0.0, t1 - point_pad)
                         e_p = min(duration, t1 + point_pad)
                         if e_p > s_p:
@@ -744,13 +784,23 @@ def _evaluate_coverage(specs, all_refs, manuscripts, allow_gaps, *,
                 'neighbor': neighbor_desc,
             })
 
+        allowed_seconds = sum(e - s for s, e in _merge_spans(allowed_spans_for_spec))
         summary.append({
             'source': spec['label'] or 'all',
             'duration_seconds': round(duration, 3),
             'covered_seconds': round(covered_seconds, 3),
+            'allowed_gap_seconds': round(allowed_seconds, 3),
             'coverage_ratio': round(covered_seconds / duration, 4) if duration > 0 else 0.0,
             'gaps': gap_records,
         })
+
+    for idx, entry in enumerate(allow_gaps):
+        if idx not in matched_allow_indices:
+            src_desc = f"source={entry['raw_source']!r}" if entry['raw_source'] else 'no source'
+            report(
+                default_file, 1, 'warning', 'unmatched_allow_gap',
+                f"--allow-gaps entry {idx + 1} ({src_desc}) did not match any --coverage specification",
+            )
     return summary
 
 
@@ -872,6 +922,8 @@ def main():
         parser.error(str(exc))
     errors = sum(item['severity'] == 'error' for item in issues)
     warnings = len(issues) - errors
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8')
     if args.json:
         payload = {'errors': errors, 'warnings': warnings, 'issues': issues}
         if coverage_summary is not None:
