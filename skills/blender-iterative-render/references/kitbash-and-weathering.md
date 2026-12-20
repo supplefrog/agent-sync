@@ -18,7 +18,8 @@ Blind 1:1 native-crop reviews fail two opposite traps:
 Keep hero shaders **clean, photographic, and lean (~10–25 nodes per material)**:
 - **Real scanned PBR first:** Start from authentic 2K–4K weathered photo-scans (Poly Haven, ambientCG, or orthographic `img2pbr` plates) for concrete roads, painted rusted steel, masonry, and wood—never synthesize primary rust/concrete patterns from stacked isotropic `TEX_NOISE`.
 - **Multi-stage physical oxidation, not binary holes:** Real weathered paint transitions continuously (sun-bleached chalky paint → warm brown oxide stain → textured rust → dark crevice grease) anchored under overhangs, weld seams, rivet lines, and vertical gravity streaks—never uniform dark cheese-holes punched across flat panels.
-- **Break clones cleanly:** Offset world-space UVs per structural bay and vary decals/stencils across stacked props. Use subtle crevice AO/edge wear and gravity-anchored runoff decals strictly beneath lintels, sills, flanges, and brackets.
+- **Break clones cleanly:** Offset world-space UVs per structural bay and vary wear/weathering across stacked props. Use subtle crevice AO/edge wear and gravity-anchored runoff decals strictly beneath lintels, sills, flanges, and brackets.
+- **Zero invented text or stencils by default:** Do not paint bay numbers, caution headers, serial/lot codes, SWL markings, or logos onto walls, doors, crates, drums, or machines unless clearly visible in the reference or explicitly requested in the brief. If a CC0 stock asset ships with unrelated text/labels, strip or paint over them cleanly.
 - **Keep contact debris grounded:** Bank gravel/grit strictly along barrier bases, curbs, and corners—never scatter uniform dark pebbles across open floors.
 
 ## 3. Low-Poly Frequency-Split Relief & Continuous Damp Surfaces (Cycles + EEVEE + WebGL2 Parity)
