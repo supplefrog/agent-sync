@@ -13,6 +13,7 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 | 3d-gaussian-splatting | `probe_2026_12_3dgs_mesh_hybrid_and_multiview` | 2026-12-18 | 60d | @sparkjsdev/spark 2.4.0 + .spz Mesh+3DGS Hybrid | Use @sparkjsdev/spark (>=2.4.0) with .spz compression for Three.js Mesh+3DGS hybrids (ideal for distant skylines/backdrops with PBR foreground meshes); set HF_TOKEN before calling zero-a10g Spaces (HunyuanWorld-Mirror, Depth-Anything-3, VGGT-Omega, FLUX.2-klein-relight-brush, LBM_relighting), or use apple/ml-sharp and IC-Light v1 locally on 6 GB VRAM. |
 | web-3d-rendering | `probe_2026_12_browser_3d_webgl2_architecture` | 2026-12-18 | 90d | v3 Tiling UV0 2K PBR + UV2 Cycles GI + Planar HDR | Export complex architectural/industrial WebGL2 scenes using tiling 2K UV0 PBR + 8x anisotropy + baked UV2 Cycles GI lightmaps + half-res HDR planar wet reflections; never collapse multi-meter architecture into unique 128-512 px Smart-UV bakes. |
 | color-grading-optics | `probe_2026_12_color_grade_restraint` | 2026-12-18 | 90d | final_v7 Neutral --no-warm-shift + GPT-2.5 PBR | Fix material albedos and scene lighting ratio first, then finish with neutral --no-warm-shift tone/optics (calibration.split = 0); never mask pale or mismatched assets with global shadow warm-split band-aids. |
+| frontend-ui | `probe_2026_12_frontend_v11_two_basin_gpu_probe` | 2026-12-20 | 90d | v11/v12 Two-Basin Exile + Engine-As-Tool + 7-Panel GPU Probe | Route Mode A apps/showcases via frontend-ui-engineering (skip engineering-craft.md, exile Basin 1 static printmaker + Basin 2 mystic/ocean voids, tie WebGL2/physics to product work), gate with scripts/ui_live_probe.cjs --strict --require-interactive, and iterate via fresh-context xhigh blind critique (council for multi-concept/milestones). |
 | multi-agent-orchestration | `probe_2026_12_model_role_split_architecture` | 2026-12-18 | 90d | GPT-6.3 Astra (Craft) + Blind Claude Opus 5.5 (xhigh Audit) + Expert Inversion | Route 2D/3D craft to GPT-6.3 Astra (pi), audit actual anonymized outputs via fresh-context blind Claude Opus 5.5 (claudeAgent, xhigh) with Blocking vs Nits split, and steer via Coordinator Expert Inversion; never let a builder self-certify consequential work. |
 | 3d-environment-architecture | `probe_2026_12_ref_calibrated_choreography_lock` | 2026-12-19 | 90d | Anchor-Calibrated ref2layout + choreography_check (Candidate B) | Lock Stage-0 clay space directly from the reference plate via ref2layout.py --anchor + choreography_check.py --strict + blender_scale_audit.py --from-ref instead of hardcoded room presets; separate fixed world geometry from camera focal/dolly choreography. |
 | 3d-craft-workflow | `probe_2026_12_v7_lean_realscan_pbr_and_hazy_lighting` | 2026-12-19 | 90d | v7 Lean Real-Scan PBR + Adaptive Disp + Weather-Matched HDRI (64 spp) | Use lean 10-25 node real-scanned 2K-4K PBR shaders (frequency-split Cycles adaptive 16-bit displacement + mipmapped tangent NormalMap on lightweight base meshes), match SUN.angle to atmospheric haze (4-12 deg hazy/cloudy vs 0.53 deg clear) with real HDRI/Nishita sky (zero pasted sun discs), and gate via craft_audit (shading,lighting,crispness,signage) + ref_diff radiometry. |
@@ -128,6 +129,27 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 - `slice-lab/step-lab/final_v6/final_v6_cycles.png`
 - `slice-lab/step-lab/final_v6/final_v6_optics_metrics.json`
 - `slice-lab/step-lab/final_v6/diff_report_final_v6.json`
+
+### Frontend UI Engineering: Two-Basin Exile + Functional Engine-As-Tool + 7-Panel Live GPU Probe (v11/v12) vs Compliance-Heavy Baseline (v10) (`probe_2026_12_frontend_v11_two_basin_gpu_probe`)
+
+- **Domain:** `frontend-ui` | **Measured:** `2026-12-20` | **TTL:** `90` days
+- **Environment:** Pi GPT-6.3 Astra (xhigh) on unseen flagship app & tactile instrument prompts; zero-Astra external blind jury (Opus 5.5 xhigh + fresh Neon xhigh) + hardware-GPU Chromium 7-panel live probe.
+- **Question:** Does exiling both static-printmaker and decorative-void basins while enforcing functional WebGL2/physics craft and hardware-GPU 7-panel inspection + fresh blind critique outperform v10 compliance-heavy guidance?
+- **Routing Rule:** Route Mode A apps/showcases via frontend-ui-engineering (skip engineering-craft.md, exile Basin 1 static printmaker + Basin 2 mystic/ocean voids, tie WebGL2/physics to product work), gate with scripts/ui_live_probe.cjs --strict --require-interactive, and iterate via fresh-context xhigh blind critique (council for multi-concept/milestones).
+
+| Arm | Role | Key Measured Metrics | Summary |
+| --- | --- | --- | --- |
+| v11/v12 Two-Basin Exile + Engine-As-Tool + 7-Panel GPU Probe | **winner** | `unseen_blind_mean=8.75`, `unseen_blocking_count=0`, `unseen_fps=145`, `webgl2_physics_adoption_pct=100`, `edge_p2_lift_max=2.6` | Unlocks 145 FPS real-time WebGL2/physics craft and daily-usable workspace density at standard xhigh without self-grading blind spots. |
+| v10 Compliance-Heavy Baseline | baseline | `unseen_blind_mean=7.1`, `unseen_blocking_count=5`, `webgl2_physics_adoption_pct=0` | Loaded all 4 files upfront and collapsed back into Basin 1 cream printmaker or static FigJam ocean moodboard with 0 WebGL2/physics and 5 blocking interaction defects. |
+
+**Failure Boundaries:**
+- **v11/v12 Two-Basin Exile + Engine-As-Tool + 7-Panel GPU Probe:** Never self-certify Pass 1: builders self-rate +0.6 to +2.2 too high and miss dead drags, 1:1 shader aliasing, and invented filler.
+- **v11/v12 Two-Basin Exile + Engine-As-Tool + 7-Panel GPU Probe:** Do not load engineering-craft.md on Mode A expressive/flagship builds; preserve incumbent styling strictly on Mode C repairs.
+- **v10 Compliance-Heavy Baseline:** Upfront compliance boilerplate triggers template/printmaker regression and wastes context budget on Mode A builds.
+
+**Verified Artifacts:**
+- `evals/frontend-ui-engineering/results.md`
+- `skills/frontend-ui-engineering/scripts/ui_live_probe.cjs`
 
 ### Model Role Split: Astra Craft + Fresh Blind Opus Audit + Coordinator Expert Inversion vs Single-Model Self-Graded Loop (`probe_2026_12_model_role_split_architecture`)
 
