@@ -11,6 +11,7 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 | --- | --- | --- | --- | --- | --- |
 | 3d-asset-synthesis | `probe_2026_12_3d_multiview_pbr_synth` | 2026-12-18 | 90d | ChatGPT Images / GPT Images 2.5 | Use ChatGPT Images 2.6 in the signed-in T3 side browser for multi-view references and PBR plates. Use Nano Banana 3 only with user approval or when ChatGPT is unavailable or gated. |
 | 3d-gaussian-splatting | `probe_2026_12_3dgs_mesh_hybrid_and_multiview` | 2026-12-18 | 60d | @sparkjsdev/spark 2.4.0 + .spz Mesh+3DGS Hybrid | Use @sparkjsdev/spark (>=2.4.0) with .spz compression for Three.js Mesh+3DGS hybrids (ideal for distant skylines/backdrops with PBR foreground meshes); set HF_TOKEN before calling zero-a10g Spaces (HunyuanWorld-Mirror, Depth-Anything-3, VGGT-Omega, FLUX.2-klein-relight-brush, LBM_relighting), or use apple/ml-sharp and IC-Light v1 locally on 6 GB VRAM. |
+| audio-sound-design | `probe_2026_12_audio_craft_zero_install_hybrid` | 2026-12-20 | 90d | audio-craft Hybrid (NumPy WOLA + FFmpeg Rubberband + Adaptive Phrase Pool + Blind WAV Audit) | Use audio-craft (audio_engine.py + audio_audit.py --strict + fresh blind WAV listening): pure DSP for continuous WOLA occlusion, room/cavity IRs, synths, and dry rigid/hollow impacts (7.0-7.5/10), and manifest-verified dry/CC0 recordings + DSP for biological heartbeat (8.5/10), wet/mushy foley (8.5/10), GI borborygmi, and human vocals/breath (7.5-8.5/10). |
 | web-3d-rendering | `probe_2026_12_browser_3d_webgl2_architecture` | 2026-12-18 | 90d | v3 Tiling UV0 2K PBR + UV2 Cycles GI + Planar HDR | Export complex architectural/industrial WebGL2 scenes using tiling 2K UV0 PBR + 8x anisotropy + baked UV2 Cycles GI lightmaps + half-res HDR planar wet reflections; never collapse multi-meter architecture into unique 128-512 px Smart-UV bakes. |
 | color-grading-optics | `probe_2026_12_color_grade_restraint` | 2026-12-18 | 90d | final_v7 Neutral --no-warm-shift + GPT-2.5 PBR | Fix material albedos and scene lighting ratio first, then finish with neutral --no-warm-shift tone/optics (calibration.split = 0); never mask pale or mismatched assets with global shadow warm-split band-aids. |
 | frontend-ui | `probe_2026_12_frontend_v11_two_basin_gpu_probe` | 2026-12-20 | 90d | v11/v12 Two-Basin Exile + Engine-As-Tool + 7-Panel GPU Probe | Route Mode A apps/showcases via frontend-ui-engineering (skip engineering-craft.md, exile Basin 1 static printmaker + Basin 2 mystic/ocean voids, tie WebGL2/physics to product work), gate with scripts/ui_live_probe.cjs --strict --require-interactive, and iterate via fresh-context xhigh blind critique (council for multi-concept/milestones). |
@@ -76,6 +77,30 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 - `slice-lab/frontiers/a1_3dgs_world/hybrid_splat_only.png`
 - `slice-lab/frontiers/a1_3dgs_world/hybrid_alt.png`
 - `slice-lab/frontiers/a1_3dgs_world/hybrid_mesh_only.png`
+
+### Zero-Install Audio Craft (NumPy WOLA Occlusion + FFmpeg Rubberband + Manifest CC0 Hybrid + Blind WAV Audit) vs Procedural-Only DSP (`probe_2026_12_audio_craft_zero_install_hybrid`)
+
+- **Domain:** `audio-sound-design` | **Measured:** `2026-12-20` | **TTL:** `90` days
+- **Environment:** Windows 11, Python 3.12, NumPy 2.4.3, system FFmpeg (built-in rubberband/afir/loudnorm), Playwright Chromium Web Audio, fresh-context blind WAV listeners (Antigravity Gemini Neon xhigh).
+- **Question:** Where does zero-install procedural DSP succeed vs. hit a hard realism ceiling across biological, hardness-to-mushy, vocal, and continuous-occlusion sound design, and does a unified NumPy/FFmpeg hybrid toolkit + blind WAV audit deliver production-ready results under 1 second?
+- **Routing Rule:** Use audio-craft (audio_engine.py + audio_audit.py --strict + fresh blind WAV listening): pure DSP for continuous WOLA occlusion, room/cavity IRs, synths, and dry rigid/hollow impacts (7.0-7.5/10), and manifest-verified dry/CC0 recordings + DSP for biological heartbeat (8.5/10), wet/mushy foley (8.5/10), GI borborygmi, and human vocals/breath (7.5-8.5/10).
+- **Measured Verdict:** Continuous 75%-overlap Hann^2 WOLA occlusion cut sideband artifacts by 54-56 dB vs static switching and rendered in 376-971 ms per clip with 0 clips/cutoffs; hybrid CC0 + DSP lifted blind-listening scores from 5.5 -> 8.5 (heartbeat), 3.5 -> 8.5 (wet mushy), and 2.5 -> 7.5-8.5 (vocals + multi-take occlusion) while confirming procedural modal DSP holds 7.0-7.5/10 on rigid steel/wood.
+
+| Arm | Role | Key Measured Metrics | Summary |
+| --- | --- | --- | --- |
+| audio-craft Hybrid (NumPy WOLA + FFmpeg Rubberband + Adaptive Phrase Pool + Blind WAV Audit) | **winner** | `heartbeat_realism=8.5`, `heartbeat_occlusion=8.5`, `wet_mushy_realism=8.5`, `vocal_occlusion_cleanliness=8`, `vocal_realism_multitake=7.5`, `gi_occlusion_cleanliness=8`, `render_ms_max=971`, `abrupt_cutoffs=0`, `clipped_samples=0`, `sideband_reduction_db=55` | Zero-install pure-NumPy WOLA occlusion + FFmpeg rubberband formant-preserving resampling + adaptive room-floor phrase pools + audio_audit.py strict gate delivers 7.5-8.5/10 blind-verified biological, wet, and vocal occlusion clips in under 1 second each. |
+| Pure Procedural DSP Baseline (No Recordings) | baseline | `heartbeat_realism=5.5`, `wet_mushy_realism=3.5`, `gi_realism=3.5`, `vocal_realism=2.5`, `rigid_steel_realism=7.5`, `hollow_wood_realism=7` | Strong for linear modal rigid/hollow impacts (7.0-7.5/10) and continuous occlusion math (8.5/10), but hits a hard physical realism ceiling on wet viscous cavitation (3.5/10), GI gurgles (3.5/10), and human vocal tracts (2.5/10). |
+
+**Failure Boundaries:**
+- **audio-craft Hybrid (NumPy WOLA + FFmpeg Rubberband + Adaptive Phrase Pool + Blind WAV Audit):** Do not over-filter generic exterior slime recordings to fake solo GI borborygmi (peaks ~6.0-6.5/10; use dedicated CC0 stomach-growl source recordings for 8.5+ solo GI).
+- **audio-craft Hybrid (NumPy WOLA + FFmpeg Rubberband + Adaptive Phrase Pool + Blind WAV Audit):** Keep internal visceral diffusion tightly correlated (stereo_corr >= 0.94, stereoWidth <= 18%) so body cavities never read as wide underwater stereo, and match occlusion sweep band to source bandwidth (low_band for sub-350 Hz heartbeats).
+- **Pure Procedural DSP Baseline (No Recordings):** Formant filter banks and swept noise/bubbles cannot match field-grade human vocals or wet organic cavitation.
+
+**Verified Artifacts:**
+- `skills/audio-craft/SKILL.md`
+- `skills/audio-craft/scripts/audio_engine.py`
+- `skills/audio-craft/scripts/audio_audit.py`
+- `tests/test_audio_craft.py`
 
 ### Browser 3D Fidelity & Throughput: Tiling UV0 PBR + UV2 GI + Planar HDR (v3) vs Unique Smart-UV Baking (v2) (`probe_2026_12_browser_3d_webgl2_architecture`)
 
