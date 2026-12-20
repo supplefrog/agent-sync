@@ -207,7 +207,7 @@
       "domain": "3d-craft-workflow",
       "measured_date": "2026-12-19",
       "ttl_days": 90,
-      "status": "active",
+      "status": "archived",
       "environment": "Blender 5.3.0 (Cycles OptiX + EEVEE Next OpenGL), RTX 3060 6 GB, GPT-6.3 Astra (pi xhigh) builder, Claude Opus 5.5 (claudeAgent xhigh) fresh blind judge across Rounds 11-14.",
       "question": "Can transplanting verified champion PBR datablocks + frequency-split tiling tangent NormalMaps (1-5mm grain) alongside macro 16-bit displacement + broad low-pass EEVEE wetness (above 0.50 SSR cutoff) fuse wide breathable scale with 1:1 photographic crispness in both Cycles and EEVEE?",
       "winner": "champion_fusion_v6_freq_split",
@@ -284,7 +284,7 @@
       "domain": "3d-lighting-lookdev",
       "measured_date": "2026-12-18",
       "ttl_days": 90,
-      "status": "active",
+      "status": "archived",
       "environment": "Blender 5.3 Cycles OptiX + EEVEE Next (RTX 3060 6 GB), 1920x1080 neutral --no-warm-shift optics, fresh blind Claude Opus 5.5 (xhigh) D/E audit, plus 1280x720 6-Lightgroup EXR relighting.",
       "question": "Does removing artificial fill softboxes in favor of real outdoor dusk key-to-fill ratios + Cycles Lightgroups drive a measurable blind realism win and sub-second mood exploration?",
       "winner": "lever8_physical_dusk_lg",
@@ -425,7 +425,7 @@
       "domain": "3d-craft-workflow",
       "measured_date": "2026-12-19",
       "ttl_days": 90,
-      "status": "active",
+      "status": "archived",
       "environment": "Blender 5.3.0 (Cycles OptiX + EEVEE Next OpenGL), RTX 3060 6 GB, GPT-6.3 Astra (pi xhigh) builder, Claude Opus 5.5 (claudeAgent xhigh) fresh blind judge across Rounds 9-10.",
       "question": "Does replacing monolithic prose checklists with response-based executable craft gates (blender_craft_audit.py), white-furnace calibrated dual-output Cycles/EEVEE porous wet shaders (blender_wet_surface.py), focused 2-slice builds, and Lesson-Compiler feedback eliminate Pass-1 shortcuts and lift blind realism?",
       "winner": "council_forge_v4_response_gated",
@@ -567,7 +567,7 @@
       "domain": "3d-procedural-dressing",
       "measured_date": "2026-12-18",
       "ttl_days": 90,
-      "status": "active",
+      "status": "archived",
       "environment": "Blender 5.3 CPU BVH + OptiX 24 spp verification on Bay 04 lever8_master.blend (6,221 objects, RTX 3060 6 GB).",
       "question": "Can a reusable BVH/raycast CLI automatically close the content-density realism gap (corner clutter, snapped cables, overhang runoff) in seconds with zero floating confetti or mesh clipping?",
       "winner": "blender_story_dress_bvh",
@@ -628,12 +628,67 @@
       ]
     },
     {
+      "probe_id": "probe_2026_12_ref_calibrated_choreography_lock",
+      "title": "Reference-Calibrated 3D Space & Choreography Lock vs Hardcoded Scene Presets",
+      "domain": "3d-environment-architecture",
+      "measured_date": "2026-12-19",
+      "ttl_days": 90,
+      "status": "active",
+      "environment": "Blender 5.3 + RTX 3060 6 GB + Depth-Anything-V2-Metric-Outdoor (CUDA) on Bay 04 rooftop reference plate (1672x941).",
+      "question": "Does calibrating 3D metric space from the reference plate (ref2layout --anchor + choreography_check + scale_audit --from-ref) outperform hardcoded room-size presets?",
+      "winner": "ref_calibrated_lock",
+      "routing_rule": "Lock Stage-0 clay space directly from the reference plate via ref2layout.py --anchor + choreography_check.py --strict + blender_scale_audit.py --from-ref instead of hardcoded room presets; separate fixed world geometry from camera focal/dolly choreography.",
+      "verdict_summary": "Anchor-calibrated ref2layout + choreography_check cut mean landmark error from 11.01 pp (v6 preset) to 2.71 pp (Candidate B), lifted inverse-depth rank correlation from 0.833 to 0.942, and caught v6's horizon/sky failure automatically with zero scene-specific rules.",
+      "arms": [
+        {
+          "arm_id": "ref_calibrated_lock",
+          "label": "Anchor-Calibrated ref2layout + choreography_check (Candidate B)",
+          "role": "winner",
+          "metrics": {
+            "depth_rank_corr": 0.942,
+            "inv_depth_mae": 0.103,
+            "horizon_delta_norm": 0.037,
+            "mean_landmark_error_pp": 2.71,
+            "choreo_blockers": 0
+          },
+          "summary": "Matches reference perspective, horizon, foreground wings, and distant skyline scale without cramping the walkable 10.05m x 32.40m deck.",
+          "failure_boundaries": [
+            "Uncalibrated monocular depth drifts 2-3x in absolute meters unless at least one known-height --anchor or --eye-height is supplied.",
+            "AI concept plates often contain non-rigid local vanishing points; treat ref2layout as a calibrated metric anchor, not a rigid photogrammetry scan."
+          ],
+          "artifacts": [
+            "slice-lab/ref2layout_calibrated/plan_from_ref.png",
+            "slice-lab/clean-slate-v2/v7_choreography_study/compare_hero_candidates.png"
+          ]
+        },
+        {
+          "arm_id": "hardcoded_preset_v6",
+          "label": "Hardcoded rooftop-courtyard Preset (v6 Baseline)",
+          "role": "baseline",
+          "metrics": {
+            "depth_rank_corr": 0.833,
+            "inv_depth_mae": 0.126,
+            "horizon_delta_norm": 0.14,
+            "mean_landmark_error_pp": 11.01,
+            "choreo_blockers": 2
+          },
+          "summary": "Hardcoded width/sky preset blew out lateral framing, pitched the horizon down 14% of frame height, and lost reference choreography.",
+          "failure_boundaries": [
+            "Hardcoded room presets overfit to one scene and actively fight references with different aspect/corridor ratios."
+          ],
+          "artifacts": [
+            "slice-lab/clean-slate-v2/v6_delivery/final_clean_v6_cycles.png"
+          ]
+        }
+      ]
+    },
+    {
       "probe_id": "probe_2026_12_stage0_scale_gate_and_lut_distill",
       "title": "Stage-0 Spatial Scale Gate + Offline .cube LUT Distillation (Clean-Slate v2) vs Legacy Iterative Patching (v8)",
       "domain": "3d-environment-architecture",
       "measured_date": "2026-12-18",
       "ttl_days": 90,
-      "status": "active",
+      "status": "archived",
       "environment": "Blender 5.3 (RTX 3060 6 GB), blender_scale_audit.py --strict, distill_look_to_engine.py --no-warm-shift (33^3 Adobe .cube), fresh blind Claude Opus 5.5 (xhigh) Round 8 head-to-head (A vs B).",
       "question": "Does enforcing a Stage-0 executable clay scale/breathability gate + focal-LOD budgeting + offline .cube LUT distillation beat 8 rounds of lookdev patching on a cramped layout?",
       "winner": "stage0_scale_gate_clean_v2",
@@ -700,6 +755,71 @@
           "artifacts": [
             "slice-lab/clean-slate-v2/scale_audit_proof/lever8_baseline/scale_proof_sheet.png",
             "slice-lab/step-lab/final_v8/final_v8_cycles.png"
+          ]
+        }
+      ]
+    },
+    {
+      "probe_id": "probe_2026_12_v7_lean_realscan_pbr_and_hazy_lighting",
+      "title": "Lean Real-Scan PBR + Adaptive Tessellation + Weather-Matched Lighting vs Procedural Node-Soup Shaders",
+      "domain": "3d-craft-workflow",
+      "measured_date": "2026-12-19",
+      "ttl_days": 90,
+      "status": "active",
+      "environment": "Blender 5.3 Cycles OptiX (RTX 3060 6 GB, 1280x720) on Bay 04 Candidate B (identical 2,378-quad deck mesh & camera).",
+      "question": "Does replacing sprawling procedural node-soup shaders and desert-hard lighting with lean 14-19 node real-scanned PBR + adaptive displacement + weather-matched HDRI/sun improve realism while cutting render cost?",
+      "winner": "v7_lean_realscan",
+      "routing_rule": "Use lean 10-25 node real-scanned 2K-4K PBR shaders (frequency-split Cycles adaptive 16-bit displacement + mipmapped tangent NormalMap on lightweight base meshes), match SUN.angle to atmospheric haze (4-12 deg hazy/cloudy vs 0.53 deg clear) with real HDRI/Nishita sky (zero pasted sun discs), and gate via craft_audit (shading,lighting,crispness,signage) + ref_diff radiometry.",
+      "verdict_summary": "v7 cut road shader nodes 261->19 and crane nodes 95->14 with identical 2,378 base quads, matched reference shadow B/R (0.666 vs 0.662), raised crispness to 0.999x ref / 1.124x v8, cleared 31->0 craft blockers and 3->0 radiometry findings, and rendered 64 spp faster (10.54s) than the old 16 spp shader (10.77s).",
+      "arms": [
+        {
+          "arm_id": "v7_lean_realscan",
+          "label": "v7 Lean Real-Scan PBR + Adaptive Disp + Weather-Matched HDRI (64 spp)",
+          "role": "winner",
+          "metrics": {
+            "deck_base_quads": 2378,
+            "deck_total_nodes": 19,
+            "crane_total_nodes": 14,
+            "shadow_br": 0.6664,
+            "crispness_vs_ref": 0.999,
+            "crispness_vs_v8": 1.124,
+            "render_s_64spp": 10.537,
+            "craft_blockers": 0,
+            "radiometry_findings": 0
+          },
+          "summary": "Eliminated Swiss-cheese crane cutouts, mercury puddle blobs, cold shadows, and pasted sun disc while delivering 4x sample throughput at lower file size (342 MB vs 409 MB).",
+          "failure_boundaries": [
+            "Keep unrequested text/stencils stripped from reused assets unless clearly present in the reference or brief.",
+            "Avoid overly uniform damp roughness on foreground aprons when the reference mixes matte dry patches with localized puddles."
+          ],
+          "artifacts": [
+            "slice-lab/clean-slate-v2/v7_skill_proof/compare_before_after_ref.png",
+            "slice-lab/clean-slate-v2/v7_skill_proof/compare_1to1_crops.png",
+            "slice-lab/clean-slate-v2/v7_skill_proof/proof_metrics.json"
+          ]
+        },
+        {
+          "arm_id": "old_procedural_nodesoup",
+          "label": "Old Procedural Hydrology & Noise-Cutout Stack (B Before, 16 spp)",
+          "role": "baseline",
+          "metrics": {
+            "deck_base_quads": 2378,
+            "deck_total_nodes": 261,
+            "crane_total_nodes": 95,
+            "shadow_br": 0.9904,
+            "crispness_vs_ref": 0.88,
+            "crispness_vs_v8": 0.99,
+            "render_s_16spp": 10.773,
+            "craft_blockers": 31,
+            "radiometry_findings": 3
+          },
+          "summary": "261-node procedural road + 95-node cheese crane + 0.89 deg desert sun + cold fills caused cartoon puddles, isotropic noise cutouts, and +50% cold shadows.",
+          "failure_boundaries": [
+            "Sharp procedural noise cutouts game Sobel sharpness metrics while looking synthetic at 1:1.",
+            "Do not default to blender_wet_surface.py 200-node stacks or <=1 deg sun angles on hazy/cloudy scenes."
+          ],
+          "artifacts": [
+            "slice-lab/clean-slate-v2/v7_choreography_study/B_Hero.png"
           ]
         }
       ]

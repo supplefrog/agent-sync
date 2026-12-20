@@ -12,13 +12,10 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 | 3d-asset-synthesis | `probe_2026_12_3d_multiview_pbr_synth` | 2026-12-18 | 90d | ChatGPT Images / GPT Images 2.5 | Use ChatGPT Images 2.6 in the signed-in T3 side browser for multi-view references and PBR plates. Use Nano Banana 3 only with user approval or when ChatGPT is unavailable or gated. |
 | 3d-gaussian-splatting | `probe_2026_12_3dgs_mesh_hybrid_and_multiview` | 2026-12-18 | 60d | @sparkjsdev/spark 2.4.0 + .spz Mesh+3DGS Hybrid | Use @sparkjsdev/spark (>=2.4.0) with .spz compression for Three.js Mesh+3DGS hybrids (ideal for distant skylines/backdrops with PBR foreground meshes); set HF_TOKEN before calling zero-a10g Spaces (HunyuanWorld-Mirror, Depth-Anything-3, VGGT-Omega, FLUX.2-klein-relight-brush, LBM_relighting), or use apple/ml-sharp and IC-Light v1 locally on 6 GB VRAM. |
 | web-3d-rendering | `probe_2026_12_browser_3d_webgl2_architecture` | 2026-12-18 | 90d | v3 Tiling UV0 2K PBR + UV2 Cycles GI + Planar HDR | Export complex architectural/industrial WebGL2 scenes using tiling 2K UV0 PBR + 8x anisotropy + baked UV2 Cycles GI lightmaps + half-res HDR planar wet reflections; never collapse multi-meter architecture into unique 128-512 px Smart-UV bakes. |
-| 3d-craft-workflow | `probe_2026_12_champion_fusion_v6_frequency_split_crispness` | 2026-12-19 | 90d | Clean-Slate v6 (Champion PBR Transplant + Frequency-Split NormalMap + Broad Low-Pass EEVEE) | Never rewrite verified champion PBR stacks from scratch on layout rebuilds; append proven hero PBR datablocks, frequency-split tiling tangent NormalMaps onto BSDF.Normal alongside macro 16-bit displacement, keep EEVEE non-pool damp roughness >=0.58 with broad low-pass wet masks (avoiding 0.50 SSR veins), and gate sky-excluded full-res crispness against both ref and all-time champion. |
-| 3d-lighting-lookdev | `probe_2026_12_cinematography_lightgroup_relight` | 2026-12-18 | 90d | lever8 Physical Dusk Key-to-Fill + 6 Cycles Lightgroups | Eliminate broad studio fill area lights in outdoor scenes; drive shadows from sky dome + tight-angle sun (<=1 deg) + inverse-square practicals assigned to Cycles Lightgroups so 50+ lighting balances evaluate in <0.4s with zero re-renders. |
 | color-grading-optics | `probe_2026_12_color_grade_restraint` | 2026-12-18 | 90d | final_v7 Neutral --no-warm-shift + GPT-2.5 PBR | Fix material albedos and scene lighting ratio first, then finish with neutral --no-warm-shift tone/optics (calibration.split = 0); never mask pale or mismatched assets with global shadow warm-split band-aids. |
-| 3d-craft-workflow | `probe_2026_12_council_forge_v4_porous_wet_craft_gate` | 2026-12-19 | 90d | Clean-Slate v4 (Response-Based Craft Gate + Dual Cycles/EEVEE Porous Wet Shader + Lesson Compiler) | Use blender_wet_surface.py (16-bit depression-fill hydrology + Blender 5.3 native Adaptive Subdivision + dual target='CYCLES'/'EEVEE' Toksvig AA outputs) and gate every slice with blender_craft_audit.py --strict --render <cycles> --eevee-render <eevee> + blender_scale_audit.py --strict; compile every escaped blind-judge blocker back into priors.json/gates before re-forging. |
 | multi-agent-orchestration | `probe_2026_12_model_role_split_architecture` | 2026-12-18 | 90d | GPT-6.3 Astra (Craft) + Blind Claude Opus 5.5 (xhigh Audit) + Expert Inversion | Route 2D/3D craft to GPT-6.3 Astra (pi), audit actual anonymized outputs via fresh-context blind Claude Opus 5.5 (claudeAgent, xhigh) with Blocking vs Nits split, and steer via Coordinator Expert Inversion; never let a builder self-certify consequential work. |
-| 3d-procedural-dressing | `probe_2026_12_procedural_content_density_story_dress` | 2026-12-18 | 90d | blender_story_dress.py (Unified BVH Wind-Trap Clutter + Snapped Cables + Overhang Runoff) | Run blender_story_dress.py (--passes corner-clutter,cables,runoff --camera-frustum) after base kitbash/physics to auto-populate concave wind-trap micro-clutter, surface-snapped cables with wall clips, and overhang-raycast rain/rust streaks in <20s instead of manual hand-placing. |
-| 3d-environment-architecture | `probe_2026_12_stage0_scale_gate_and_lut_distill` | 2026-12-18 | 90d | Clean-Slate v2 (Stage-0 Scale Gate + Focal Crane LOD + Neutral .cube LUT) | ALWAYS pass blender_scale_audit.py --strict --clay-proof (width/depth/clear lane/facade/crane span/sky breathing with 1.75 m mannequins) in bare clay BEFORE starting texturing or lighting, concentrate hero LOD on the top focal silhouettes, and distill target grading into native engine lamp multipliers + a 33^3 neutral .cube LUT instead of a heavy runtime neural filter. |
+| 3d-environment-architecture | `probe_2026_12_ref_calibrated_choreography_lock` | 2026-12-19 | 90d | Anchor-Calibrated ref2layout + choreography_check (Candidate B) | Lock Stage-0 clay space directly from the reference plate via ref2layout.py --anchor + choreography_check.py --strict + blender_scale_audit.py --from-ref instead of hardcoded room presets; separate fixed world geometry from camera focal/dolly choreography. |
+| 3d-craft-workflow | `probe_2026_12_v7_lean_realscan_pbr_and_hazy_lighting` | 2026-12-19 | 90d | v7 Lean Real-Scan PBR + Adaptive Disp + Weather-Matched HDRI (64 spp) | Use lean 10-25 node real-scanned 2K-4K PBR shaders (frequency-split Cycles adaptive 16-bit displacement + mipmapped tangent NormalMap on lightweight base meshes), match SUN.angle to atmospheric haze (4-12 deg hazy/cloudy vs 0.53 deg clear) with real HDRI/Nishita sky (zero pasted sun discs), and gate via craft_audit (shading,lighting,crispness,signage) + ref_diff radiometry. |
 | 3d-video-rendering | `probe_2026_12_video_temporal_stability_rtx3060` | 2026-12-18 | 90d | Vulkan EEVEE Next (32-48 spp + Raytracing) | Use Vulkan EEVEE Next (32-48 spp, 512 MiB shadow pool, raytracing on) for animated shots and fast inner-loop lookdev checks on 6 GB GPUs; reserve Cycles OIDN (64+ spp) for hero stills and UV2 GI lightmap baking; never ship low-sample (16 spp) Cycles OptiX video. |
 | web-3d-rendering | `probe_2026_12_webgpu_tsl_vs_webgl2` | 2026-12-18 | 90d | WebGPURenderer + TSL (SSR + GTAO + Bloom + GPU Atmo + HRTF Audio) | Target Three.js WebGPURenderer + TSL (with automatic WebGL2 fallback) when full-scene SSR, GTAO, GPU particles, and fast WGSL cold-start matter; keep WebGL2 planar reflection viewer when maximum universal browser compatibility is required. |
 
@@ -107,60 +104,6 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 - `slice-lab/step-lab/lever7_web_export/bay04_web_v2_webgl2.png`
 - `slice-lab/step-lab/lever7_web_export/bay04_web_v2_alt_webgl2.png`
 
-### Champion-Preserving Fusion + Frequency-Split Micro-Normal + Broad-Wet EEVEE (v6) vs Clean-Slate Rewrite (v4) & Cramped Legacy Champion (v8) (`probe_2026_12_champion_fusion_v6_frequency_split_crispness`)
-
-- **Domain:** `3d-craft-workflow` | **Measured:** `2026-12-19` | **TTL:** `90` days
-- **Environment:** Blender 5.3.0 (Cycles OptiX + EEVEE Next OpenGL), RTX 3060 6 GB, GPT-6.3 Astra (pi xhigh) builder, Claude Opus 5.5 (claudeAgent xhigh) fresh blind judge across Rounds 11-14.
-- **Question:** Can transplanting verified champion PBR datablocks + frequency-split tiling tangent NormalMaps (1-5mm grain) alongside macro 16-bit displacement + broad low-pass EEVEE wetness (above 0.50 SSR cutoff) fuse wide breathable scale with 1:1 photographic crispness in both Cycles and EEVEE?
-- **Routing Rule:** Never rewrite verified champion PBR stacks from scratch on layout rebuilds; append proven hero PBR datablocks, frequency-split tiling tangent NormalMaps onto BSDF.Normal alongside macro 16-bit displacement, keep EEVEE non-pool damp roughness >=0.58 with broad low-pass wet masks (avoiding 0.50 SSR veins), and gate sky-excluded full-res crispness against both ref and all-time champion.
-- **Measured Verdict:** Clean-Slate v6 beat all-time crispness champion v8 across 4/5 pillars in fresh Blind Round 14 (0 blocking defects, READY TO SHIP, 7.0/6.5 UE5 realism), hitting 95% of v8 sky-excluded sharpness (shutter +38% sharper), 0 EEVEE puddle-rim veins, 94.7% EEVEE sharpness retention, and dead-neutral shadows (R-B -0.02/-0.07) on a 12-14m breathable rooftop with full semi-gantry crane.
-
-| Arm | Role | Key Measured Metrics | Summary |
-| --- | --- | --- | --- |
-| Clean-Slate v6 (Champion PBR Transplant + Frequency-Split NormalMap + Broad Low-Pass EEVEE) | **winner** | `blind_r14_pillars_won=4`, `blind_r14_blocking_defects=0`, `blind_r14_cycles_ue5_score=7`, `blind_r14_eevee_ue5_score=6.5`, `sky_excluded_sobel_ratio_vs_v8=0.95`, `eevee_sharpness_retention_pct=94.7`, `eevee_subbox_vein_lines=0`, `shadow_r_minus_b_cycles=-0.02`, `shadow_r_minus_b_eevee=-0.07`, `cycles_eevee_whole_mae=13.6`, `cycles_eevee_deck_mae=14.7`, `ocio_lut_max_err=0` | Unites expansive breathable rooftop scale, complete engineered semi-gantry crane + flush wall pilasters, backlit cloth, and 1:1 photographic crispness across both Cycles and real-time EEVEE. |
-| Legacy Final v8 (Cramped 5-6m Corridor Champion) | baseline | `blind_r14_pillars_won=1`, `blind_r14_cycles_ue5_score=7.5`, `blind_r14_eevee_ue5_score=7`, `eevee_subbox_vein_lines=2`, `deck_glints_cycles=26.8`, `deck_glints_eevee=36.4` | Marginally crisper close-up surfaces (+5% sky-excluded Sobel), but failed spatial openness (narrow corridor), crane engineering (brackets bolted on brick, no cab/lattice/bogies), missing fence cloth, and Cycles/EEVEE glint artifacts. |
-
-**Failure Boundaries:**
-- **Clean-Slate v6 (Champion PBR Transplant + Frequency-Split NormalMap + Broad Low-Pass EEVEE):** Whole-deck 2048px 16-bit displacement (~14 mm/texel) looks waxy unless paired with a distinct tiling tangent NormalMap on BSDF.Normal.
-- **Clean-Slate v6 (Champion PBR Transplant + Frequency-Split NormalMap + Broad Low-Pass EEVEE):** EEVEE Next screen-space raytracing has a ~0.50 roughness cutoff: narrow damp capillary streaks crossing 0.50 create bright tan puddle-rim veins unless EEVEE non-pool damp roughness stays >=0.58 and Coat uses a low-pass broad wetness mask.
-- **Clean-Slate v6 (Champion PBR Transplant + Frequency-Split NormalMap + Broad Low-Pass EEVEE):** On 6 GB VRAM GPUs at 1080p with max_subdivisions>=10, enable use_auto_tile=True (tile_size=512) + dicing_rate=1.25 to prevent OptiX CUDA illegal-address OOMs.
-- **Legacy Final v8 (Cramped 5-6m Corridor Champion):** Iterative patching on a flawed 6m layout cannot recover expansive scale without a Stage-0 gated rebuild; conversely, clean-slate rewrites lose crispness unless champion PBR stacks are explicitly transplanted.
-
-**Verified Artifacts:**
-- `slice-lab/clean-slate-v2/v6_delivery/final_clean_v6_cycles.png`
-- `slice-lab/clean-slate-v2/v6_delivery/final_clean_v6_eevee.png`
-- `slice-lab/clean-slate-v2/v6_delivery/final_clean_v6_alt.png`
-- `slice-lab/clean-slate-v2/v6_delivery/final_clean_v6_crops.png`
-- `slice-lab/clean-slate-v2/v6_delivery/roi_v6_eevee_vein_fix.png`
-- `slice-lab/Compare.html`
-- `slice-lab/step-lab/final_v8/final_v8_cycles.png`
-- `slice-lab/step-lab/final_v8/final_v8_eevee.png`
-
-### Cinematography Key-to-Fill Overhaul & Sub-Second Multi-Lightgroup Relighting (v8 vs v7) (`probe_2026_12_cinematography_lightgroup_relight`)
-
-- **Domain:** `3d-lighting-lookdev` | **Measured:** `2026-12-18` | **TTL:** `90` days
-- **Environment:** Blender 5.3 Cycles OptiX + EEVEE Next (RTX 3060 6 GB), 1920x1080 neutral --no-warm-shift optics, fresh blind Claude Opus 5.5 (xhigh) D/E audit, plus 1280x720 6-Lightgroup EXR relighting.
-- **Question:** Does removing artificial fill softboxes in favor of real outdoor dusk key-to-fill ratios + Cycles Lightgroups drive a measurable blind realism win and sub-second mood exploration?
-- **Routing Rule:** Eliminate broad studio fill area lights in outdoor scenes; drive shadows from sky dome + tight-angle sun (<=1 deg) + inverse-square practicals assigned to Cycles Lightgroups so 50+ lighting balances evaluate in <0.4s with zero re-renders.
-- **Measured Verdict:** final_v8 swept final_v7 by +0.5 on both Cycles and EEVEE in blind Opus v7 review (0 blockers; stair contrast sigma 32.6->47.6, left puddle spill 63->96, EEVEE puddle clip 17%->0.09%, floor HF detail 0.830->0.973), while 50 Lightgroup variants ran in 0.361s on CUDA and 6 cinema moods rendered in 166-184 ms each.
-
-| Arm | Role | Key Measured Metrics | Summary |
-| --- | --- | --- | --- |
-| lever8 Physical Dusk Key-to-Fill + 6 Cycles Lightgroups | **winner** | `blind_opus_delta_vs_v7=0.5`, `blockers=0`, `stair_contrast_sigma=47.6`, `left_puddle_spill_luma=96`, `eevee_puddle_clip_pct=0.09`, `floor_hf_detail_ratio=0.9727`, `relight_50v_cuda_s=0.3612`, `per_mood_ocio_ms=168` | Dramatic stormy sky, visible sunset disk, crisp raking sunlight, localized warm practical reflections, cool-neutral shadows (R-B +1.9/255), and 168 ms/mood zero-rerender relighting. |
-| lever7 With 4 Overhead Fill Softboxes (8190/254/166/137 W) | baseline | `blind_opus_delta_vs_v7=0`, `stair_contrast_sigma=32.6`, `left_puddle_spill_luma=63`, `eevee_puddle_clip_pct=17`, `floor_hf_detail_ratio=0.8297` | Great GPT-2.5 materials and neutral grade, but broad fill softboxes flattened 3D relief and washed out the upper sky and sunset disk. |
-
-**Failure Boundaries:**
-- **lever8 Physical Dusk Key-to-Fill + 6 Cycles Lightgroups:** Cycles only denoises Combined by default; boosting an individual low-sample practical Lightgroup >3x (e.g., midnight noir) amplifies raw Monte Carlo noise unless each Lightgroup pass is OIDN-denoised with albedo/normal guides.
-- **lever7 With 4 Overhead Fill Softboxes (8190/254/166/137 W):** Broad overhead fill area lights destroy grazing relief on displaced surfaces and force higher sun/practical wattage that clips EEVEE puddles.
-
-**Verified Artifacts:**
-- `slice-lab/step-lab/final_v8/final_v8_cycles.png`
-- `slice-lab/step-lab/final_v8/final_v8_eevee.png`
-- `slice-lab/step-lab/final_v8/final_v8_crops.png`
-- `slice-lab/frontiers/a3_neural_relight/best_relight_50v.png`
-- `slice-lab/frontiers/a3_neural_relight/lightgroup_6moods_sheet.png`
-- `slice-lab/step-lab/final_v7/final_v7_cycles.png`
-
 ### Color / Grade Restraint: Neutral --no-warm-shift + GPT-2.5 PBR (final_v7) vs Global Shadow B/R Warm Split (final_v6) (`probe_2026_12_color_grade_restraint`)
 
 - **Domain:** `color-grading-optics` | **Measured:** `2026-12-18` | **TTL:** `90` days
@@ -186,35 +129,6 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 - `slice-lab/step-lab/final_v6/final_v6_optics_metrics.json`
 - `slice-lab/step-lab/final_v6/diff_report_final_v6.json`
 
-### Response-Based Craft Gate + Dual-Output Porous Wet Adaptive Surface + Lesson Compiler (Clean-Slate v4) vs Unaudited Monolithic Stage-1 Build (v2) (`probe_2026_12_council_forge_v4_porous_wet_craft_gate`)
-
-- **Domain:** `3d-craft-workflow` | **Measured:** `2026-12-19` | **TTL:** `90` days
-- **Environment:** Blender 5.3.0 (Cycles OptiX + EEVEE Next OpenGL), RTX 3060 6 GB, GPT-6.3 Astra (pi xhigh) builder, Claude Opus 5.5 (claudeAgent xhigh) fresh blind judge across Rounds 9-10.
-- **Question:** Does replacing monolithic prose checklists with response-based executable craft gates (blender_craft_audit.py), white-furnace calibrated dual-output Cycles/EEVEE porous wet shaders (blender_wet_surface.py), focused 2-slice builds, and Lesson-Compiler feedback eliminate Pass-1 shortcuts and lift blind realism?
-- **Routing Rule:** Use blender_wet_surface.py (16-bit depression-fill hydrology + Blender 5.3 native Adaptive Subdivision + dual target='CYCLES'/'EEVEE' Toksvig AA outputs) and gate every slice with blender_craft_audit.py --strict --render <cycles> --eevee-render <eevee> + blender_scale_audit.py --strict; compile every escaped blind-judge blocker back into priors.json/gates before re-forging.
-- **Measured Verdict:** Live negative control caught 29 real shortcuts in v2; Council Forge + Lesson Compiler lifted fresh blind Opus scores from 4.5/4.0 (v2) -> 6.5/5.0 (v3) -> 7.0/6.5 (v4, READY TO SHIP, 0 blockers), slashing EEVEE deck glitter 16.4x (44.3 -> 2.7/10k px), deck MAE 17.66 -> 10.74/255, and enforcing full 20.35m paired crane rails on 3 proud 0.00m-offset H-columns in 3.73 GB peak VRAM.
-
-| Arm | Role | Key Measured Metrics | Summary |
-| --- | --- | --- | --- |
-| Clean-Slate v4 (Response-Based Craft Gate + Dual Cycles/EEVEE Porous Wet Shader + Lesson Compiler) | **winner** | `blind_opus_cycles_score=7`, `blind_opus_eevee_score=6.5`, `blind_opus_blocking_defects=0`, `craft_audit_blockers=0`, `eevee_strict_glitter_10k=2.7`, `cycles_strict_glitter_10k=5.9`, `cycles_eevee_deck_mae_255=10.74`, `cycles_eevee_whole_mae_255=10.59`, `shadow_r_minus_b_cycles=0.7`, `shadow_r_minus_b_eevee=0.6`, `runway_length_m=20.35`, `ground_rail_length_m=20.34`, `column_runway_offset_m=0`, `cloth_mass_kg=0.352`, `cloth_backlight_transmittance=0.1458`, `peak_vram_gb=3.732`, `render_1080p_cycles_s=16.15`, `ocio_lut_max_err=0` | Unanimous Round 10 blind sweep with zero blocking defects and READY TO SHIP verdict; proved Pass-1 builder obedience across Slice A, Slice B, and surgical v4 forge. |
-| Clean-Slate v2 (Monolithic Stage-1 Prompt Without Response-Based Craft Gate) | baseline | `blind_opus_cycles_score=4.5`, `blind_opus_eevee_score=4`, `craft_audit_blockers=29`, `cycles_eevee_whole_mae_255=14.46`, `cloth_mass_kg=350`, `cloth_backlight_transmittance=0.0005` | Locked breathable 11.9m x 26.5m clay scale, but without response-based craft gates the builder cut corners on uint8 heightmaps, mirror pools, 350kg opaque cloth, masonry-bolted crane, 1.83x stretched barriers, floating genset, and bare skyline boxes. |
-
-**Failure Boundaries:**
-- **Clean-Slate v4 (Response-Based Craft Gate + Dual Cycles/EEVEE Porous Wet Shader + Lesson Compiler):** EEVEE lacks Cycles adaptive subpixel dicing; always use dual target='CYCLES'/'EEVEE' material outputs with grazing/distance Toksvig AA and temporary simplify_subdivision_render=2 during EEVEE renders.
-- **Clean-Slate v4 (Response-Based Craft Gate + Dual Cycles/EEVEE Porous Wet Shader + Lesson Compiler):** EEVEE Next Vulkan backend can intermittently drop shadows under tight 6 GB VRAM; pass --gpu-backend opengl for deterministic EEVEE renders.
-- **Clean-Slate v4 (Response-Based Craft Gate + Dual Cycles/EEVEE Porous Wet Shader + Lesson Compiler):** Blender 5.3 ClothSettings.mass is per-vertex (set sigma*area/N_verts, not total kg).
-- **Clean-Slate v2 (Monolithic Stage-1 Prompt Without Response-Based Craft Gate):** Monolithic 12-goal briefs without response-based executable gates invite silent shortcuts on ungated secondary assets.
-
-**Verified Artifacts:**
-- `slice-lab/clean-slate-v2/v4_delivery/final_clean_v4_cycles.png`
-- `slice-lab/clean-slate-v2/v4_delivery/final_clean_v4_eevee.png`
-- `slice-lab/clean-slate-v2/v4_delivery/final_clean_v4_alt.png`
-- `slice-lab/clean-slate-v2/v4_delivery/final_clean_v4_crops.png`
-- `slice-lab/clean-slate-v2/v4_delivery/craft_audit_1080p/craft_audit.json`
-- `slice-lab/clean-slate-v2/wet_surface_proof/wet_ab_grazing.png`
-- `slice-lab/clean-slate-v2/final_delivery/final_clean_v2_cycles.png`
-- `slice-lab/clean-slate-v2/craft_audit_proof/clean_v2_neg_control/craft_audit.json`
-
 ### Model Role Split: Astra Craft + Fresh Blind Opus Audit + Coordinator Expert Inversion vs Single-Model Self-Graded Loop (`probe_2026_12_model_role_split_architecture`)
 
 - **Domain:** `multi-agent-orchestration` | **Measured:** `2026-12-18` | **TTL:** `90` days
@@ -239,58 +153,51 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 - `slice-lab/step-lab/final_v7/_blind_v6_key.json`
 - `Totality/lab/dusk-approach.png`
 
-### Procedural Content-Density Dressing (BVH Wind Traps + Snapped Cables + Overhang Runoff) vs Manual Prop Dressing (`probe_2026_12_procedural_content_density_story_dress`)
+### Reference-Calibrated 3D Space & Choreography Lock vs Hardcoded Scene Presets (`probe_2026_12_ref_calibrated_choreography_lock`)
 
-- **Domain:** `3d-procedural-dressing` | **Measured:** `2026-12-18` | **TTL:** `90` days
-- **Environment:** Blender 5.3 CPU BVH + OptiX 24 spp verification on Bay 04 lever8_master.blend (6,221 objects, RTX 3060 6 GB).
-- **Question:** Can a reusable BVH/raycast CLI automatically close the content-density realism gap (corner clutter, snapped cables, overhang runoff) in seconds with zero floating confetti or mesh clipping?
-- **Routing Rule:** Run blender_story_dress.py (--passes corner-clutter,cables,runoff --camera-frustum) after base kitbash/physics to auto-populate concave wind-trap micro-clutter, surface-snapped cables with wall clips, and overhang-raycast rain/rust streaks in <20s instead of manual hand-placing.
-- **Measured Verdict:** Dressed a 6,221-object scene in 18.86s CPU: 260 low-chroma micro-clutter pieces in real concave dihedral wind traps (0.0005 mm max floor gap, 0 clips), 4 floor/wall-snapped cables + 8 3D wall saddle-clips (0.0 mm endpoint slip), 52,702 overhang-raycast runoff vertices from 25 real overhangs, 0 lint blockers, 4.30 GB peak VRAM, 8/8 unit tests passed.
-
-| Arm | Role | Key Measured Metrics | Summary |
-| --- | --- | --- | --- |
-| blender_story_dress.py (Unified BVH Wind-Trap Clutter + Snapped Cables + Overhang Runoff) | **winner** | `cpu_dress_s_6221_objs=18.86`, `clutter_pieces=260`, `max_floor_gap_mm=0.0005`, `obstacle_clips=0`, `snapped_cables=4`, `wall_saddle_clips=8`, `cable_endpoint_slip_mm=0`, `overhang_runoff_verts=52702`, `peak_vram_gb=4.303`, `lint_blockers=0`, `unit_tests_passed=8` | Fast, non-destructive, scene-agnostic BVH storytelling pass grounded strictly on physical geometry with zero floating confetti. |
-| Manual Hand-Placing / Uniform Noise Scatter | baseline | `reusability=0` | Manual dressing does not scale across scenes; uniform scatter puts confetti in open lanes and uniform grime on bare overhangs. |
-
-**Failure Boundaries:**
-- **blender_story_dress.py (Unified BVH Wind-Trap Clutter + Snapped Cables + Overhang Runoff):** Always inspect native 1:1 ROIs on first pass: coarse cable endpoints may need exact mesh-port coordinates, and smooth grit mounds read fake unless replaced by low-profile 5-11 mm angular crushed-stone aprons.
-- **blender_story_dress.py (Unified BVH Wind-Trap Clutter + Snapped Cables + Overhang Runoff):** Automatically split shared facade mesh datablocks before painting story_runoff_mask so distant instanced skyline copies stay unaffected.
-- **Manual Hand-Placing / Uniform Noise Scatter:** Uniform surface scatter fails blind realism audits immediately (confetti tell).
-
-**Verified Artifacts:**
-- `slice-lab/frontiers/a4_content_density/proof_before_after.png`
-- `slice-lab/frontiers/a4_content_density/roi_clutter_barriers.png`
-- `slice-lab/frontiers/a4_content_density/roi_cables_gen_tripod.png`
-- `slice-lab/frontiers/a4_content_density/roi_runoff_wall_ac.png`
-- `slice-lab/frontiers/a4_content_density/audit.json`
-
-### Stage-0 Spatial Scale Gate + Offline .cube LUT Distillation (Clean-Slate v2) vs Legacy Iterative Patching (v8) (`probe_2026_12_stage0_scale_gate_and_lut_distill`)
-
-- **Domain:** `3d-environment-architecture` | **Measured:** `2026-12-18` | **TTL:** `90` days
-- **Environment:** Blender 5.3 (RTX 3060 6 GB), blender_scale_audit.py --strict, distill_look_to_engine.py --no-warm-shift (33^3 Adobe .cube), fresh blind Claude Opus 5.5 (xhigh) Round 8 head-to-head (A vs B).
-- **Question:** Does enforcing a Stage-0 executable clay scale/breathability gate + focal-LOD budgeting + offline .cube LUT distillation beat 8 rounds of lookdev patching on a cramped layout?
-- **Routing Rule:** ALWAYS pass blender_scale_audit.py --strict --clay-proof (width/depth/clear lane/facade/crane span/sky breathing with 1.75 m mannequins) in bare clay BEFORE starting texturing or lighting, concentrate hero LOD on the top focal silhouettes, and distill target grading into native engine lamp multipliers + a 33^3 neutral .cube LUT instead of a heavy runtime neural filter.
-- **Measured Verdict:** In 1 clean-slate pass, Stage-0 gated clean_v2 won Blind Opus v8 (0 blockers) over the 8-round legacy final_v8 on spatial scale (11.93m vs 6.30m width, 8.01m vs 3.92m lane, 6.25m vs 1.76m bottleneck, 20.3% vs 9.6% open sky), heavy-duty crane + cab + altitude feel, and cool-neutral lighting — while cutting 1080p Cycles render time 3.8x (16.0s vs 60.4s) and peak VRAM 38% (2.95 vs 4.78 GB), with 0.000000 OCIO .cube LUT error and ClipW 4699->0.
+- **Domain:** `3d-environment-architecture` | **Measured:** `2026-12-19` | **TTL:** `90` days
+- **Environment:** Blender 5.3 + RTX 3060 6 GB + Depth-Anything-V2-Metric-Outdoor (CUDA) on Bay 04 rooftop reference plate (1672x941).
+- **Question:** Does calibrating 3D metric space from the reference plate (ref2layout --anchor + choreography_check + scale_audit --from-ref) outperform hardcoded room-size presets?
+- **Routing Rule:** Lock Stage-0 clay space directly from the reference plate via ref2layout.py --anchor + choreography_check.py --strict + blender_scale_audit.py --from-ref instead of hardcoded room presets; separate fixed world geometry from camera focal/dolly choreography.
 
 | Arm | Role | Key Measured Metrics | Summary |
 | --- | --- | --- | --- |
-| Clean-Slate v2 (Stage-0 Scale Gate + Focal Crane LOD + Neutral .cube LUT) | **winner** | `corridor_width_m=11.93`, `walkable_lane_median_m=8.01`, `walkable_bottleneck_m=6.25`, `crane_span_m=13.39`, `crane_clearance_m=6.64`, `open_sky_pct=20.29`, `hero_1080p_cycles_s=16.03`, `peak_vram_gb=2.945`, `lut_ocio_max_err=0`, `lut_neutral_rb_drift=0`, `blind_v8_blockers=0` | Unmistakable high-rise walkable rooftop feel, true heavy-duty 20-ton crane + glazed cab + cloth-sim fence rag, 3.8x faster renders, and 38% lower VRAM in a single Stage-1 pass. |
-| Legacy final_v8 (8 Rounds Lookdev on Unvalidated 6.3 m Layout) | baseline | `corridor_width_m=6.305`, `walkable_lane_median_m=3.92`, `walkable_bottleneck_m=1.76`, `crane_span_m=7.75`, `crane_clearance_m=4.94`, `open_sky_pct=9.57`, `hero_1080p_cycles_s=60.35`, `peak_vram_gb=4.779` | Superior 1:1 brick/barrier/shutter micro-surfaces after 8 rounds, but failed Stage-0 scale gate (4 blockers) and could never escape its cramped alley feel. |
+| Anchor-Calibrated ref2layout + choreography_check (Candidate B) | **winner** | `depth_rank_corr=0.942`, `inv_depth_mae=0.103`, `horizon_delta_norm=0.037`, `mean_landmark_error_pp=2.71`, `choreo_blockers=0` | Matches reference perspective, horizon, foreground wings, and distant skyline scale without cramping the walkable 10.05m x 32.40m deck. |
+| Hardcoded rooftop-courtyard Preset (v6 Baseline) | baseline | `depth_rank_corr=0.833`, `inv_depth_mae=0.126`, `horizon_delta_norm=0.14`, `mean_landmark_error_pp=11.01`, `choreo_blockers=2` | Hardcoded width/sky preset blew out lateral framing, pitched the horizon down 14% of frame height, and lost reference choreography. |
 
 **Failure Boundaries:**
-- **Clean-Slate v2 (Stage-0 Scale Gate + Focal Crane LOD + Neutral .cube LUT):** First-pass clean-slate builds still need high-LOD 1:1 surface assets (chipped barriers, proper brick scale, windowed mid-rise skyline donors) on Stage 2 to match multi-pass 1:1 micro-surface realism.
-- **Clean-Slate v2 (Stage-0 Scale Gate + Focal Crane LOD + Neutral .cube LUT):** Always check cloth-sim fence rag opacity/sag at 1:1 so it does not read as stiff opaque leather.
-- **Legacy final_v8 (8 Rounds Lookdev on Unvalidated 6.3 m Layout):** No amount of downstream shader or lighting iteration fixes a half-scale layout once baked in on Pass 1.
+- **Anchor-Calibrated ref2layout + choreography_check (Candidate B):** Uncalibrated monocular depth drifts 2-3x in absolute meters unless at least one known-height --anchor or --eye-height is supplied.
+- **Anchor-Calibrated ref2layout + choreography_check (Candidate B):** AI concept plates often contain non-rigid local vanishing points; treat ref2layout as a calibrated metric anchor, not a rigid photogrammetry scan.
+- **Hardcoded rooftop-courtyard Preset (v6 Baseline):** Hardcoded room presets overfit to one scene and actively fight references with different aspect/corridor ratios.
 
 **Verified Artifacts:**
-- `slice-lab/clean-slate-v2/stage0_clay/scale_audit/scale_proof_sheet.png`
-- `slice-lab/clean-slate-v2/final_delivery/final_clean_v2_cycles.png`
-- `slice-lab/clean-slate-v2/final_delivery/final_clean_v2_eevee.png`
-- `slice-lab/clean-slate-v2/final_delivery/final_clean_v2_alt.png`
-- `slice-lab/clean-slate-v2/final_delivery/distilled_lut/distilled_look.cube`
-- `slice-lab/clean-slate-v2/final_delivery/distilled_lut/lut_preview_ab.png`
-- `slice-lab/clean-slate-v2/scale_audit_proof/lever8_baseline/scale_proof_sheet.png`
-- `slice-lab/step-lab/final_v8/final_v8_cycles.png`
+- `slice-lab/ref2layout_calibrated/plan_from_ref.png`
+- `slice-lab/clean-slate-v2/v7_choreography_study/compare_hero_candidates.png`
+- `slice-lab/clean-slate-v2/v6_delivery/final_clean_v6_cycles.png`
+
+### Lean Real-Scan PBR + Adaptive Tessellation + Weather-Matched Lighting vs Procedural Node-Soup Shaders (`probe_2026_12_v7_lean_realscan_pbr_and_hazy_lighting`)
+
+- **Domain:** `3d-craft-workflow` | **Measured:** `2026-12-19` | **TTL:** `90` days
+- **Environment:** Blender 5.3 Cycles OptiX (RTX 3060 6 GB, 1280x720) on Bay 04 Candidate B (identical 2,378-quad deck mesh & camera).
+- **Question:** Does replacing sprawling procedural node-soup shaders and desert-hard lighting with lean 14-19 node real-scanned PBR + adaptive displacement + weather-matched HDRI/sun improve realism while cutting render cost?
+- **Routing Rule:** Use lean 10-25 node real-scanned 2K-4K PBR shaders (frequency-split Cycles adaptive 16-bit displacement + mipmapped tangent NormalMap on lightweight base meshes), match SUN.angle to atmospheric haze (4-12 deg hazy/cloudy vs 0.53 deg clear) with real HDRI/Nishita sky (zero pasted sun discs), and gate via craft_audit (shading,lighting,crispness,signage) + ref_diff radiometry.
+
+| Arm | Role | Key Measured Metrics | Summary |
+| --- | --- | --- | --- |
+| v7 Lean Real-Scan PBR + Adaptive Disp + Weather-Matched HDRI (64 spp) | **winner** | `deck_base_quads=2378`, `deck_total_nodes=19`, `crane_total_nodes=14`, `shadow_br=0.6664`, `crispness_vs_ref=0.999`, `crispness_vs_v8=1.124`, `render_s_64spp=10.537`, `craft_blockers=0`, `radiometry_findings=0` | Eliminated Swiss-cheese crane cutouts, mercury puddle blobs, cold shadows, and pasted sun disc while delivering 4x sample throughput at lower file size (342 MB vs 409 MB). |
+| Old Procedural Hydrology & Noise-Cutout Stack (B Before, 16 spp) | baseline | `deck_base_quads=2378`, `deck_total_nodes=261`, `crane_total_nodes=95`, `shadow_br=0.9904`, `crispness_vs_ref=0.88`, `crispness_vs_v8=0.99`, `render_s_16spp=10.773`, `craft_blockers=31`, `radiometry_findings=3` | 261-node procedural road + 95-node cheese crane + 0.89 deg desert sun + cold fills caused cartoon puddles, isotropic noise cutouts, and +50% cold shadows. |
+
+**Failure Boundaries:**
+- **v7 Lean Real-Scan PBR + Adaptive Disp + Weather-Matched HDRI (64 spp):** Keep unrequested text/stencils stripped from reused assets unless clearly present in the reference or brief.
+- **v7 Lean Real-Scan PBR + Adaptive Disp + Weather-Matched HDRI (64 spp):** Avoid overly uniform damp roughness on foreground aprons when the reference mixes matte dry patches with localized puddles.
+- **Old Procedural Hydrology & Noise-Cutout Stack (B Before, 16 spp):** Sharp procedural noise cutouts game Sobel sharpness metrics while looking synthetic at 1:1.
+- **Old Procedural Hydrology & Noise-Cutout Stack (B Before, 16 spp):** Do not default to blender_wet_surface.py 200-node stacks or <=1 deg sun angles on hazy/cloudy scenes.
+
+**Verified Artifacts:**
+- `slice-lab/clean-slate-v2/v7_skill_proof/compare_before_after_ref.png`
+- `slice-lab/clean-slate-v2/v7_skill_proof/compare_1to1_crops.png`
+- `slice-lab/clean-slate-v2/v7_skill_proof/proof_metrics.json`
+- `slice-lab/clean-slate-v2/v7_choreography_study/B_Hero.png`
 
 ### Video Temporal Stability & Speed (RTX 3060 6 GB): Vulkan EEVEE Next 32-48 spp vs Cycles OptiX 16 spp vs Cycles OIDN 64 spp (`probe_2026_12_video_temporal_stability_rtx3060`)
 
@@ -347,3 +254,11 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 - `slice-lab/frontiers/a2_webgpu_audio/viewer/index.html`
 - `slice-lab/frontiers/a2_webgpu_audio/viewer/soundscape.js`
 - `slice-lab/step-lab/lever7_web_export/bay04_web_v3_webgl2.png`
+
+## Archived Probes
+
+- `probe_2026_12_champion_fusion_v6_frequency_split_crispness` (2026-12-19): Champion-Preserving Fusion + Frequency-Split Micro-Normal + Broad-Wet EEVEE (v6) vs Clean-Slate Rewrite (v4) & Cramped Legacy Champion (v8)
+- `probe_2026_12_cinematography_lightgroup_relight` (2026-12-18): Cinematography Key-to-Fill Overhaul & Sub-Second Multi-Lightgroup Relighting (v8 vs v7)
+- `probe_2026_12_council_forge_v4_porous_wet_craft_gate` (2026-12-19): Response-Based Craft Gate + Dual-Output Porous Wet Adaptive Surface + Lesson Compiler (Clean-Slate v4) vs Unaudited Monolithic Stage-1 Build (v2)
+- `probe_2026_12_procedural_content_density_story_dress` (2026-12-18): Procedural Content-Density Dressing (BVH Wind Traps + Snapped Cables + Overhang Runoff) vs Manual Prop Dressing
+- `probe_2026_12_stage0_scale_gate_and_lut_distill` (2026-12-18): Stage-0 Spatial Scale Gate + Offline .cube LUT Distillation (Clean-Slate v2) vs Legacy Iterative Patching (v8)

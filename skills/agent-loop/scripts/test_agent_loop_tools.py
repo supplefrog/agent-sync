@@ -762,15 +762,16 @@ class CapabilityProbeTests(unittest.TestCase):
         self.assertGreaterEqual(len(pbr_items), 1)
 
         # Archived old probe does NOT trigger stale_count
+        orig_archived = sum(1 for p in ledger["probes"] if p.get("status") == "archived")
         archived_ledger = json.loads(json.dumps(ledger))
         archived_probe = json.loads(json.dumps(archived_ledger["probes"][0]))
         archived_probe["probe_id"] = "probe_2024_01_legacy"
         archived_probe["measured_date"] = "2024-01-01"
         archived_probe["status"] = "archived"
         archived_ledger["probes"].append(archived_probe)
-        rep = cp.check_staleness(archived_ledger, as_of=cp._parse_iso_date("2026-12-18"))
+        rep = cp.check_staleness(archived_ledger, as_of=cp._parse_iso_date("2026-12-20"))
         self.assertTrue(rep["all_fresh"])
-        self.assertEqual(rep["archived_count"], 1)
+        self.assertEqual(rep["archived_count"], orig_archived + 1)
 
         # Malformed winner rejected
         bad_probe = json.loads(json.dumps(archived_probe))
