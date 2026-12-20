@@ -1,70 +1,69 @@
 ---
 name: catch-up
-description: Trigger this if the user says 'catch up' or 'catch me up'.
+description: Trigger when the user says 'catch up', 'catch me up', 'catch up my threads', or 'catchup my threads' to re-enter a cold thread, drop and settle obsolete work, or triage the unsettled T3 thread shelf.
 ---
 
 # Catch Up
 
-Get the user back into flow on an old thread with minimal cognitive load, or
-clear it out if the work is no longer needed.
+Get back into flow on a cold thread in 15 seconds, clear out finished/obsolete work, or triage the unsettled T3 shelf.
 
-A "catch up" request authorizes closing this thread's own PRs/issues, posting
-the teammate handoff comment, rebasing with `--force-with-lease`, cleaning up
-task-started resources, and settling on Drop. Never merge or close a teammate's
-PR. Use `github-follow-up` for every GitHub comment.
+A single-thread "catch up" authorizes:
+- Syncing personal repos with `origin` (fetch, fast-forward/rebase clean branches, push unpushed clean commits).
+- Auto-closing this thread's own clearly obsolete/superseded PRs or issues, and auto-rebasing own PR branches with `--force-with-lease` when clearly needed and safe.
+- Stopping task-started resources by recorded handle, calling `unwatch_pull_request`, and settling on Drop (`t3_thread_organize`).
 
-## 1. Check if the work is still needed
+Never merge or close someone else's PR, touch uncommitted user edits, or kill processes by port/name/pattern. Delegate every GitHub inspection, comment, and PR/issue mutation to `github-follow-up`.
 
-Fetch latest `origin` and verify against live GitHub and the current default
-branch:
+## Single-Thread Catch-Up (`catch up` / `catch me up`)
 
-- Was our PR already merged or closed?
-- Does the problem still exist on the default branch (not fixed, removed, or
-  obsoleted by newer architecture)?
-- Is a core teammate already further along (merged fix or further-along open
-  PR)?
-- Is it still significant enough to deserve the user's attention?
+Detect the thread's mode, then choose **DROP** (only when evidence is clear) vs **CONTINUE** (still needed or borderline).
 
-Choose **DROP** only when the evidence is clear. Choose **CONTINUE** when the
-work is still needed or when dropping is a borderline call.
+### Mode A — External OSS PR / Issue
 
-## 2A. DROP — close, notify, clean up, settle
+1. **Verify live state** via `github-follow-up` against freshly fetched base and live GitHub:
+   - Already merged/closed, or problem fixed/obsoleted on the default branch?
+   - Another open PR *actually viable* (active reviews/CI, not merely existing) and further along?
+2. **DROP:**
+   - Close this thread's own open PR(s) and obsolete issues we opened with a concise, humanized one-line reason. Leave shared bug/feature issues open if another open PR will close them. Skip coworker-style handoff pings on external OSS PRs unless there is real technical evidence to share.
+   - Run **Clean Up**, call `unwatch_pull_request` if watching, and if every write succeeded, call `t3_thread_organize` (`settle`) last + brief receipt. On any failure, report the blocker and leave unsettled.
+3. **CONTINUE:**
+   - Check base-branch changes since divergence for conceptual conflicts (changed APIs, invariants, moved/deleted paths). If the implementation no longer fits, stop before pushing and note the smallest credible rewrite in the ELI5.
+   - Otherwise, when a rebase is clearly needed (conflicts, stale base, or requested) and safe (respecting `CONTRIBUTING.md` and active line-by-line reviews), rebase onto the freshly fetched base (disposable worktree if dirty), verify intent with `git range-diff`, run focused checks, and push with `--force-with-lease` against the pre-rebase head SHA.
+   - Leave unsettled and post the **15-Second ELI5**.
 
-1. **Close:** Close this thread's open PR(s) and obsolete issues we opened,
-   with a one-line reason. If closing in favor of a teammate's *open* PR, leave
-   the shared bug/feature issue open for their PR to close.
-2. **Notify:** If closed in favor of a teammate's open PR, comment on their PR
-   saying ours (link it) was closed in favor of theirs and asking them to let
-   the user know directly if theirs won't merge.
-3. **Clean up:** Stop task-started processes and resources (dev servers,
-   watchers, tunnels, preview processes, temp databases/branches) strictly by
-   recorded handle (task ID, PID after checking its command line, DB/branch
-   name) — never by port, process name, or pattern. Leave shared data,
-   unhandled items, and user-owned dirty worktree files untouched and note
-   them. In T3 Code, call `unwatch_pull_request` if watching.
-4. **Settle:** If every close and comment succeeded, call `t3_thread_organize`
-   with `settle` as your last tool call when in T3 Code, then post a brief
-   receipt. On any failure, report the blocker and leave the thread unsettled.
+### Mode B — Personal Repo / Local Project (No PR)
 
-## 2B. CONTINUE — modernize and ELI5
+1. **Verify `origin` and local reality:** `git fetch origin` (if `origin` exists), inspect commits landed on `main`/active branch since the thread paused, check `git status`, unpushed commits, orphan worktrees, newer superseding repos/versions, and the thread tail for unfinished delegates, blind-critic blockers, or stray background tasks.
+2. **DROP** (already shipped, superseded, or no longer needed):
+   - Auto-sync clean unpushed commits to `origin` (fast-forward/rebase if clean and push); leave dirty user edits untouched and note them.
+   - Run **Clean Up**, call `t3_thread_organize` (`settle`) last, and post a brief receipt.
+3. **CONTINUE:**
+   - Auto-sync clean branches with `origin` (fetch, fast-forward/rebase, push clean unpushed commits; leave dirty edits untouched).
+   - Leave unsettled and post the **15-Second ELI5**.
 
-1. **Modernize:**
-   - Check base-branch changes since divergence for conceptual conflicts
-     (changed APIs, invariants, or deleted/moved paths) — a clean rebase does
-     not prove the implementation still fits.
-   - If the goal still holds but the implementation no longer fits, stop before
-     pushing and note the smallest credible rewrite in the ELI5.
-   - Otherwise rebase onto the freshly fetched base (use a disposable worktree
-     if the active one has uncommitted user edits), verify intent with
-     `git range-diff`, run focused checks for the touched area, and push with
-     `--force-with-lease` against the pre-rebase head SHA.
-   - With no PR yet, rebase a clean local branch onto latest base and leave
-     dirty edits untouched.
-2. **ELI5:** Leave the thread unsettled and summarize in plain English so the
-   user can scan it in 15 seconds (no commit logs or diff play-by-play):
-   - **What this is:** one sentence on the problem and why it still matters.
-   - **Where it's at:** PR/issue link, what's built, rebase/rework status, and
-     live CI/review state.
-   - **What's left:** 1–3 bullets on actual blockers or remaining work.
-   - **Next step:** one concrete action or single decision, recommendation
-     first.
+### Mode C — Scratch / Research / Ops (No Repo)
+
+1. Check the tail of the thread and any local files, settings, or processes it touched.
+2. **DROP** (answered, fixed, or stale): run **Clean Up**, call `t3_thread_organize` (`settle`) last, and post a brief receipt.
+3. **CONTINUE:** leave unsettled and post the **15-Second ELI5**.
+
+### Clean Up (All Modes)
+
+Stop task-started processes and resources (dev servers, watchers, tunnels, preview processes, temp DBs/branches/worktrees) strictly by recorded handle (task ID, PID after checking its command line, exact DB/branch/worktree name) — never by port, process name, or pattern. Leave shared data, unhandled items, and dirty user worktree files untouched and note them.
+
+### 15-Second ELI5 (All Continue Paths)
+
+Scannable in 15 seconds (no commit logs or diff play-by-play):
+- **What this is:** one sentence on the problem/goal and why it still matters.
+- **Where it's at:** PR/issue link or repo/branch/`origin` sync state, what's built, rebase/rework status, and live CI/review/local state.
+- **What's left:** 1–3 bullets on actual blockers or remaining work.
+- **Next step:** one concrete action or single decision, recommendation first.
+
+## Shelf Triage (`catch up my threads` / `catchup my threads`)
+
+1. List unsettled top-level threads via `t3_thread_list` (`allProjects: true`, `settled: false`), excluding subagents, the current thread, and pinned threads (unless asked).
+2. Classify using status, age, linked PRs, and—only where ambiguous—light tail checks via `t3_thread_read`.
+3. Present a compact report linking every thread verbatim by its `link`:
+   - **Safe to Drop & Settle:** finished one-offs, merged/closed PRs, superseded threads.
+   - **Still Active / Needs Catch-Up:** open PRs, failed/waiting runs, unresolved blockers (one-line status each).
+4. Ask once before bulk-settling the Drop list (unless the user already asked to settle done threads). Mention `archive-t3-codex-threads` only if the user wants settled threads archived.
