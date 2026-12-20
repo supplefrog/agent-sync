@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = "craft-audit/v1"
-ALL_CHECKS = ("tessellation", "wetness", "cloth", "mechanism", "donors", "skyline", "crispness", "shading", "lighting")
+ALL_CHECKS = ("tessellation", "wetness", "cloth", "mechanism", "donors", "skyline", "crispness", "shading", "lighting", "signage")
 DEFAULT_PRIORS_PATH = (Path(__file__).resolve().parent.parent / "references" / "priors.json").resolve()
 
 
@@ -70,6 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
         (("--champion-render",), dict(help="Optional all-time surface champion PNG for non-regression lock")),
         (("--checks",), dict(default="all", help="all or comma-separated checks")),
         (("--strict",), dict(action="store_true", help="Exit 1 on blocker")),
+        (("--allow-text",), dict(action="store_true", help="Allow FONT objects and stencil/signage text decals (skip unrequested signage check)")),
         (("--blender",), dict(help="Explicit Blender executable")),
         (("--threads",), dict(type=int, default=2, help="CPU threads (default 2)")),
         (("--worker-out",), dict(help=argparse.SUPPRESS)),
@@ -1147,6 +1148,52 @@ def _run_blender_worker(args: argparse.Namespace) -> int:
                 )
         metrics["lighting"] = l_info
 
+    # 10. SIGNAGE (Zero Unrequested / Invented Text, Stencils & Labels by Default)
+    if "signage" in checks:
+        sg_cfg = priors.get("signage", {})
+        img_pat = sg_cfg.get(
+            "text_image_pattern",
+            r"(^|[_\s\-/.•])(sign|signage|stencil|caution|warning|danger|bay|lot\d*|cargo|capacity|swl|label|plaque|lettering|typography|watermark|logo)([_\s\-/.•\d]|$)",
+        )
+        allow_all = bool(getattr(args, "allow_text", False) or bp.get("allow_text", False))
+        allow_objs = set(bp.get("allowed_text_objects", []))
+        allow_imgs = set(bp.get("allowed_text_images", []))
+        sg_info: dict[str, Any] = {"allow_text": allow_all, "font_objects": [], "text_images": []}
+        if not allow_all:
+            for o in scene.objects:
+                if o.type == "FONT" and not o.hide_render and o.name not in allow_objs:
+                    sg_info["font_objects"].append(o.name)
+                    _block(
+                        failures,
+                        "signage",
+                        o.name,
+                        "visible 3D FONT text object present without --allow-text",
+                        "0 unrequested text objects (reference/brief-faithful signage only)",
+                        "remove invented text object, or pass --allow-text / blueprint.allowed_text_objects if required by ref/brief",
+                    )
+            seen_img: set[str] = set()
+            for o in vis_meshes:
+                for m in o.data.materials:
+                    if not m or not m.node_tree:
+                        continue
+                    for n in m.node_tree.nodes:
+                        if n.type == "TEX_IMAGE" and n.image:
+                            iname = n.image.name
+                            if iname in seen_img or iname in allow_imgs:
+                                continue
+                            seen_img.add(iname)
+                            if _match(iname, img_pat):
+                                sg_info["text_images"].append({"object": o.name, "material": m.name, "image": iname})
+                                _block(
+                                    failures,
+                                    "signage",
+                                    f"{o.name} ({iname})",
+                                    f"stencil/signage image '{iname}' active without --allow-text",
+                                    "0 unrequested text/stencil decals unless present in reference or user brief",
+                                    "strip invented text/stencil decal from material (or pass --allow-text if present in reference/brief)",
+                                )
+        metrics["signage"] = sg_info
+
     report = {
         "schema": SCHEMA_VERSION, "timestamp_utc": datetime.now(timezone.utc).isoformat(), "blend": str(Path(args.blend).resolve()),
         "camera": cam.name if cam else None, "checks_run": checks, "passed": len(failures) == 0,
@@ -1177,6 +1224,8 @@ def _run_host(args: argparse.Namespace) -> int:
         cmd.extend(["--ref", str(Path(args.ref).resolve())])
     if args.champion_render:
         cmd.extend(["--champion-render", str(Path(args.champion_render).resolve())])
+    if getattr(args, "allow_text", False):
+        cmd.append("--allow-text")
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     sha_after = _sha256(blend_p)
     if proc.returncode != 0 or not report_p.is_file():

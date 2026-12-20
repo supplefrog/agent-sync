@@ -421,6 +421,23 @@ fill_d.energy = 15.0
 fill_d.color = (0.75, 0.85, 1.0)
 bpy.context.scene.collection.objects.link(bpy.data.objects.new("ColdBlueFill", fill_d))
 bpy.ops.wm.save_as_mainfile(filepath=str(out_dir / "mut_lighting_bad.blend"))
+
+# Mutation 10: unrequested 3D FONT text + invented stencil decal image on prop
+build_base(cfg["h16"], cfg["fac"])
+fc = bpy.data.curves.new("InventedSign", "FONT")
+fc.body = "SECTOR 07"
+fo = bpy.data.objects.new("InventedSign", fc)
+bpy.context.scene.collection.objects.link(fo)
+im_st = bpy.data.images.load(cfg["fac"])
+im_st.name = "cargo_lot19_stencil.png"
+m_st = bpy.data.materials.new("Crate_WithStencil")
+m_st.use_nodes = True
+nt_s = m_st.node_tree
+tx_s = nt_s.nodes.new("ShaderNodeTexImage")
+tx_s.image = im_st
+nt_s.links.new(tx_s.outputs["Color"], nt_s.nodes["Principled BSDF"].inputs["Base Color"])
+bpy.data.objects["Jersey_Clean"].data.materials.append(m_st)
+bpy.ops.wm.save_as_mainfile(filepath=str(out_dir / "mut_signage.blend"))
 """
 
 
@@ -451,9 +468,11 @@ class CraftAuditTests(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.tmp_ctx.cleanup()
 
-    def _run_audit(self, blend_name: str, *, checks: str = "all", render: Path | None = None, eevee_render: Path | None = None, ref: Path | None = None, champion_render: Path | None = None, blueprint: dict | None = None) -> tuple[int, dict]:
+    def _run_audit(self, blend_name: str, *, checks: str = "all", render: Path | None = None, eevee_render: Path | None = None, ref: Path | None = None, champion_render: Path | None = None, blueprint: dict | None = None, allow_text: bool = False) -> tuple[int, dict]:
         out_dir = self.root / f"out_{blend_name}_{checks.replace(',', '_')}"
         cmd = [sys.executable, "-B", str(AUDIT_SCRIPT), "--blend", str(self.root / blend_name), "--out", str(out_dir), "--checks", checks, "--strict", "--threads", "2"]
+        if allow_text:
+            cmd.append("--allow-text")
         if render is not None:
             cmd.extend(["--render", str(render)])
         if eevee_render is not None:
@@ -630,6 +649,17 @@ class CraftAuditTests(unittest.TestCase):
         self.assertIn("pasted clipped sun disc", lines)
         self.assertIn("too hard for hazy/clouded reference sky", lines)
         self.assertIn("cold-blue fill light", lines)
+
+    def test_15_signage_unrequested_text_caught_and_allow_text_passes(self) -> None:
+        rc_ok, rep_ok = self._run_audit("pass_scene.blend", checks="signage")
+        self.assertEqual(rc_ok, 0, f"Clean scene without text should pass: {rep_ok['blocking_failures']}")
+        rc_bad, rep_bad = self._run_audit("mut_signage.blend", checks="signage")
+        self.assertEqual(rc_bad, 1)
+        lines = "\n".join(f["line"] for f in rep_bad["blocking_failures"])
+        self.assertIn("InventedSign", lines)
+        self.assertIn("cargo_lot19_stencil.png", lines)
+        rc_allow, _ = self._run_audit("mut_signage.blend", checks="signage", allow_text=True)
+        self.assertEqual(rc_allow, 0)
 
 
 if __name__ == "__main__":

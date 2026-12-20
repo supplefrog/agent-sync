@@ -152,5 +152,8 @@
     "max_world_const_emitter_rgb": 15.0,
     "max_cold_fill_br_ratio": 1.08,
     "min_cold_fill_energy": 5.0
+  },
+  "signage": {
+    "text_image_pattern": "(^|[_\\s\\-/.•])(sign|signage|stencil|caution|warning|danger|bay|lot\\d*|cargo|capacity|swl|label|plaque|lettering|typography|watermark|logo)([_\\s\\-/.•\\d]|$)"
   }
 }
