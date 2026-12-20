@@ -6,7 +6,7 @@ Load only when integrating raster photography, AI-generated imagery, mixed-media
 
 - **Keep live behavior in code:** Use SVG, Canvas 2D, or WebGL2 for anything interactive, navigable, or state-driven (orbitable spaces, working instruments, live connectors, progressive drawing). Never replace interactive geometry with a static full-bleed wallpaper or stretch a low-resolution raster across panned/zoomed viewports.
 - **Use bespoke raster (`ChatGPT / GPT Images` via `AGENTS.md`) selectively:** Best for PBR 3D material maps wrapped onto lit meshes, contained physical artifacts/toned substrates, or upfront art-direction studies to verify proportion and lighting before coding. Brief audience, real copy, light direction, and medium harmony; inspect outputs for contrast traps before wiring; keep final text and controls in live semantic HTML.
-- **Unify layers deliberately:** Match contrast range, saturation ceiling, light temperature/direction, shadow contact, and grain scale across backdrop, subject, and UI. Pull back backdrop contrast so foreground actions dominate, or commit openly to coherent collage/print craft. Never drop ungraded high-contrast stock behind flat UI. For camera pan/orbit or 3D ground shadows, apply [physical-craft.md §4](physical-craft.md).
+- **Unify layers deliberately:** Match contrast range, saturation ceiling, light temperature/direction, shadow contact, and grain scale across backdrop, subject, and UI. Pull back backdrop contrast so foreground actions dominate, or commit openly to coherent collage/print craft. Never drop ungraded high-contrast stock behind flat UI. For camera pan/orbit or 3D ground shadows, apply [physical-craft.md §3](physical-craft.md).
 
 ## 2. Source Boundaries & Vetted Parts
 
