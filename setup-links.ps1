@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$SkipCodex,
+    [switch]$SkipLint,
     [switch]$ExportT3,
     [switch]$RestoreT3
 )
@@ -339,6 +340,15 @@ if ((Test-Path -LiteralPath $harnessDefaults -PathType Leaf) -and
         if ($RestoreT3) { $defaultArgs += '--restore-t3' }
     }
     Invoke-PythonScript -ScriptPath $syncDefaultsScript -Arguments $defaultArgs
+}
+
+$lintScript = Join-Path $repoRoot 'tools\lint_agent_sync.py'
+if ((-not $SkipLint) -and (Test-Path -LiteralPath $lintScript -PathType Leaf)) {
+    $lintArgs = @('--repo', $repoRoot, '--strict')
+    if (Test-Path -LiteralPath (Join-Path $repoRoot '.git\hooks') -PathType Container) {
+        $lintArgs += '--install-hook'
+    }
+    Invoke-PythonScript -ScriptPath $lintScript -Arguments $lintArgs
 }
 
 Write-Host ""

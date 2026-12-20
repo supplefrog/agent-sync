@@ -1,0 +1,489 @@
+#!/usr/bin/env python3
+"""Anti-bloat, coherence, and hygiene linter for agent-sync (pure Python stdlib).
+
+Prevents lazy agent accumulation over time:
+  1. Always-loaded context budgets (AGENTS.md & overrides/*.md)
+  2. Skill frontmatter validity, description cap, and SKILL.md size budget
+  3. Anti-playbook-accumulation (reference count/size caps, zero orphans, zero broken links, no versioned dump docs)
+  4. Anti-project-leak guard (no scratch paths or project-specific overfits in reusable skills/rules)
+  5. Capabilities ledger freshness & auto-generated ROUTING.md / CAPABILITIES.md parity
+  6. Zero tracked junk (.bak/.tmp/.pyc/oversized blobs) and valid Python syntax across all scripts
+
+Usage:
+    python -B tools/lint_agent_sync.py [--repo <path>] [--strict] [--install-hook]
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from typing import Any
+
+# Hard budgets (tunable single source of truth; kept lean to stop silent context bloat)
+BUDGETS: dict[str, int] = {
+    "agents_md_max_bytes": 10_500,
+    "agents_md_max_lines": 60,
+    "override_max_bytes": 2_500,
+    "override_max_lines": 30,
+    "skill_desc_max_chars": 500,
+    "skill_desc_warn_chars": 440,
+    "skill_md_max_bytes": 12_000,
+    "skill_md_max_lines": 100,
+    "skill_max_ref_files": 10,
+    "ref_md_max_bytes": 18_000,
+    "max_tracked_file_bytes": 250_000,
+}
+
+# Upstream vendored skills exempt from authored SKILL.md / reference size caps
+VENDORED_SKILLS = {"skill-creator"}
+
+# Project-specific overfit / private scratch leak patterns (never allowed in reusable skills or AGENTS.md)
+LEAK_PATTERN = re.compile(
+    r"(\.t3[/\\]scratch|slice-lab|AppData[/\\]Local[/\\]Temp|C:\\Users\\[^\\]+\\Desktop|"
+    r"\bbay\s*04\b|\bhighveld\b|\bfinal_v[678]\b|\bclean_v6_master\b|\broof_finisheddeck\b|\bcargo_lot19\b)",
+    re.IGNORECASE,
+)
+
+# Versioned playbook dump filenames that signal lazy accumulation instead of editing the canonical doc
+DUMP_FILENAME_PATTERN = re.compile(
+    r"(^|[_\-])(v\d+|old|backup|bak|draft|scratch|notes|lessons_r\d+|round\d+)\.md$",
+    re.IGNORECASE,
+)
+
+JUNK_FILE_PATTERN = re.compile(r"(\.(bak|tmp|orig|pyc|pyo|swp)$|(^|/)__pycache__(/|$))", re.IGNORECASE)
+LINK_PATTERN = re.compile(r"(?<!!)\[[^\]]+\]\(([^)#\s]+)\)")
+IMG_LINK_PATTERN = re.compile(r"!\[[^\]]*\]\(([^)#\s]+)\)")
+
+
+def _strip_fenced_code(text: str) -> str:
+    """Replace fenced code blocks (``` or ~~~) with empty lines so line numbers stay accurate."""
+    out: list[str] = []
+    in_fence = False
+    fence_char = ""
+    for line in text.splitlines():
+        s = line.lstrip()
+        if not in_fence:
+            if s.startswith("```") or s.startswith("~~~"):
+                in_fence = True
+                fence_char = s[:3]
+                out.append("")
+                continue
+            out.append(line)
+        else:
+            if s.startswith(fence_char):
+                in_fence = False
+            out.append("")
+    return "\n".join(out)
+
+
+def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
+    """Parse minimal YAML frontmatter (name + single/folded description) without external YAML deps."""
+    m = re.match(r"\A---\r?\n(.*?)\r?\n---\r?\n?(.*)\Z", text, re.DOTALL)
+    if not m:
+        return {}, text
+    fm_raw, body = m.group(1), m.group(2)
+    meta: dict[str, str] = {}
+    cur_key: str | None = None
+    cur_lines: list[str] = []
+
+    def _flush() -> None:
+        nonlocal cur_key, cur_lines
+        if cur_key is not None:
+            meta[cur_key] = " ".join(x.strip() for x in cur_lines if x.strip()).strip().strip('"').strip("'")
+        cur_key, cur_lines = None, []
+
+    for line in fm_raw.splitlines():
+        if re.match(r"^[A-Za-z0-9_-]+\s*:", line):
+            _flush()
+            k, v = line.split(":", 1)
+            cur_key = k.strip()
+            vs = v.strip()
+            if vs and vs not in (">", ">-", "|", "|-"):
+                cur_lines.append(vs)
+        elif cur_key is not None and (line.startswith(" ") or line.startswith("\t")):
+            cur_lines.append(line.strip())
+    _flush()
+    return meta, body
+
+
+def _add(bucket: list[dict[str, str]], check: str, path: str, msg: str, fix: str) -> None:
+    bucket.append({"check": check, "path": path, "message": msg, "fix": fix})
+
+
+def _check_markdown_links(
+    md_path: Path,
+    repo: Path,
+    blockers: list[dict[str, str]],
+) -> None:
+    rel = md_path.relative_to(repo).as_posix()
+    clean = _strip_fenced_code(md_path.read_text(encoding="utf-8", errors="ignore"))
+    for idx, line in enumerate(clean.splitlines(), 1):
+        # Skip inline code spans before matching links
+        line_nc = re.sub(r"`[^`]*`", "", line)
+        for pat in (LINK_PATTERN, IMG_LINK_PATTERN):
+            for m in pat.finditer(line_nc):
+                tgt = m.group(1).strip()
+                if not tgt or tgt.startswith(("http://", "https://", "file://", "mailto:", "conversation://", "t3-thread://", "#")):
+                    continue
+                if any(ch in tgt for ch in ("<", ">", "*", "$")):
+                    continue
+                cand = (md_path.parent / tgt).resolve()
+                if not cand.exists():
+                    _add(
+                        blockers,
+                        "links",
+                        f"{rel}:{idx}",
+                        f"broken relative link -> {tgt}",
+                        "fix target path or remove dead link",
+                    )
+
+
+def lint_repo(repo_root: Path | str) -> dict[str, Any]:
+    repo = Path(repo_root).resolve()
+    blockers: list[dict[str, str]] = []
+    warnings: list[dict[str, str]] = []
+    stats: dict[str, Any] = {"skills_checked": 0, "py_checked": 0, "md_checked": 0}
+
+    # 1. Always-loaded global context budgets (AGENTS.md + overrides/*.md)
+    agents_md = repo / "AGENTS.md"
+    if not agents_md.is_file():
+        _add(blockers, "budget", "AGENTS.md", "missing AGENTS.md", "restore AGENTS.md at repo root")
+    else:
+        raw = agents_md.read_text(encoding="utf-8")
+        b_len = len(raw.encode("utf-8"))
+        n_lines = len(raw.splitlines())
+        stats["agents_md_bytes"] = b_len
+        stats["agents_md_lines"] = n_lines
+        if b_len > BUDGETS["agents_md_max_bytes"] or n_lines > BUDGETS["agents_md_max_lines"]:
+            _add(
+                blockers,
+                "budget",
+                "AGENTS.md",
+                f"exceeds always-loaded budget ({b_len} B / {n_lines} lines; max {BUDGETS['agents_md_max_bytes']} B / {BUDGETS['agents_md_max_lines']} lines)",
+                "trim redundant prose or move domain-specific rules into a skill",
+            )
+        elif b_len > int(BUDGETS["agents_md_max_bytes"] * 0.90):
+            _add(warnings, "budget", "AGENTS.md", f"approaching budget ({b_len}/{BUDGETS['agents_md_max_bytes']} B)", "keep AGENTS.md concise")
+        _check_markdown_links(agents_md, repo, blockers)
+
+    ov_dir = repo / "overrides"
+    if ov_dir.is_dir():
+        for ov in sorted(ov_dir.glob("*.md")):
+            rel = ov.relative_to(repo).as_posix()
+            raw = ov.read_text(encoding="utf-8")
+            b_len, n_lines = len(raw.encode("utf-8")), len(raw.splitlines())
+            if b_len > BUDGETS["override_max_bytes"] or n_lines > BUDGETS["override_max_lines"]:
+                _add(
+                    blockers,
+                    "budget",
+                    rel,
+                    f"override exceeds budget ({b_len} B / {n_lines} lines; max {BUDGETS['override_max_bytes']} B / {BUDGETS['override_max_lines']} lines)",
+                    "trim harness override or move reusable logic into a skill",
+                )
+
+    # 2 & 3. Skills frontmatter, size budgets, anti-playbook-accumulation, orphan refs, links
+    for skill_root_name in ("skills", "skills-codex", "skills-antigravity"):
+        sroot = repo / skill_root_name
+        if not sroot.is_dir():
+            continue
+        for sdir in sorted(p for p in sroot.iterdir() if p.is_dir() and not p.name.startswith(".")):
+            # Skip gitignored local third-party skills like skills/gsd-*
+            if sdir.name.startswith("gsd-"):
+                continue
+            stats["skills_checked"] += 1
+            srel = sdir.relative_to(repo).as_posix()
+            sk_md = sdir / "SKILL.md"
+            if not sk_md.is_file():
+                _add(blockers, "skill-schema", srel, "missing SKILL.md", "add SKILL.md with YAML frontmatter or remove empty skill folder")
+                continue
+
+            raw = sk_md.read_text(encoding="utf-8")
+            fm, _body = _parse_frontmatter(raw)
+            sk_name = fm.get("name", "")
+            sk_desc = fm.get("description", "")
+            if sk_name != sdir.name:
+                _add(
+                    blockers,
+                    "skill-schema",
+                    f"{srel}/SKILL.md",
+                    f"frontmatter name {sk_name!r} != folder name {sdir.name!r}",
+                    f"set 'name: {sdir.name}' in YAML frontmatter",
+                )
+            if not sk_desc:
+                _add(blockers, "skill-schema", f"{srel}/SKILL.md", "missing frontmatter description", "add a concise 1-2 sentence description")
+            elif len(sk_desc) > BUDGETS["skill_desc_max_chars"]:
+                _add(
+                    blockers,
+                    "budget",
+                    f"{srel}/SKILL.md",
+                    f"frontmatter description too long ({len(sk_desc)} chars > {BUDGETS['skill_desc_max_chars']})",
+                    "tighten frontmatter description (loaded on every turn)",
+                )
+            elif len(sk_desc) > BUDGETS["skill_desc_warn_chars"]:
+                _add(warnings, "budget", f"{srel}/SKILL.md", f"frontmatter description is verbose ({len(sk_desc)} chars)", "consider tightening under 450 chars")
+
+            is_vendored = sdir.name in VENDORED_SKILLS
+            b_len = len(raw.encode("utf-8"))
+            n_lines = len(raw.splitlines())
+            if not is_vendored and (b_len > BUDGETS["skill_md_max_bytes"] or n_lines > BUDGETS["skill_md_max_lines"]):
+                _add(
+                    blockers,
+                    "budget",
+                    f"{srel}/SKILL.md",
+                    f"SKILL.md exceeds budget ({b_len} B / {n_lines} lines; max {BUDGETS['skill_md_max_bytes']} B / {BUDGETS['skill_md_max_lines']} lines)",
+                    "trim prose bloat or split deep reference material into a linked reference file",
+                )
+
+            all_md = [sk_md] + sorted(p for p in sdir.rglob("*.md") if p != sk_md)
+            ref_dir = sdir / "references"
+            if ref_dir.is_dir():
+                ref_mds = sorted(ref_dir.glob("*.md"))
+                authored_refs = [p for p in ref_mds if p.name not in ("CAPABILITIES.md", "ROUTING.md")]
+                if not is_vendored and len(authored_refs) > BUDGETS["skill_max_ref_files"]:
+                    _add(
+                        blockers,
+                        "playbook-bloat",
+                        f"{srel}/references",
+                        f"{len(authored_refs)} reference docs (max {BUDGETS['skill_max_ref_files']})",
+                        "consolidate overlapping playbooks instead of appending new reference files",
+                    )
+                for rf in ref_mds:
+                    rrel = rf.relative_to(repo).as_posix()
+                    if DUMP_FILENAME_PATTERN.search(rf.name):
+                        _add(
+                            blockers,
+                            "playbook-bloat",
+                            rrel,
+                            f"versioned/dump playbook filename '{rf.name}'",
+                            "merge lessons into the canonical reference doc instead of accumulating versioned files",
+                        )
+                    if not is_vendored and rf.name not in ("CAPABILITIES.md", "ROUTING.md"):
+                        rb = rf.stat().st_size
+                        if rb > BUDGETS["ref_md_max_bytes"]:
+                            _add(
+                                blockers,
+                                "budget",
+                                rrel,
+                                f"reference doc exceeds {BUDGETS['ref_md_max_bytes']} B ({rb} B)",
+                                "trim redundant prose or move structured data into JSON/scripts",
+                            )
+                    # Orphan reference check: filename must appear in at least one other markdown file in this skill
+                    others_txt = "\n".join(p.read_text(encoding="utf-8", errors="ignore") for p in all_md if p != rf)
+                    if rf.name not in others_txt:
+                        _add(
+                            blockers,
+                            "orphan-doc",
+                            rrel,
+                            f"orphaned reference '{rf.name}' is never linked from {sdir.name}/SKILL.md or sibling docs",
+                            "link it where needed or delete the dead reference file",
+                        )
+
+            for md in all_md:
+                stats["md_checked"] += 1
+                _check_markdown_links(md, repo, blockers)
+
+    # 4. Anti-project-leak / anti-scratch-path guard in reusable markdown
+    scan_mds: list[Path] = []
+    if agents_md.is_file():
+        scan_mds.append(agents_md)
+    if ov_dir.is_dir():
+        scan_mds.extend(sorted(ov_dir.glob("*.md")))
+    for sroot_name in ("skills", "skills-codex", "skills-antigravity"):
+        sroot = repo / sroot_name
+        if sroot.is_dir():
+            for md in sorted(sroot.rglob("*.md")):
+                if md.name in ("CAPABILITIES.md", "ROUTING.md"):
+                    continue
+                if "gsd-" in md.parts:
+                    continue
+                scan_mds.append(md)
+
+    for md in scan_mds:
+        rel = md.relative_to(repo).as_posix()
+        txt = md.read_text(encoding="utf-8", errors="ignore")
+        for idx, line in enumerate(txt.splitlines(), 1):
+            m = LEAK_PATTERN.search(line)
+            if m:
+                _add(
+                    blockers,
+                    "project-leak",
+                    f"{rel}:{idx}",
+                    f"project-specific or scratch leak matched '{m.group(0)}'",
+                    "generalize the rule to be scene/project-agnostic and remove private scratch paths",
+                )
+
+    # 5. Capabilities ledger freshness & deterministic ROUTING.md / CAPABILITIES.md parity
+    cp_script = repo / "skills/agent-loop/scripts/capability_probe.py"
+    ledger_p = repo / "skills/agent-loop/references/capabilities-ledger.json"
+    cap_md = repo / "skills/agent-loop/references/CAPABILITIES.md"
+    routing_md = repo / "skills/agent-loop/references/ROUTING.md"
+    if cp_script.is_file() and ledger_p.is_file():
+        sys_added = False
+        sp = str(cp_script.parent)
+        if sp not in sys.path:
+            sys.path.insert(0, sp)
+            sys_added = True
+        try:
+            import capability_probe as cp  # type: ignore
+
+            ledger = cp.load_ledger(ledger_p)
+            stale_rep = cp.check_staleness(ledger)
+            stats["ledger_active_probes"] = stale_rep["total_active"]
+            stats["ledger_archived_probes"] = stale_rep["archived_count"]
+            if stale_rep["stale_count"] > 0:
+                stale_ids = ", ".join(s["probe_id"] for s in stale_rep["stale"])
+                _add(
+                    blockers,
+                    "ledger-stale",
+                    "skills/agent-loop/references/capabilities-ledger.json",
+                    f"{stale_rep['stale_count']} stale active probe(s): {stale_ids}",
+                    "re-verify or archive stale probes via capability_probe.py and re-render ROUTING.md",
+                )
+            if cap_md.is_file():
+                expected_cap = cp.render_markdown(ledger).replace("\r\n", "\n")
+                actual_cap = cap_md.read_text(encoding="utf-8").replace("\r\n", "\n")
+                if actual_cap != expected_cap:
+                    _add(
+                        blockers,
+                        "ledger-drift",
+                        "skills/agent-loop/references/CAPABILITIES.md",
+                        "CAPABILITIES.md is out of sync with capabilities-ledger.json",
+                        "run capability_probe.py render-md --render-routing to regenerate",
+                    )
+            if routing_md.is_file():
+                expected_rt = cp.render_routing_markdown(ledger).replace("\r\n", "\n")
+                actual_rt = routing_md.read_text(encoding="utf-8").replace("\r\n", "\n")
+                if actual_rt != expected_rt:
+                    _add(
+                        blockers,
+                        "ledger-drift",
+                        "skills/agent-loop/references/ROUTING.md",
+                        "ROUTING.md is out of sync with capabilities-ledger.json",
+                        "run capability_probe.py render-md --render-routing to regenerate",
+                    )
+        except Exception as exc:
+            _add(blockers, "ledger-invalid", "skills/agent-loop/references/capabilities-ledger.json", str(exc), "fix JSON/schema error")
+        finally:
+            if sys_added and sp in sys.path:
+                sys.path.remove(sp)
+
+    # 6. Tracked junk & oversized file guard (via git ls-files when inside a git repo, else walk)
+    tracked_files: list[Path] = []
+    if (repo / ".git").exists():
+        proc = subprocess.run(["git", "-C", str(repo), "ls-files"], capture_output=True, text=True)
+        if proc.returncode == 0:
+            for line in proc.stdout.splitlines():
+                if not line.strip():
+                    continue
+                p = repo / line.strip()
+                if p.is_file():
+                    tracked_files.append(p)
+    if not tracked_files:
+        for p in repo.rglob("*"):
+            if p.is_file() and ".git" not in p.parts and ".evals" not in p.parts:
+                tracked_files.append(p)
+
+    for p in tracked_files:
+        rel = p.relative_to(repo).as_posix()
+        if JUNK_FILE_PATTERN.search(rel):
+            _add(blockers, "junk-file", rel, "tracked temporary/cache/backup file", "remove from git index and delete")
+        sz = p.stat().st_size
+        if sz > BUDGETS["max_tracked_file_bytes"]:
+            _add(
+                blockers,
+                "oversized-file",
+                rel,
+                f"tracked file is {sz:,} B (max {BUDGETS['max_tracked_file_bytes']:,} B)",
+                "keep binaries/datasets out of agent-sync or trim script bloat",
+            )
+
+    # 7. Python syntax check across tools/, tests/, and skills/
+    py_roots = [repo / d for d in ("tools", "tests", "skills", "skills-codex", "skills-antigravity") if (repo / d).is_dir()]
+    for root in py_roots:
+        for pyf in sorted(root.rglob("*.py")):
+            if "__pycache__" in pyf.parts or "gsd-" in pyf.parts:
+                continue
+            stats["py_checked"] += 1
+            try:
+                ast.parse(pyf.read_text(encoding="utf-8-sig"), filename=str(pyf))
+            except SyntaxError as exc:
+                rel = pyf.relative_to(repo).as_posix()
+                _add(blockers, "py-syntax", f"{rel}:{exc.lineno}", f"SyntaxError: {exc.msg}", "fix Python syntax error")
+
+    return {
+        "schema": "agent-sync-lint/v1",
+        "repo": str(repo),
+        "passed": len(blockers) == 0,
+        "blocking_count": len(blockers),
+        "warning_count": len(warnings),
+        "blockers": blockers,
+        "warnings": warnings,
+        "stats": stats,
+    }
+
+
+def install_pre_commit_hook(repo: Path) -> Path:
+    hooks_dir = repo / ".git" / "hooks"
+    if not hooks_dir.is_dir():
+        raise RuntimeError(f"Git hooks directory not found: {hooks_dir}")
+    hook_path = hooks_dir / "pre-commit"
+    hook_body = (
+        "#!/bin/sh\n"
+        "# Installed by agent-sync/tools/lint_agent_sync.py\n"
+        "REPO_ROOT=\"$(git rev-parse --show-toplevel)\"\n"
+        "if command -v python >/dev/null 2>&1; then\n"
+        "  PY=python\n"
+        "elif command -v python3 >/dev/null 2>&1; then\n"
+        "  PY=python3\n"
+        "else\n"
+        "  echo 'agent-sync pre-commit: python not found' >&2\n"
+        "  exit 1\n"
+        "fi\n"
+        "\"$PY\" -B \"$REPO_ROOT/tools/lint_agent_sync.py\" --repo \"$REPO_ROOT\" --strict\n"
+    )
+    hook_path.write_text(hook_body, encoding="utf-8", newline="\n")
+    try:
+        os.chmod(hook_path, 0o755)
+    except OSError:
+        pass
+    return hook_path
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description="Anti-bloat, coherence, and hygiene linter for agent-sync.")
+    p.add_argument("--repo", default=str(Path(__file__).resolve().parent.parent), help="Path to agent-sync repository root.")
+    p.add_argument("--strict", action="store_true", help="Exit 1 on any blocking violation.")
+    p.add_argument("--json", action="store_true", help="Print full JSON report.")
+    p.add_argument("--install-hook", action="store_true", help="Install/refresh .git/hooks/pre-commit running this linter.")
+    args = p.parse_args(argv)
+
+    repo = Path(args.repo).resolve()
+    if args.install_hook:
+        hp = install_pre_commit_hook(repo)
+        if not args.json:
+            print(f"Installed pre-commit hook: {hp}")
+
+    report = lint_repo(repo)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        for b in report["blockers"]:
+            print(f"BLOCK [{b['check']}] {b['path']}: {b['message']} -> {b['fix']}")
+        for w in report["warnings"]:
+            print(f"WARN  [{w['check']}] {w['path']}: {w['message']}")
+        st = report["stats"]
+        status = "PASS" if report["passed"] else f"FAIL ({report['blocking_count']} blockers)"
+        print(
+            f"AGENT-SYNC LINT {status} "
+            f"(skills={st['skills_checked']}, md={st['md_checked']}, py={st['py_checked']}, warnings={report['warning_count']})"
+        )
+    return 1 if (args.strict and not report["passed"]) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
