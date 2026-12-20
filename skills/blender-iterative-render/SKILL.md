@@ -1,9 +1,11 @@
 ---
 name: blender-iterative-render
 description: >-
-  Photoreal Blender scene craft: reference-calibrated 3D space and choreography
-  locking, lean real-scan PBR with adaptive tessellation, zero unrequested text,
-  radiometric/1:1 visual gates, blind critique, and diagnostics.
+  Use for any Blender scene, asset, script, lookdev, lighting, or Cycles/EEVEE
+  render work: reference-calibrated 3D space and choreography locking,
+  asset-first real-scan PBR with adaptive tessellation, zero unrequested text,
+  radiometric/1:1 visual gates, blind critique, and immutable-source/render
+  safety.
 ---
 
 # Blender Scene Craft, Reference-Space Lock & Diagnostics
@@ -29,7 +31,7 @@ Set the intended read, delivery camera, and approved invariants. Let the artist 
    - Separate **fixed world-space architecture** from **camera-dependent screen choreography**: changing focal length (lower FOV / longer lens) requires budgeting camera dolly + subject travel against the reference anchor plane while keeping distant skyline angular height decoupled.
    - For original hero concepts with no photo reference, choose authentic real-world references for each physical decision (unseen angles, reflections, joinery, load paths) or generate one concept plate at delivery aspect; always build full 3D geometry rather than projecting a 2D card.
 2. **Stage 1 — Free Craft (Asset-First PBR) + Reference-Relative Pixel Sensors:**
-   - Reuse CC0 Poly Haven models/HDRIs/`--format pbr`, ambientCG PBR packs, Blender [demo files](https://www.blender.org/download/demo-files/), and licensed scans ([asset shelf](references/asset-shelf.md)) before hand-coding hero details; pack with `bpy.ops.file.pack_all()`.
+   - Reuse CC0 Poly Haven models/HDRIs/`--format pbr`, ambientCG PBR packs, Blender [demo files](https://www.blender.org/download/demo-files/), and licensed scans ([asset shelf](references/asset-shelf.md)) before building from scratch—especially for hair, faces, and hero details; verify licensing and camera-view fit, switch to a better source if a custom approach repeatedly misses, and pack with `bpy.ops.file.pack_all()`.
      ```powershell
      python "$BP" assets search --source polyhaven --type model|hdri|texture --query "<terms>" --limit 8
      python "$BP" assets fetch  --source polyhaven --id <id> --format auto|pbr --res 1k --out assets
@@ -64,5 +66,5 @@ Pick only the tool that answers your current question—these are independent CL
 
 ## 3. Production Safeguards
 
-- Keep immutable sources read-only (verify SHA-256), stage edits with `save_version = 0`, and keep environments/GPU caches outside repos. On clean-slate layout rewrites, transplant verified hero PBR datablocks from the prior surface champion and lock crispness with `--ref` + `--champion-render` so layout gains never muddy surface fidelity.
-- Follow project locks (`timeline.json`, `DESIGN_SPEC.md`, `SCENE_ARCHITECTURE.md`) when present. Full-resolution, full-timeline Cycles renders require explicit user approval; review `clean --root <project> --check` before removing owned scratch.
+- Keep immutable sources read-only (verify SHA-256), stage edits with `save_version = 0`, preserve approved features and authored master scenes via collection/slot swapping rather than reconstructing them downstream, and keep environments/GPU caches outside repos. On clean-slate layout rewrites, transplant verified hero PBR datablocks from the prior surface champion and lock crispness with `--ref` + `--champion-render` so layout gains never muddy surface fidelity.
+- Follow project locks (`timeline.json`, `DESIGN_SPEC.md`, `SCENE_ARCHITECTURE.md`) when present. Before a full-resolution, full-timeline Cycles render, verify the build, run strict lint and collision checks, and get explicit user approval; review `clean --root <project> --check` before removing owned scratch.

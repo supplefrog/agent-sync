@@ -1,10 +1,11 @@
 ---
 name: agent-loop
 description: >-
-  Stateless multi-round execution loop for quality-critical builds, 3D, UI, and
-  research: outcome-first delegation, fast inner-loop checks, anti-overfit gates,
-  fresh-context blind critics, and self-improving tooling without persistent-mode
-  context bloat.
+  Use for any consequential or multi-round 3D, UI, audio, visual, architecture,
+  or research build requiring blind verification and convergence: outcome-first
+  delegation, fast inner-loop checks, anti-overfit gates, fresh-context xhigh
+  blind critics (max 3–4 rounds, escalating to council on deadlocks), and
+  self-improving tooling.
 ---
 
 # Autonomous Quality Loop (Cheap Persistence)
