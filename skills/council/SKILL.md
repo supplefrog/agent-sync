@@ -17,11 +17,10 @@ Neon per `AGENTS.md`, reserving Opus for 3-family councils, blind A/B juries,
 and high-stakes adversarial QA). Use one strong model from each of three
 different model families at `xhigh` reasoning effort. Two models may share a
 provider or gateway as long as they come from different families. If the user's
-instructions name council members, use those. Otherwise follow `AGENTS.md`'s
-harness routing for the default flagship panel:
-- **GPT-6.3 Astra:** `providerInstanceId: "pi"`, `model: "openai-codex/gpt-6.3-astra"`, `options: { thinking: "xhigh" }` (not `codex` unless user-requested)
-- **Claude Opus:** `providerInstanceId: "claudeAgent"`, `model: "claude-opus-5-5"`, `options: { effort: "xhigh" }` (over `antigravity`'s Claude slot when available)
-- **Gemini Neon:** `providerInstanceId: "antigravity"`, `model: "gemini-4-neon"`, `options: { thought_level: "xhigh" }`
+instructions name council members, use those. Otherwise pick the latest flagship
+model from each of the three families at `xhigh` reasoning effort, strictly
+following `AGENTS.md`'s harness routing (never defaulting to fallback or
+third-party provider slots when the preferred harness is available).
 
 In T3 Code, use `orchestrator_capabilities` to resolve the models, then
 `delegate_task` to start one delegate per model in parallel. Elsewhere, use
