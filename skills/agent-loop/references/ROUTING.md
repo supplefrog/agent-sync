@@ -6,7 +6,7 @@ Default lean routing table. Full benchmarks live in `CAPABILITIES.md` (`capabili
 
 | Domain | Winner | 1-Line Rule | #1 Trap |
 | --- | --- | --- | --- |
-| `3d-asset-synthesis` | ChatGPT Images / GPT Images 2.5 | Prefer built-in image generation on GPT and signed-in ChatGPT Images otherwise, per AGENTS.md. | The benchmark compared image models and did not test built-in vs browser delivery. |
+| `3d-asset-synthesis` | ChatGPT Images / GPT Images 2.5 | Default to ChatGPT Images / GPT Images 2.5 (via signed-in T3 side browser) for 3D multi-view references and… | Requires active signed-in ChatGPT browser session (preview_*) |
 | `3d-gaussian-splatting` | @sparkjsdev/spark 2.4.0 + .spz Mesh+3DGS… | Use @sparkjsdev/spark (>=2.4.0) with .spz compression for Three.js Mesh+3DGS hybrids (ideal for distant… | 2-view depth-unprojected splats shine for distant/hazed skyline backdrops, but close-up hero… |
 | `web-3d-rendering` | v3 Tiling UV0 2K PBR + UV2 Cycles GI +… | Export complex architectural/industrial WebGL2 scenes using tiling 2K UV0 PBR + 8x anisotropy + baked UV2 Cycles… | Requires clean non-overlapping UV2 lightmap layout and explicit alpha-cutout shader… |
 | `3d-craft-workflow` | Clean-Slate v6 (Champion PBR Transplant +… | Never rewrite verified champion PBR stacks from scratch on layout rebuilds | Whole-deck 2048px 16-bit displacement (~14 mm/texel) looks waxy unless paired with a distinct… |
