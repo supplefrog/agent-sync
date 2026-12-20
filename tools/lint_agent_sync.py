@@ -2,8 +2,8 @@
 """Anti-bloat, coherence, and hygiene linter for agent-sync (pure Python stdlib).
 
 Prevents lazy agent accumulation over time:
-  1. Always-loaded context budgets (AGENTS.md & overrides/*.md)
-  2. Skill frontmatter validity, description cap, and SKILL.md size budget
+  1. Always-loaded context budgets (AGENTS.md, overrides/*.md, and total system-prompt footprint)
+  2. Skill frontmatter validity, description cap, SKILL.md size budget, and non-blocking sprawl warnings
   3. Anti-playbook-accumulation (reference count/size caps, zero orphans, zero broken links, no versioned dump docs)
   4. Anti-project-leak guard (no scratch paths or project-specific overfits in reusable skills/rules)
   5. Capabilities ledger freshness & auto-generated ROUTING.md / CAPABILITIES.md parity
@@ -26,21 +26,22 @@ from typing import Any
 
 # Hard budgets (tunable single source of truth; kept lean to stop silent context bloat)
 BUDGETS: dict[str, int] = {
-    "agents_md_max_bytes": 10_500,
+    "agents_md_max_bytes": 8_000,
     "agents_md_max_lines": 60,
     "override_max_bytes": 2_500,
     "override_max_lines": 30,
+    "always_loaded_max_bytes": 16_000,
+    "always_loaded_warn_bytes": 14_000,
     "skill_desc_max_chars": 500,
     "skill_desc_warn_chars": 440,
     "skill_md_max_bytes": 12_000,
     "skill_md_max_lines": 100,
     "skill_max_ref_files": 10,
     "ref_md_max_bytes": 18_000,
+    "skill_sprawl_warn_files": 20,
+    "skill_sprawl_warn_bytes": 400_000,
     "max_tracked_file_bytes": 250_000,
 }
-
-# Upstream vendored skills exempt from authored SKILL.md / reference size caps
-VENDORED_SKILLS = {"skill-creator"}
 
 # Project-specific overfit / private scratch leak patterns (never allowed in reusable skills or AGENTS.md)
 LEAK_PATTERN = re.compile(
@@ -81,8 +82,29 @@ def _strip_fenced_code(text: str) -> str:
     return "\n".join(out)
 
 
+def _strip_yaml_inline_comment(val: str) -> str:
+    """Strip a YAML comment (# at start or preceded by whitespace) from an unquoted scalar line."""
+    return re.sub(r"(?:^|\s+)#.*$", "", val).rstrip()
+
+
+def _unquote_yaml_scalar(val: str) -> str:
+    """Parse a YAML scalar: respect matching quotes, strip inline comments only outside quotes."""
+    s = val.strip()
+    if not s:
+        return ""
+    if s[0] == "'":
+        m = re.match(r"^'((?:[^']|'')*)'(?:\s+#.*)?$", s)
+        if m:
+            return m.group(1).replace("''", "'")
+    elif s[0] == '"':
+        m = re.match(r'^"((?:[^"\\]|\\.)*)"(?:\s+#.*)?$', s)
+        if m:
+            return re.sub(r'\\(["\\])', r"\1", m.group(1))
+    return _strip_yaml_inline_comment(s)
+
+
 def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    """Parse minimal YAML frontmatter (name + single/folded description) without external YAML deps."""
+    """Parse minimal YAML frontmatter (name + single/folded/quoted description) without external YAML deps."""
     m = re.match(r"\A---\r?\n(.*?)\r?\n---\r?\n?(.*)\Z", text, re.DOTALL)
     if not m:
         return {}, text
@@ -90,12 +112,15 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     meta: dict[str, str] = {}
     cur_key: str | None = None
     cur_lines: list[str] = []
+    cur_is_block = False
+    cur_quote: str | None = None
 
     def _flush() -> None:
-        nonlocal cur_key, cur_lines
+        nonlocal cur_key, cur_lines, cur_is_block, cur_quote
         if cur_key is not None:
-            meta[cur_key] = " ".join(x.strip() for x in cur_lines if x.strip()).strip().strip('"').strip("'")
-        cur_key, cur_lines = None, []
+            joined = " ".join(x.strip() for x in cur_lines if x.strip()).strip()
+            meta[cur_key] = joined if cur_is_block else _unquote_yaml_scalar(joined)
+        cur_key, cur_lines, cur_is_block, cur_quote = None, [], False, None
 
     for line in fm_raw.splitlines():
         if re.match(r"^[A-Za-z0-9_-]+\s*:", line):
@@ -103,10 +128,28 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
             k, v = line.split(":", 1)
             cur_key = k.strip()
             vs = v.strip()
-            if vs and vs not in (">", ">-", "|", "|-"):
+            if re.match(r"^[>|][+-]?(?:\s+#.*)?$", vs):
+                cur_is_block = True
+            elif vs.startswith(("'", '"')):
+                cur_quote = vs[0]
                 cur_lines.append(vs)
+            else:
+                cleaned = _strip_yaml_inline_comment(vs)
+                if cleaned:
+                    cur_lines.append(cleaned)
         elif cur_key is not None and (line.startswith(" ") or line.startswith("\t")):
-            cur_lines.append(line.strip())
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if cur_is_block or cur_quote is not None:
+                cur_lines.append(stripped)
+            elif not cur_lines and stripped.startswith(("'", '"')):
+                cur_quote = stripped[0]
+                cur_lines.append(stripped)
+            else:
+                cleaned = _strip_yaml_inline_comment(stripped)
+                if cleaned:
+                    cur_lines.append(cleaned)
     _flush()
     return meta, body
 
@@ -151,12 +194,14 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
 
     # 1. Always-loaded global context budgets (AGENTS.md + overrides/*.md)
     agents_md = repo / "AGENTS.md"
+    agents_bytes = 0
     if not agents_md.is_file():
         _add(blockers, "budget", "AGENTS.md", "missing AGENTS.md", "restore AGENTS.md at repo root")
     else:
         raw = agents_md.read_text(encoding="utf-8")
         b_len = len(raw.encode("utf-8"))
         n_lines = len(raw.splitlines())
+        agents_bytes = b_len
         stats["agents_md_bytes"] = b_len
         stats["agents_md_lines"] = n_lines
         if b_len > BUDGETS["agents_md_max_bytes"] or n_lines > BUDGETS["agents_md_max_lines"]:
@@ -172,11 +217,13 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
         _check_markdown_links(agents_md, repo, blockers)
 
     ov_dir = repo / "overrides"
+    override_bytes: dict[str, int] = {}
     if ov_dir.is_dir():
         for ov in sorted(ov_dir.glob("*.md")):
             rel = ov.relative_to(repo).as_posix()
             raw = ov.read_text(encoding="utf-8")
             b_len, n_lines = len(raw.encode("utf-8")), len(raw.splitlines())
+            override_bytes[ov.stem] = b_len
             if b_len > BUDGETS["override_max_bytes"] or n_lines > BUDGETS["override_max_lines"]:
                 _add(
                     blockers,
@@ -185,8 +232,10 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                     f"override exceeds budget ({b_len} B / {n_lines} lines; max {BUDGETS['override_max_bytes']} B / {BUDGETS['override_max_lines']} lines)",
                     "trim harness override or move reusable logic into a skill",
                 )
+    stats["max_override_bytes"] = max(override_bytes.values(), default=0)
 
-    # 2 & 3. Skills frontmatter, size budgets, anti-playbook-accumulation, orphan refs, links
+    # 2 & 3. Skills frontmatter, size budgets, sprawl warnings, anti-playbook-accumulation, orphan refs, links
+    desc_bytes_by_root: dict[str, dict[str, int]] = {"skills": {}, "skills-codex": {}, "skills-antigravity": {}}
     for skill_root_name in ("skills", "skills-codex", "skills-antigravity"):
         sroot = repo / skill_root_name
         if not sroot.is_dir():
@@ -206,6 +255,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             fm, _body = _parse_frontmatter(raw)
             sk_name = fm.get("name", "")
             sk_desc = fm.get("description", "")
+            desc_bytes_by_root[skill_root_name][sdir.name.lower()] = len(sk_desc.encode("utf-8"))
             if sk_name != sdir.name:
                 _add(
                     blockers,
@@ -227,10 +277,9 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             elif len(sk_desc) > BUDGETS["skill_desc_warn_chars"]:
                 _add(warnings, "budget", f"{srel}/SKILL.md", f"frontmatter description is verbose ({len(sk_desc)} chars)", "consider tightening under 450 chars")
 
-            is_vendored = sdir.name in VENDORED_SKILLS
             b_len = len(raw.encode("utf-8"))
             n_lines = len(raw.splitlines())
-            if not is_vendored and (b_len > BUDGETS["skill_md_max_bytes"] or n_lines > BUDGETS["skill_md_max_lines"]):
+            if b_len > BUDGETS["skill_md_max_bytes"] or n_lines > BUDGETS["skill_md_max_lines"]:
                 _add(
                     blockers,
                     "budget",
@@ -239,12 +288,30 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                     "trim prose bloat or split deep reference material into a linked reference file",
                 )
 
+            skill_files = [
+                p
+                for p in sdir.rglob("*")
+                if p.is_file() and "__pycache__" not in p.parts and p.suffix.lower() not in (".pyc", ".pyo")
+            ]
+            skill_total_bytes = sum(p.stat().st_size for p in skill_files)
+            if (
+                len(skill_files) > BUDGETS["skill_sprawl_warn_files"]
+                or skill_total_bytes > BUDGETS["skill_sprawl_warn_bytes"]
+            ):
+                _add(
+                    warnings,
+                    "skill-sprawl",
+                    srel,
+                    f"sprawl review candidate ({len(skill_files)} files / {skill_total_bytes:,} B; warn >{BUDGETS['skill_sprawl_warn_files']} files or >{BUDGETS['skill_sprawl_warn_bytes']:,} B)",
+                    "periodically audit for dead scripts/references without breaking verified workflows",
+                )
+
             all_md = [sk_md] + sorted(p for p in sdir.rglob("*.md") if p != sk_md)
             ref_dir = sdir / "references"
             if ref_dir.is_dir():
                 ref_mds = sorted(ref_dir.glob("*.md"))
                 authored_refs = [p for p in ref_mds if p.name not in ("CAPABILITIES.md", "ROUTING.md")]
-                if not is_vendored and len(authored_refs) > BUDGETS["skill_max_ref_files"]:
+                if len(authored_refs) > BUDGETS["skill_max_ref_files"]:
                     _add(
                         blockers,
                         "playbook-bloat",
@@ -262,7 +329,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                             f"versioned/dump playbook filename '{rf.name}'",
                             "merge lessons into the canonical reference doc instead of accumulating versioned files",
                         )
-                    if not is_vendored and rf.name not in ("CAPABILITIES.md", "ROUTING.md"):
+                    if rf.name not in ("CAPABILITIES.md", "ROUTING.md"):
                         rb = rf.stat().st_size
                         if rb > BUDGETS["ref_md_max_bytes"]:
                             _add(
@@ -286,6 +353,43 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             for md in all_md:
                 stats["md_checked"] += 1
                 _check_markdown_links(md, repo, blockers)
+
+    # Total always-loaded system-prompt footprint across harnesses (merge overlays by skill name to match setup-links.ps1)
+    harness_desc_totals: dict[str, int] = {"base": sum(desc_bytes_by_root["skills"].values())}
+    harness_totals: dict[str, int] = {"base": agents_bytes + harness_desc_totals["base"]}
+    for harness in sorted(set(override_bytes) | {"codex", "antigravity"}):
+        overlay = desc_bytes_by_root.get(f"skills-{harness}", {})
+        if harness in override_bytes or overlay:
+            merged_descs = dict(desc_bytes_by_root["skills"])
+            merged_descs.update(overlay)
+            h_desc_bytes = sum(merged_descs.values())
+            harness_desc_totals[harness] = h_desc_bytes
+            harness_totals[harness] = agents_bytes + override_bytes.get(harness, 0) + h_desc_bytes
+    worst_harness, worst_always_loaded = max(harness_totals.items(), key=lambda kv: kv[1])
+    stats["skill_desc_total_bytes"] = harness_desc_totals[worst_harness]
+    stats["always_loaded_harness"] = worst_harness
+    stats["always_loaded_bytes"] = worst_always_loaded
+    always_loaded_label = (
+        f"AGENTS.md+overrides/{worst_harness}.md+skills" if worst_harness in override_bytes else "AGENTS.md+skills"
+    )
+    if worst_always_loaded > BUDGETS["always_loaded_max_bytes"]:
+        _add(
+            blockers,
+            "always-loaded-budget",
+            always_loaded_label,
+            f"total always-loaded prompt exceeds budget ({worst_always_loaded:,} B > {BUDGETS['always_loaded_max_bytes']:,} B; "
+            f"AGENTS.md={agents_bytes:,} B, override={override_bytes.get(worst_harness, 0):,} B, "
+            f"skill_descs={harness_desc_totals[worst_harness]:,} B)",
+            "trim AGENTS.md, tighten skill descriptions, or consolidate overlapping skills",
+        )
+    elif worst_always_loaded > BUDGETS["always_loaded_warn_bytes"]:
+        _add(
+            warnings,
+            "always-loaded-budget",
+            always_loaded_label,
+            f"total always-loaded prompt approaching budget ({worst_always_loaded:,}/{BUDGETS['always_loaded_max_bytes']:,} B)",
+            "keep AGENTS.md and skill descriptions razor-thin",
+        )
 
     # 4. Anti-project-leak / anti-scratch-path guard in reusable markdown
     scan_mds: list[Path] = []
@@ -480,7 +584,8 @@ def main(argv: list[str] | None = None) -> int:
         status = "PASS" if report["passed"] else f"FAIL ({report['blocking_count']} blockers)"
         print(
             f"AGENT-SYNC LINT {status} "
-            f"(skills={st['skills_checked']}, md={st['md_checked']}, py={st['py_checked']}, warnings={report['warning_count']})"
+            f"(skills={st['skills_checked']}, md={st['md_checked']}, py={st['py_checked']}, "
+            f"always_loaded={st['always_loaded_bytes']}/{BUDGETS['always_loaded_max_bytes']}B, warnings={report['warning_count']})"
         )
     return 1 if (args.strict and not report["passed"]) else 0
 

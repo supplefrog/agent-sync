@@ -97,6 +97,168 @@ class LintAgentSyncTests(unittest.TestCase):
             rep = las.lint_repo(root)
             self.assertTrue(rep["passed"], f"Unexpected blocker on fenced example: {rep['blockers']}")
 
+    def test_catches_total_always_loaded_system_prompt_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            # Each file stays within its individual cap, but combined always-loaded total exceeds 16 KB.
+            (root / "AGENTS.md").write_text("# Rules\n" + ("a" * 6_500) + "\n", encoding="utf-8")
+            (root / "overrides" / "codex.md").write_text("# Codex\n" + ("b" * 1_800) + "\n", encoding="utf-8")
+            for idx in range(25):
+                sk = root / "skills" / f"skill-{idx:02d}"
+                sk.mkdir(parents=True)
+                desc = f"Skill {idx:02d} " + ("x" * 380)
+                (sk / "SKILL.md").write_text(
+                    f"---\nname: skill-{idx:02d}\ndescription: {desc}\n---\n# Skill {idx:02d}\n",
+                    encoding="utf-8",
+                )
+            rep = las.lint_repo(root)
+            self.assertFalse(rep["passed"])
+            kinds = {b["check"] for b in rep["blockers"]}
+            self.assertEqual(kinds, {"always-loaded-budget"})
+            self.assertGreater(rep["stats"]["always_loaded_bytes"], las.BUDGETS["always_loaded_max_bytes"])
+
+    def test_always_loaded_budget_dedupes_skill_overlays_and_parses_yaml_accurately(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            # Replace demo-skill with a 400-byte shared description + same-name antigravity overlay (400 bytes):
+            # overlay replaces shared skill (must NOT double-count to 800 bytes).
+            shared_desc = "Shared " + ("s" * 393)
+            overlay_desc = "Overlay " + ("o" * 392)
+            (root / "skills" / "demo-skill" / "SKILL.md").write_text(
+                f"---\nname: demo-skill\ndescription: {shared_desc}\n---\n# Demo\nSee [guide](references/guide.md).\n",
+                encoding="utf-8",
+            )
+            ov_sk = root / "skills-antigravity" / "demo-skill"
+            ov_sk.mkdir(parents=True)
+            (ov_sk / "SKILL.md").write_text(
+                f"---\nname: demo-skill\ndescription: {overlay_desc}\n---\n# Demo Overlay\n",
+                encoding="utf-8",
+            )
+            # Also add a skill with trailing single quote AND a skill with an inline YAML comment.
+            q_sk = root / "skills" / "quoted-tail"
+            q_sk.mkdir(parents=True)
+            (q_sk / "SKILL.md").write_text(
+                "---\nname: quoted-tail\ndescription: Trigger on 'invert'\n---\n# Q\n",
+                encoding="utf-8",
+            )
+            c_sk = root / "skills" / "commented"
+            c_sk.mkdir(parents=True)
+            (c_sk / "SKILL.md").write_text(
+                "---\nname: commented\ndescription: >- # folding comment ignored\n  Clean desc # not comment\n---\n# C\n",
+                encoding="utf-8",
+            )
+            c2_sk = root / "skills" / "inline-comment"
+            c2_sk.mkdir(parents=True)
+            (c2_sk / "SKILL.md").write_text(
+                "---\nname: inline-comment\ndescription: Short desc # inline comment must be stripped\n---\n# C2\n",
+                encoding="utf-8",
+            )
+            # Check exact frontmatter parsing directly
+            fm_q, _ = las._parse_frontmatter((q_sk / "SKILL.md").read_text(encoding="utf-8"))
+            self.assertEqual(fm_q["description"], "Trigger on 'invert'")
+            fm_c, _ = las._parse_frontmatter((c_sk / "SKILL.md").read_text(encoding="utf-8"))
+            self.assertEqual(fm_c["description"], "Clean desc # not comment")
+            fm_c2, _ = las._parse_frontmatter((c2_sk / "SKILL.md").read_text(encoding="utf-8"))
+            self.assertEqual(fm_c2["description"], "Short desc")
+
+            rep = las.lint_repo(root)
+            self.assertTrue(rep["passed"], f"Unexpected blockers: {rep['blockers']}")
+            expected_desc_bytes = (
+                len(overlay_desc.encode("utf-8"))
+                + len("Trigger on 'invert'".encode("utf-8"))
+                + len("Clean desc # not comment".encode("utf-8"))
+                + len("Short desc".encode("utf-8"))
+            )
+            self.assertEqual(rep["stats"]["skill_desc_total_bytes"], expected_desc_bytes)
+
+    def test_frontmatter_rejects_comment_only_desc_and_preserves_hash_in_multiline_quoted_desc(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            # Case 1: comment-only description (`description: # placeholder`) must fail as missing description.
+            empty_sk = root / "skills" / "comment-only"
+            empty_sk.mkdir(parents=True)
+            (empty_sk / "SKILL.md").write_text(
+                "---\nname: comment-only\ndescription: # placeholder\n---\n# Empty\n",
+                encoding="utf-8",
+            )
+            # Case 2: indented multiline quoted scalar containing ` # ` > 500 chars must not be truncated before cap check.
+            long_sk = root / "skills" / "long-quoted"
+            long_sk.mkdir(parents=True)
+            (long_sk / "SKILL.md").write_text(
+                '---\nname: long-quoted\ndescription:\n  "Lead # ' + ("x" * 505) + '" # trailing comment\n---\n# Long\n',
+                encoding="utf-8",
+            )
+            fm_empty, _ = las._parse_frontmatter((empty_sk / "SKILL.md").read_text(encoding="utf-8"))
+            self.assertEqual(fm_empty["description"], "")
+            fm_long, _ = las._parse_frontmatter((long_sk / "SKILL.md").read_text(encoding="utf-8"))
+            self.assertGreater(len(fm_long["description"]), 500)
+            self.assertIn(" # ", fm_long["description"])
+            self.assertNotIn("trailing comment", fm_long["description"])
+
+            rep = las.lint_repo(root)
+            self.assertFalse(rep["passed"])
+            checks = {(b["check"], b["path"]) for b in rep["blockers"]}
+            self.assertIn(("skill-schema", "skills/comment-only/SKILL.md"), checks)
+            self.assertIn(("budget", "skills/long-quoted/SKILL.md"), checks)
+
+    def test_always_loaded_budget_warns_in_warn_band_without_blocking(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            (root / "AGENTS.md").write_text("# Rules\n" + ("a" * 6_500) + "\n", encoding="utf-8")
+            (root / "overrides" / "codex.md").write_text("# Codex\n" + ("b" * 1_500) + "\n", encoding="utf-8")
+            # Add skills summing to ~6,500 B -> total ~14,500 B (between 14,000 warn and 16,000 block)
+            for idx in range(17):
+                sk = root / "skills" / f"wskill-{idx:02d}"
+                sk.mkdir(parents=True)
+                desc = f"W {idx:02d} " + ("z" * 375)
+                (sk / "SKILL.md").write_text(
+                    f"---\nname: wskill-{idx:02d}\ndescription: {desc}\n---\n# W\n",
+                    encoding="utf-8",
+                )
+            rep = las.lint_repo(root)
+            self.assertTrue(rep["passed"], f"Warn band must not block: {rep['blockers']}")
+            self.assertGreater(rep["stats"]["always_loaded_bytes"], las.BUDGETS["always_loaded_warn_bytes"])
+            self.assertLessEqual(rep["stats"]["always_loaded_bytes"], las.BUDGETS["always_loaded_max_bytes"])
+            warn_kinds = {w["check"] for w in rep["warnings"]}
+            self.assertIn("always-loaded-budget", warn_kinds)
+
+    def test_warns_non_blocking_on_skill_sprawl(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            sk = root / "skills" / "sprawl-skill"
+            scripts = sk / "scripts"
+            scripts.mkdir(parents=True)
+            (sk / "SKILL.md").write_text(
+                "---\nname: sprawl-skill\ndescription: Sprawl test skill.\n---\n# Sprawl\n",
+                encoding="utf-8",
+            )
+            for idx in range(22):
+                (scripts / f"helper_{idx:02d}.py").write_text(f"VAL = {idx}\n", encoding="utf-8")
+            rep = las.lint_repo(root)
+            self.assertTrue(rep["passed"], f"Sprawl warning must be non-blocking: {rep['blockers']}")
+            warn_checks = {(w["check"], w["path"]) for w in rep["warnings"]}
+            self.assertIn(("skill-sprawl", "skills/sprawl-skill"), warn_checks)
+
+    def test_skill_creator_obeys_standard_skill_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            sk = root / "skills" / "skill-creator"
+            sk.mkdir(parents=True)
+            (sk / "SKILL.md").write_text(
+                "---\nname: skill-creator\ndescription: Lean creator.\n---\n# Creator\n" + ("line\n" * 120),
+                encoding="utf-8",
+            )
+            rep = las.lint_repo(root)
+            self.assertFalse(rep["passed"])
+            checks = {(b["check"], b["path"]) for b in rep["blockers"]}
+            self.assertIn(("budget", "skills/skill-creator/SKILL.md"), checks)
+
 
 if __name__ == "__main__":
     unittest.main()
