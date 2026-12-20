@@ -1734,16 +1734,48 @@ class LessonCoverageTests(unittest.TestCase):
         payload = json.loads(res.stdout)
         codes = {i['code'] for i in payload['issues']}
         self.assertIn('timestamp_out_of_bounds', codes)
-        self.assertIn('allow_gap_overlaps_speech', codes)
+        self.assertIn('allow_gap_overlaps_active_audio', codes)
         self.assertIn('unmatched_allow_gap', codes)
         gaps = payload['coverage'][0]['gaps']
         # Unverified custom skip [900..1500], hidden comment [500..900], and OOB tail [3570..3600] stay uncovered!
         self.assertTrue(any(g['start_seconds'] <= 900 and g['end_seconds'] >= 3600 for g in gaps), gaps)
         self.assertEqual(payload['coverage'][0]['allowed_gap_seconds'], 100.0)
+        self.assertEqual(payload['coverage'][0]['allowed_active_overlap_seconds'], 100.0)
 
-        # >=100-minute MM:SS duration string (e.g. 105:00) parses consistently with TS_PART.
-        mmss = cli('lint_lesson.py', md, '--coverage', '105:00', '--json')
-        self.assertEqual(json.loads(mmss.stdout)['coverage'][0]['duration_seconds'], 6300.0)
+        # Verified music break (audio_verified: true) passes --strict even when timeline marks audio active!
+        music_md = self.root / 'music_break.md'
+        music_md.write_text(
+            '# Lecture With Hold Music Break\n\n'
+            'Part 1 at Day 1 at `00:00:00–00:10:00` and Part 2 at `Day 1 00:20:00–00:30:00` [1].\n\n'
+            '<details markdown="1"><summary>Check</summary>\n\nYes.\n\n</details>\n\n'
+            '## Sources\n\n- [1] [Src](https://example.org/src)\n',
+            encoding='utf-8',
+        )
+        music_tl = self.root / 'music_tl.json'
+        music_tl.write_text(json.dumps({
+            'duration_seconds': 1800.0,
+            'active_segments': [{'start': 0.0, 'end': 1800.0}],
+            'skipped_spans': [],
+        }), encoding='utf-8')
+        music_allow = self.root / 'music_allow.json'
+        music_allow.write_text(json.dumps([
+            {'source': 'Day 1', 'start': '10:00', 'end': '20:00', 'reason': '10-minute music break', 'audio_verified': True},
+        ]), encoding='utf-8')
+        music_res = cli(
+            'lint_lesson.py', music_md,
+            '--coverage', f'Day 1={music_tl}',
+            '--allow-gaps', music_allow,
+            '--json', '--strict',
+        )
+        self.assertEqual(music_res.returncode, 0, music_res.stdout + music_res.stderr)
+        music_payload = json.loads(music_res.stdout)
+        self.assertEqual(music_payload['warnings'], 0)
+        self.assertEqual(music_payload['coverage'][0]['allowed_active_overlap_seconds'], 600.0)
+
+        # Both single-digit (5:30) and >=100-minute (105:00) MM:SS duration strings parse cleanly.
+        for spec, expected in (('5:30', 330.0), ('105:00', 6300.0)):
+            mmss = cli('lint_lesson.py', md, '--coverage', spec, '--json')
+            self.assertEqual(json.loads(mmss.stdout)['coverage'][0]['duration_seconds'], expected)
 
 
 if __name__ == '__main__':

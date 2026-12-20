@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Multi-capability: native video+audio models answer short clips directly and chunk long recordings under harness size caps; non-native/partial models pair captions, frame sheets, or native delegation. Optional local tools use Python, FFmpeg, ffprobe, Pillow, and optional local VideoSeek."
 metadata:
   author: supplefrog
-  version: "2.6.1"
+  version: "2.6.2"
   hermes:
     tags: [video, lectures, learning, research, transcripts]
 ---
@@ -16,7 +16,7 @@ metadata:
 
 Load only the guide your task needs:
 - [Saved lessons & offline reader](references/output-contract.md) — standalone Markdown, editorial/cross-channel checks, Unicode/MathML equations, `lint_lesson.py --coverage --strict`, and HTML rendering.
-- [Long recordings (full-coverage lessons >20 min or >24 MiB)](references/long-recordings.md) — byte-capped chunking (`<=23 MB`), static-slide `.m4a` middle tier, continuous time-window chapters, Pre-Map ownership contract, and deterministic gap checks.
+- [Long recordings (full-coverage lessons >20 min or >24 MiB)](references/long-recordings.md) — byte-capped chunking (`<=23 MB` / ~21.9 MiB), static-slide `.m4a` middle tier, continuous time-window chapters, Pre-Map ownership contract, and deterministic gap checks.
 - [Local media tools & non-native inspection](references/portable-tools.md) — caption search/compact reading, `frame_sheet.py`, `capture_frames.py`, `scout_video.py`, and optional local VideoSeek.
 - [Collection triage](references/source-triage.md) — study selection across multiple sources, multi-source synthesis, and `learnharness-mcp` handoff.
 

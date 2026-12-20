@@ -351,11 +351,14 @@ def _parse_time_seconds(raw, *, allow_zero=True):
     elif isinstance(raw, str):
         text = raw.strip()
         if not text:
-            raise ValueError('Time value cannot be empty')
-        if ':' in text and re.fullmatch(r'(?:\d{1,2}:[0-5]\d:[0-5]\d|\d{2,}:[0-5]\d)', text):
+            raise ValueError('Time value cannot be empty (use seconds, MM:SS, or HH:MM:SS)')
+        if ':' in text and re.fullmatch(r'(?:\d{1,2}:[0-5]\d:[0-5]\d|\d{1,}:[0-5]\d)', text):
             val = float(parse_timestamp_seconds(text))
         else:
-            val = float(text)
+            try:
+                val = float(text)
+            except ValueError:
+                raise ValueError(f'Invalid time value {raw!r}; use seconds, MM:SS, or HH:MM:SS') from None
     else:
         raise ValueError(f'Invalid time value: {raw!r}')
     if not math.isfinite(val) or val < 0 or (not allow_zero and val <= 0):
@@ -498,12 +501,16 @@ def _load_allow_gaps(path):
         raw_source = item.get('source')
         if raw_source is not None and (not isinstance(raw_source, str) or not raw_source.strip()):
             raise ValueError(f'--allow-gaps entry {idx} source must be a non-empty string when provided')
+        audio_verified = item.get('audio_verified', False)
+        if not isinstance(audio_verified, bool):
+            raise ValueError(f'--allow-gaps entry {idx} audio_verified must be a boolean when provided')
         allowed.append({
             'start': start,
             'end': end,
             'reason': reason,
             'source': _normalize_label(raw_source) if raw_source else None,
             'raw_source': raw_source.strip() if raw_source else None,
+            'audio_verified': audio_verified,
         })
     return allowed
 
@@ -518,9 +525,10 @@ def _match_label_in_text(text, label_patterns, *, at_end=False):
 def _extract_coverage_refs(path, known_labels):
     raw_text = path.read_text(encoding='utf-8-sig')
     _meta, body_text, line_offset = strip_frontmatter(raw_text)
-    # Strip hidden HTML comments while preserving newlines so comments cannot credit coverage.
-    visible_body = HTML_COMMENT_RE.sub(lambda m: re.sub(r'[^\n]', ' ', m.group(0)), body_text)
-    lines = list(unfenced(visible_body.splitlines()))
+    # Mask fenced code first, then strip hidden HTML comments while preserving newlines.
+    unfenced_body = '\n'.join(unfenced(body_text.splitlines()))
+    visible_body = HTML_COMMENT_RE.sub(lambda m: re.sub(r'[^\n]', ' ', m.group(0)), unfenced_body)
+    lines = visible_body.splitlines()
     ordered_labels = sorted(set(known_labels), key=len, reverse=True)
     label_patterns = [
         (
@@ -653,6 +661,7 @@ def _evaluate_coverage(specs, all_refs, manuscripts, allow_gaps, *,
 
         credited = list(spec['skipped_spans'])
         allowed_spans_for_spec = []
+        allowed_active_overlaps = []
         for idx, entry in enumerate(allow_gaps):
             esrc = entry['source']
             if esrc is None and single_spec:
@@ -669,28 +678,35 @@ def _evaluate_coverage(specs, all_refs, manuscripts, allow_gaps, *,
             else:
                 matched = False
             if matched:
-                matched_allow_indices.add(idx)
                 s = max(0.0, min(duration, entry['start']))
                 e = max(0.0, min(duration, entry['end']))
                 if e > s:
+                    matched_allow_indices.add(idx)
                     credited.append((s, e))
                     allowed_spans_for_spec.append((s, e))
+                    overlapped_active = False
                     for a_s, a_e in spec.get('active_segments', []):
-                        if min(e, a_e) - max(s, a_s) >= 15.0:
-                            label_note = f" for {spec['label']}" if spec['label'] else ''
-                            report(
-                                fallback_path, 1, 'warning', 'allow_gap_overlaps_speech',
-                                f"Allowed gap {format_stamp(s, always_hours=duration >= 3600)}–"
-                                f"{format_stamp(e, always_hours=duration >= 3600)}{label_note} "
-                                f"overlaps active speech in timeline",
-                            )
-                            break
+                        ov_s, ov_e = max(s, a_s), min(e, a_e)
+                        if ov_e > ov_s:
+                            allowed_active_overlaps.append((ov_s, ov_e))
+                            if ov_e - ov_s >= 15.0:
+                                overlapped_active = True
+                    if overlapped_active and not entry['audio_verified']:
+                        label_note = f" for {spec['label']}" if spec['label'] else ''
+                        report(
+                            fallback_path, 1, 'warning', 'allow_gap_overlaps_active_audio',
+                            f"Allowed gap {format_stamp(s, always_hours=duration >= 3600)}–"
+                            f"{format_stamp(e, always_hours=duration >= 3600)}{label_note} "
+                            f"overlaps active audio in timeline; set \"audio_verified\": true after confirming non-speech",
+                        )
 
         for ref in refs:
             t1, t2 = ref['start'], ref['end']
             if t1 > duration + 1.0 or t2 > duration + 1.0:
                 report(ref['path'], ref['line'], 'warning', 'timestamp_out_of_bounds',
                        f"Timestamp {ref['raw']} exceeds source duration {format_stamp(duration, always_hours=duration >= 3600)}")
+            if t1 > duration and t2 > duration:
+                continue
             if ref['kind'] == 'range':
                 span_dur = t2 - t1
                 if span_dur > max_range:
@@ -700,16 +716,17 @@ def _evaluate_coverage(specs, all_refs, manuscripts, allow_gaps, *,
                         f"({_format_duration_human(max_range)}); only endpoints credited for coverage",
                     )
                     for edge in (t1, t2):
-                        s = max(0.0, edge - point_pad)
-                        e = min(duration, edge + point_pad)
-                        if e > s:
-                            credited.append((s, e))
+                        if edge <= duration:
+                            s = max(0.0, edge - point_pad)
+                            e = min(duration, edge + point_pad)
+                            if e > s:
+                                credited.append((s, e))
                 else:
                     s = max(0.0, min(duration, t1))
                     e = max(0.0, min(duration, t2))
                     if e > s:
                         credited.append((s, e))
-                    elif t1 == t2 and point_pad > 0:
+                    elif t1 == t2 and t1 <= duration and point_pad > 0:
                         s_p = max(0.0, t1 - point_pad)
                         e_p = min(duration, t1 + point_pad)
                         if e_p > s_p:
@@ -785,11 +802,13 @@ def _evaluate_coverage(specs, all_refs, manuscripts, allow_gaps, *,
             })
 
         allowed_seconds = sum(e - s for s, e in _merge_spans(allowed_spans_for_spec))
+        allowed_active_seconds = sum(e - s for s, e in _merge_spans(allowed_active_overlaps))
         summary.append({
             'source': spec['label'] or 'all',
             'duration_seconds': round(duration, 3),
             'covered_seconds': round(covered_seconds, 3),
             'allowed_gap_seconds': round(allowed_seconds, 3),
+            'allowed_active_overlap_seconds': round(allowed_active_seconds, 3),
             'coverage_ratio': round(covered_seconds / duration, 4) if duration > 0 else 0.0,
             'gaps': gap_records,
         })

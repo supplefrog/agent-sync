@@ -110,6 +110,41 @@ class CaptionSearchTests(unittest.TestCase):
             self.assertNotIn('[gap ', oproc.stdout)
             self.assertIn('[01:00:00]', oproc.stdout)
 
+            # 5. Long overlapping cue across speaker/group flush must NOT fabricate trailing silence.
+            overlap = Path(tmp) / 'overlap.vtt'
+            overlap.write_text(
+                'WEBVTT\n\n'
+                '00:00:00.000 --> 00:01:30.000\n<v A>Long continuous speech.</v>\n\n'
+                '00:00:10.000 --> 00:00:12.000\n<v B>Short interjection.</v>\n\n'
+                '00:00:50.000 --> 00:00:55.000\n<v B>Second interjection.</v>\n',
+                encoding='utf-8',
+            )
+            ovproc = subprocess.run([
+                sys.executable, str(Path(__file__).with_name('clean_vtt.py')), str(overlap),
+                '--format', 'compact', '--duration', '90',
+            ], check=True, capture_output=True, text=True, encoding='utf-8')
+            self.assertNotIn('[gap ', ovproc.stdout)
+
+            # 6. --end 120 --duration 60 clamps parsed cues at 60s, and --duration nan exits via parser.error.
+            past = Path(tmp) / 'past.vtt'
+            past.write_text(
+                'WEBVTT\n\n00:00:00.000 --> 00:01:00.000\nIn bounds.\n\n00:01:30.000 --> 00:01:35.000\nOut of bounds.\n',
+                encoding='utf-8',
+            )
+            pproc = subprocess.run([
+                sys.executable, str(Path(__file__).with_name('clean_vtt.py')), str(past),
+                '--end', '120', '--duration', '60', '--format', 'compact',
+            ], check=True, capture_output=True, text=True, encoding='utf-8')
+            self.assertNotIn('Out of bounds', pproc.stdout)
+            self.assertNotIn('[gap ', pproc.stdout)
+
+            nan_proc = subprocess.run([
+                sys.executable, str(Path(__file__).with_name('clean_vtt.py')), str(past),
+                '--format', 'compact', '--duration', 'nan',
+            ], capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(nan_proc.returncode, 2)
+            self.assertNotIn('Traceback', nan_proc.stderr)
+
     def test_find_with_context_and_caption_intervals(self):
         with tempfile.TemporaryDirectory() as tmp:
             vtt = Path(tmp) / 'lecture.vtt'

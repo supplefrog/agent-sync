@@ -53,24 +53,31 @@ def silence_intervals(media, duration, silence_db, min_silence, *,
 
 
 def subtract_intervals(spans, cutouts, *, min_duration=0.0):
-    """Subtract merged cutouts from spans, retaining only residual fragments >= min_duration."""
+    """Subtract merged cutouts from spans; filter cut fragments by min_duration while preserving untouched spans."""
     merged_cutouts = merge_intervals(cutouts)
     if not merged_cutouts:
-        return [s for s in merge_intervals(spans) if s['duration'] >= min_duration]
+        return merge_intervals(spans)
     residuals = []
     for span in merge_intervals(spans):
         cursor = span['start']
         end = span['end']
+        was_cut = False
+        fragments = []
         for cut in merged_cutouts:
             if cut['end'] <= cursor:
                 continue
             if cut['start'] >= end:
                 break
-            if cut['start'] > cursor and (cut['start'] - cursor) >= min_duration:
-                residuals.append(interval(cursor, cut['start']))
+            was_cut = True
+            if cut['start'] > cursor:
+                fragments.append(interval(cursor, cut['start']))
             cursor = max(cursor, cut['end'])
-        if cursor < end and (end - cursor) >= min_duration:
-            residuals.append(interval(cursor, end))
+        if not was_cut:
+            residuals.append(span)
+            continue
+        if cursor < end:
+            fragments.append(interval(cursor, end))
+        residuals.extend(frag for frag in fragments if frag['duration'] >= min_duration)
     return residuals
 
 
@@ -260,12 +267,13 @@ def analyze_video_activity(media, video_start, video_end, *, scene_threshold=0.3
     need_tail = (video_end - last_tick) > 0.05
     if need_tail:
         # Include a 0.25s predecessor before last_tick on the stream-local clock so a cut at/after
-        # last_tick has a prior frame, all inside the same single decode pass (no MPEG-TS re-decode!).
-        tail_local = max(0.0, (last_tick - 0.25) - video_start)
+        # last_tick has a prior frame, while emitting only hits >= last_tick_local (no pre-tick dupes).
+        last_tick_local = max(0.0, last_tick - video_start)
+        tail_local = max(0.0, last_tick_local - 0.25)
         filter_graph = (
             f"[0:v:0]setpts=PTS-STARTPTS,split=3[s][f][t];"
             f"[s]fps=1:round=up,scale=min(320\\,iw):-2,select='gt(scene,{scene_threshold})',settb=AVTB,showinfo,nullsink;"
-            f"[t]trim=start={tail_local:.6f},scale=min(320\\,iw):-2,select='gt(scene,{scene_threshold})',settb=AVTB,showinfo,nullsink;"
+            f"[t]trim=start={tail_local:.6f},scale=min(320\\,iw):-2,select='gt(scene,{scene_threshold})*gte(t,{last_tick_local - 1e-6:.6f})',settb=AVTB,showinfo,nullsink;"
             f"[f]fps=2,scale=min(320\\,iw):-2,freezedetect=n={freeze_noise}:d={freeze_duration}[out]"
         )
     else:

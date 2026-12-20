@@ -166,7 +166,7 @@ def caption_intervals(path: Path, *, start=0.0, end=None, source_origin=0.0) -> 
 
 
 def _cue_end(cue) -> float:
-    return max(float(cue["seconds"]), float(cue.get("end_seconds", cue.get("_end_seconds", cue["seconds"]))))
+    return max(float(cue["seconds"]), float(cue.get("end_seconds", cue["seconds"])))
 
 
 def compact_lines(
@@ -204,29 +204,28 @@ def compact_lines(
             yield f"[gap {stamp(eff_start)}–{segments[0]['timestamp']} ({int(round(lead))}s no captions)]"
 
     group = []
-    group_max_end = 0.0
+    max_seen_end = 0.0
     for cue in segments:
         if group:
             start_gap = cue["seconds"] - group[-1]["seconds"]
-            silent_gap = max(0.0, cue["seconds"] - group_max_end)
+            silent_gap = max(0.0, cue["seconds"] - max_seen_end)
             if (cue["seconds"] - group[0]["seconds"] >= 30
                     or start_gap > 8
                     or cue.get("speaker") != group[-1].get("speaker")):
                 yield f"[{group[0]['timestamp']}] " + " ".join(item["text"] for item in group)
-                prev_end = group_max_end
+                prev_end = max_seen_end
                 group.clear()
-                group_max_end = 0.0
                 if gap_threshold is not None and silent_gap >= gap_threshold:
                     yield f"[gap {stamp(prev_end)}–{cue['timestamp']} ({int(round(silent_gap))}s no captions)]"
         group.append(cue)
-        group_max_end = max(group_max_end, _cue_end(cue))
+        max_seen_end = max(max_seen_end, _cue_end(cue))
 
     if group:
         yield f"[{group[0]['timestamp']}] " + " ".join(item["text"] for item in group)
         if eff_end is not None and gap_threshold is not None:
-            tail = eff_end - group_max_end
+            tail = eff_end - max_seen_end
             if tail >= gap_threshold:
-                yield f"[gap {stamp(group_max_end)}–{stamp(eff_end)} ({int(round(tail))}s no captions)]"
+                yield f"[gap {stamp(max_seen_end)}–{stamp(eff_end)} ({int(round(tail))}s no captions)]"
 
 
 def expand_context_windows(all_segments, hit_segments, context_seconds: float):
@@ -292,7 +291,14 @@ def main() -> None:
             parser.error("--context requires --find")
         if not math.isfinite(args.context) or args.context < 0:
             parser.error("--context must be finite and nonnegative")
-        all_segments = parse_vtt(args.vtt, start=args.start, end=args.end, source_origin=args.source_origin)
+        if args.duration is not None and (not math.isfinite(args.duration) or args.duration <= 0):
+            raise ValueError("--duration must be finite and positive")
+        effective_end = (
+            min(args.end, args.duration)
+            if (args.end is not None and args.duration is not None)
+            else (args.end if args.end is not None else args.duration)
+        )
+        all_segments = parse_vtt(args.vtt, start=args.start, end=effective_end, source_origin=args.source_origin)
         windows = None
         segments = all_segments
         if args.find:
@@ -325,16 +331,9 @@ def main() -> None:
                 for segment in window:
                     print(f"[{segment['timestamp']}] {segment['text']}")
     elif args.format == "compact":
-        local_end = (
-            min(args.end, args.duration)
-            if (args.end is not None and args.duration is not None)
-            else (args.end if args.end is not None else args.duration)
-        )
-        if local_end is not None and local_end <= args.start:
-            parser.error("Window end/duration must be later than --start")
-        has_window = (args.start > 0) or (args.end is not None) or (args.duration is not None)
+        has_window = (args.start > 0) or (effective_end is not None)
         w_start = (args.start + args.source_origin) if has_window else None
-        w_end = (local_end + args.source_origin) if local_end is not None else None
+        w_end = (effective_end + args.source_origin) if effective_end is not None else None
         for line in compact_lines(segments, window_start=w_start, window_end=w_end):
             print(line)
     elif args.format == "text":
