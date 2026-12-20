@@ -1,11 +1,11 @@
 ---
 name: primary-source-research
-description: Verify disputed, fast-moving, or consequential external technical claims (specs, RFCs, APIs, licenses, runtime behavior) against canonical primary sources. Skip routine local coding; use prior-art for new projects or architecture selection.
+description: Verify disputed, fast-moving, or consequential external technical claims (specs, RFCs, APIs, licenses, runtime behavior) against canonical primary sources, or compare existing implementations, architectures, and papers before starting or redesigning a project. Skip routine local coding.
 license: MIT
 compatibility: Requires web or repository access.
 metadata:
   author: supplefrog
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # Primary-Source Research
@@ -72,3 +72,7 @@ Stop when decision criteria are covered by current primary evidence, credible al
 - confusing documentation, shipped implementation, live verification, and inference;
 - reusing an old benchmark against a changed model or runtime;
 - collecting sources without updating the decision, or presenting breadth as confidence.
+
+## Architecture, prior art & paper surveys
+
+For a new project, material redesign, vendor/managed-service comparison, or deeper arXiv paper survey, read [prior art and arXiv checks](references/prior-art-and-arxiv.md) on demand.
