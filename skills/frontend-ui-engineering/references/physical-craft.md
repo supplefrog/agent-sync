@@ -20,13 +20,23 @@ Push beyond flat CSS gradients and static one-shot 2D drawings. Choose the GPU a
 - **Bidirectional workspace coupling:** In apps combining a live viewport with notes, controls, or diagrams, make hovering a diagram steer the viewport/lens, dragging in the viewport highlight the linked note/control, and capturing a viewport state flow straight into user documents or briefs.
 - **Zero-lag native input:** When building working physical writing/typing instruments, keep a native `<input>` / `<textarea>` / `contenteditable` owning real typing, selection, paste, and IME while mirroring mechanical motion cleanly from committed state.
 
-## 3. Anti-Clipping, GPU Budgeting & Extreme-State Sweep QA
+## 3. Physical Audio Craft & Acoustic Honesty
+
+Load whenever a UI ships interactive micro-foley, playable instruments, or live Web Audio DSP:
+
+- **Match synthesis physics to the object (Exile "Audio Basin 1"):** Never drop a bare, dry, pitch-swept oscillator straight into `destination` onto physical objects (brass, wood, glass, switches, tape decks) or fire identical clone waveforms on consecutive hits. Pure sines remain first-class whenever intentionally manipulating audio, harmonics, sub-bass, or wave/oscilloscope demos—just never as a dry shortcut for physical foley.
+- **Physical acoustic chain (`Exciter → Resonator → Nonlinearity → Space → Humanization`):**
+  - **Tactile UI & mechanical foley:** `1–6 ms` shaped noise/impulse exciter → 3–6 modal bandpass resonators tuned to the material (brass/steel `[1, 2.76, 5.40, 8.93]`, wood `[1, 2.8, 5.1]`, glass `[1, 2.32, 4.18]`) + damped chassis thud (`120–220 Hz`) → velocity-coupled filter brightness + `±2–4%` per-hit pitch/cutoff/decay micro-jitter → short `35–160 ms` procedural chassis/room `ConvolverNode` IR pre-baked once at startup.
+  - **Playable instruments & synths:** `AudioWorklet`, Karplus-Strong waveguide, FM, or custom `PeriodicWave` → `4x`-oversampled `WaveShaperNode` saturation (tape/tube warmth) → real stereo field (`StereoPanner`, Haas micro-delay, chorus, or lowpassed feedback echo) → synthesized `ConvolverNode` room/spring IR → gentle bus glue (`DynamicsCompressorNode` + `30 Hz` HPF) with anti-click envelopes (`>= 2 ms`, zero DC steps).
+- **Hybrid micro-samples when pure DSP hits a wall:** In apps or browser extensions that can bundle tiny local assets (`.ogg`/`.opus`), prefer curated/CC0/generated micro-samples routed through Web Audio round-robin pitch shift, velocity filtering, and shared `ConvolverNode` space for complex organic beds (rain, room tone, acoustic piano/strings, rich foley) instead of faking them with raw JS oscillators.
+
+## 4. Anti-Clipping, GPU Budgeting & Extreme-State Sweep QA
 
 - **120+ FPS real-time budgeting:** Cap live WebGL2/Canvas backing stores at `min(devicePixelRatio, 2)` × CSS box; pre-cache static substrates, noise maps, and fabricated metal parts once at startup; pause offscreen `rAF` loops cleanly via `IntersectionObserver` / `visibilitychange`; trap `gl.getShaderInfoLog` / `gl.getProgramInfoLog` during verification so shader errors never fail silently.
 - **Worst-case overscan on moving plates:** For rotated, panned, or zoomed plates, size overscan from worst-case transform bounds (`half-diagonal rotation + max pan + zoom margin`) and feather perimeter alpha smoothly into the ground so rectangular edges never clip diagonally across corners.
 - **3D shadow-catchers over 2D backdrops:** Guard shadow-map lookups outside `[0, 1]^3` as lit (preventing sky streaks), and fade ground shadow-catcher alpha radially beyond the subject footprint and strictly below any horizon across 360° orbit.
 - **Extreme-state & `1:1` inspection:** Never certify from `t = 0` alone. Inspect hover sweep, direct drag, primary action, deep state, extreme orbit/pan angles, a **`1:1` center detail crop**, and `390×844` mobile to catch aliasing, collision overlap, dead controls, and low-contrast overlays.
 
-## 4. Standing Static Render-Quality Defaults (Mode B Tuning Labs Only)
+## 5. Standing Static Render-Quality Defaults (Mode B Tuning Labs Only)
 
 Only when building static procedural shader/Canvas inspection labs with explicit render-quality controls (never blindly on live `100dvh` animated worlds): default to **3× physical width and height** (**9× pixel area**), genuine **2× extra supersampling** into the backing store (never upscale a coarse grid), **Tent** display filter, **SMAA off**, **MSAA off** (honestly labeled unavailable in Canvas 2D), and **zero temporal processing**. Expose Scale (`1x, 1.5x, 2x, 3x`), Extra SS, SMAA, MSAA, and live CSS/DPR/physical/backing-store telemetry honestly.
