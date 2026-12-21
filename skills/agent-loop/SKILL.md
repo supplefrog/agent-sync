@@ -10,7 +10,7 @@ description: >-
 
 # Autonomous Quality Loop (Cheap Persistence)
 
-Use when fidelity, architecture, or realism actually matters—skip for simple one-step edits. Respect `AGENTS.md`'s role split: let specialists (e.g., Astra for 2D/3D design) own craft and self-tooling while the coordinator (Neon) trims bloat, enforces gates, and runs clean bounded rounds.
+Use when fidelity, architecture, or realism actually matters—skip for simple one-step edits. Respect `AGENTS.md`'s role split: let Astra own general implementation, craft, and self-tooling while Neon orchestrates intent, cuts irrelevant complexity/bloat, audits performance, and enforces clean bounded rounds.
 
 ## 1. Outcome-First Delegation & Fast Inner Loops
 - **Hand off outcome + bar + invariants, never step-by-step recipes:** Give the specialist the end goal, concrete external bar (reference plate, benchmark, or test suite), and hard physical/technical constraints. Let them choose or build the best technical method from first principles.

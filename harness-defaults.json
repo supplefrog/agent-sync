@@ -9,7 +9,7 @@
   },
   "pi": {
     "defaultProvider": "openai-codex",
-    "defaultModel": "gpt-6.2-sol",
+    "defaultModel": "gpt-6.3-astra",
     "defaultThinkingLevel": "high",
     "defaultTools": [
       "read",
@@ -28,7 +28,7 @@
     "transport": "auto"
   },
   "codex": {
-    "model": "gpt-6.2-astra",
+    "model": "gpt-6.3-astra",
     "model_reasoning_effort": "high",
     "features": {
       "memories": false
