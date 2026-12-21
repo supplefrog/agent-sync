@@ -519,6 +519,96 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                 rel = pyf.relative_to(repo).as_posix()
                 _add(blockers, "py-syntax", f"{rel}:{exc.lineno}", f"SyntaxError: {exc.msg}", "fix Python syntax error")
 
+    # 8. Model defaults & stale-slug parity (AGENTS.md <-> harness-defaults.json <-> active skills/overrides)
+    hd_path = repo / "harness-defaults.json"
+    if hd_path.is_file() and agents_md.is_file():
+        try:
+            hd = json.loads(hd_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            _add(blockers, "model-drift", "harness-defaults.json", f"invalid JSON: {exc}", "fix JSON syntax")
+            hd = None
+        if isinstance(hd, dict):
+            agents_txt = agents_md.read_text(encoding="utf-8")
+            m_astra = re.search(r"`openai-codex/(gpt-[0-9.]+-astra)`", agents_txt)
+            canonical_astra = m_astra.group(1) if m_astra else None
+            pi_cfg = hd.get("pi") if isinstance(hd.get("pi"), dict) else {}
+            codex_cfg = hd.get("codex") if isinstance(hd.get("codex"), dict) else {}
+            t3_settings = (hd.get("t3") or {}).get("settings") if isinstance(hd.get("t3"), dict) else {}
+            prefs = t3_settings.get("providerModelPreferences") if isinstance(t3_settings, dict) else {}
+
+            if canonical_astra:
+                pi_model = str(pi_cfg.get("defaultModel", "")).split("/")[-1]
+                if pi_model and pi_model != canonical_astra:
+                    _add(
+                        blockers,
+                        "model-drift",
+                        "harness-defaults.json",
+                        f"pi.defaultModel {pi_cfg.get('defaultModel')!r} != canonical AGENTS.md Astra {canonical_astra!r}",
+                        f"update pi.defaultModel to {canonical_astra!r} and re-run setup-links.ps1",
+                    )
+                codex_model = str(codex_cfg.get("model", "")).split("/")[-1]
+                if codex_model and codex_model != canonical_astra:
+                    _add(
+                        blockers,
+                        "model-drift",
+                        "harness-defaults.json",
+                        f"codex.model {codex_cfg.get('model')!r} != canonical AGENTS.md Astra {canonical_astra!r}",
+                        f"update codex.model to {canonical_astra!r} and re-run setup-links.ps1",
+                    )
+
+            hidden_by_provider: dict[str, set[str]] = {}
+            all_hidden_slugs: set[str] = set()
+            if isinstance(prefs, dict):
+                for prov, pval in prefs.items():
+                    if isinstance(pval, dict) and isinstance(pval.get("hiddenModels"), list):
+                        norm_set: set[str] = set()
+                        for raw_slug in pval["hiddenModels"]:
+                            if isinstance(raw_slug, str) and raw_slug.strip():
+                                s = raw_slug.strip()
+                                norm_set.add(s)
+                                norm_set.add(s.split("/")[-1])
+                                all_hidden_slugs.add(s)
+                                all_hidden_slugs.add(s.split("/")[-1])
+                        hidden_by_provider[prov] = norm_set
+
+            active_defaults: list[tuple[str, str, str]] = []
+            if isinstance(pi_cfg.get("defaultModel"), str) and pi_cfg["defaultModel"].strip():
+                active_defaults.append(("pi", "pi.defaultModel", pi_cfg["defaultModel"].strip()))
+            if isinstance(codex_cfg.get("model"), str) and codex_cfg["model"].strip():
+                active_defaults.append(("codex", "codex.model", codex_cfg["model"].strip()))
+            t3_def = t3_settings.get("defaultModelSelection") if isinstance(t3_settings, dict) else None
+            if isinstance(t3_def, dict) and isinstance(t3_def.get("instanceId"), str) and isinstance(t3_def.get("model"), str):
+                active_defaults.append((t3_def["instanceId"], "t3.settings.defaultModelSelection.model", t3_def["model"].strip()))
+
+            for prov, field_name, slug in active_defaults:
+                hidden = hidden_by_provider.get(prov, set())
+                if slug in hidden or slug.split("/")[-1] in hidden:
+                    _add(
+                        blockers,
+                        "model-drift",
+                        "harness-defaults.json",
+                        f"{field_name} ({slug!r}) is listed in providerModelPreferences.{prov}.hiddenModels",
+                        "bump the active default to the current flagship model or unhide it",
+                    )
+
+            # Ban hidden/deprecated model slugs from drifting into active rules/skills (non-ledger markdown)
+            stale_slugs = sorted((s for s in all_hidden_slugs if len(s) >= 6), key=len, reverse=True)
+            if stale_slugs:
+                stale_pat = re.compile(r"(?<![A-Za-z0-9._/-])(" + "|".join(re.escape(s) for s in stale_slugs) + r")(?![A-Za-z0-9._-])")
+                for md in scan_mds:
+                    rel = md.relative_to(repo).as_posix()
+                    clean = _strip_fenced_code(md.read_text(encoding="utf-8", errors="ignore"))
+                    for idx, line in enumerate(clean.splitlines(), 1):
+                        m = stale_pat.search(line)
+                        if m:
+                            _add(
+                                blockers,
+                                "model-drift",
+                                f"{rel}:{idx}",
+                                f"stale/hidden model slug {m.group(1)!r} referenced in active doc",
+                                "update to current AGENTS.md canonical slug or defer to AGENTS.md",
+                            )
+
     return {
         "schema": "agent-sync-lint/v1",
         "repo": str(repo),

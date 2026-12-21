@@ -259,6 +259,48 @@ class LintAgentSyncTests(unittest.TestCase):
             checks = {(b["check"], b["path"]) for b in rep["blockers"]}
             self.assertIn(("budget", "skills/skill-creator/SKILL.md"), checks)
 
+    def test_catches_stale_model_defaults_and_hidden_slug_drift(self) -> None:
+        import json
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            (root / "AGENTS.md").write_text(
+                "# Shared Agent Rules\n\nAstra via `openai-codex/gpt-6.3-astra`.\n",
+                encoding="utf-8",
+            )
+            (root / "harness-defaults.json").write_text(
+                json.dumps(
+                    {
+                        "pi": {"defaultProvider": "openai-codex", "defaultModel": "gpt-6.2-sol"},
+                        "codex": {"model": "gpt-6.2-astra"},
+                        "t3": {
+                            "settings": {
+                                "defaultModelSelection": {"instanceId": "antigravity", "model": "gemini-4-carbon"},
+                                "providerModelPreferences": {
+                                    "antigravity": {"hiddenModels": ["gemini-4-carbon"]},
+                                    "pi": {"hiddenModels": ["openai-codex/gpt-6.2-astra"]},
+                                    "codex": {"hiddenModels": ["gpt-6.1-sol"]},
+                                },
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (root / "skills" / "demo-skill" / "references" / "guide.md").write_text(
+                "# Guide\n\nUse gpt-6.2-astra for reviews.\n",
+                encoding="utf-8",
+            )
+            rep = las.lint_repo(root)
+            self.assertFalse(rep["passed"])
+            drift = [b for b in rep["blockers"] if b["check"] == "model-drift"]
+            msgs = " | ".join(b["message"] for b in drift)
+            self.assertIn("pi.defaultModel", msgs)
+            self.assertIn("codex.model", msgs)
+            self.assertIn("defaultModelSelection.model", msgs)
+            self.assertTrue(any(b["path"].startswith("skills/demo-skill/references/guide.md:") for b in drift))
+
 
 if __name__ == "__main__":
     unittest.main()
