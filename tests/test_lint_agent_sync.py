@@ -301,6 +301,59 @@ class LintAgentSyncTests(unittest.TestCase):
             self.assertIn("defaultModelSelection.model", msgs)
             self.assertTrue(any(b["path"].startswith("skills/demo-skill/references/guide.md:") for b in drift))
 
+    def test_catches_model_routing_inside_skills_without_false_positives(self) -> None:
+        import json
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            (root / "AGENTS.md").write_text(
+                "# Shared Agent Rules\n\nAstra via `openai-codex/gpt-6.3-astra` and Neon (`gemini-4-neon`).\n",
+                encoding="utf-8",
+            )
+            (root / "harness-defaults.json").write_text(
+                json.dumps(
+                    {
+                        "pi": {"defaultProvider": "openai-codex", "defaultModel": "gpt-6.3-astra"},
+                        "codex": {"model": "gpt-6.3-astra"},
+                        "t3": {
+                            "settings": {
+                                "defaultModelSelection": {"instanceId": "antigravity", "model": "gemini-4-neon"},
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            # Clean skill with legitimate non-routing uses: `.opus` audio codec, lowercase `neon` lights,
+            # `np.pi`, Codex CLI mention, fenced PR example table, and explicit escape-hatch comment.
+            (root / "skills" / "demo-skill" / "references" / "guide.md").write_text(
+                "# Guide\n\n"
+                "Encode audio to `.ogg`/`.opus` with `2*np.pi*f` and neon sign bounce light.\n"
+                "Works with Codex Desktop and Antigravity.\n"
+                "```markdown\n| GPT-6.3 Astra | 9/10 |\n| Gemini Neon | 9/10 |\n| Claude Opus | 9/10 |\n```\n"
+                "Explicit exception for Astra <!-- lint-allow: model-routing -->\n"
+                "<!-- lint-allow: model-routing -->\n"
+                "Next-line exception for Claude Opus.\n",
+                encoding="utf-8",
+            )
+            rep_ok = las.lint_repo(root)
+            self.assertTrue(rep_ok["passed"], f"Unexpected false positive: {rep_ok['blockers']}")
+
+            # Negative control: unescaped model slug + model codenames inside skills must block.
+            (root / "skills" / "demo-skill" / "SKILL.md").write_text(
+                "---\nname: demo-skill\ndescription: Demo skill.\n---\n\n"
+                "# Demo\n\nSee [guide](references/guide.md).\n"
+                "Prefer `openai-codex/gpt-6.3-astra` for builds.\n"
+                "Hand off to Neon or Opus for reviews.\n",
+                encoding="utf-8",
+            )
+            rep_bad = las.lint_repo(root)
+            self.assertFalse(rep_bad["passed"])
+            routing_blockers = [b for b in rep_bad["blockers"] if b["check"] == "skill-model-routing"]
+            self.assertEqual(len(routing_blockers), 2, f"Expected 2 skill-model-routing blockers, got: {routing_blockers}")
+            self.assertTrue(all(b["path"].startswith("skills/demo-skill/SKILL.md:") for b in routing_blockers))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,9 +12,7 @@ and explore new ideas, skip fixes to code being replaced.
 
 Bring in three delegates—when the user invokes `council`, or when escalating a
 genuine deadlock or high-stakes multi-family architecture fork (keep routine
-reviews on a single fresh-context `xhigh` blind critic—prefer fresh Astra or
-Neon per `AGENTS.md`, reserving Opus for 3-family councils, blind A/B juries,
-and high-stakes adversarial QA). Use one strong model from each of three
+reviews on a single fresh-context `xhigh` blind critic per `AGENTS.md`). Use one strong model from each of three
 different model families at `xhigh` reasoning effort. Two models may share a
 provider or gateway as long as they come from different families. If the user's
 instructions name council members, use those. Otherwise pick the latest flagship

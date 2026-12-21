@@ -15,7 +15,6 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 | web-3d-rendering | `probe_2026_12_browser_3d_webgl2_architecture` | 2026-12-18 | 90d | v3 Tiling UV0 2K PBR + UV2 Cycles GI + Planar HDR | Export complex architectural/industrial WebGL2 scenes using tiling 2K UV0 PBR + 8x anisotropy + baked UV2 Cycles GI lightmaps + half-res HDR planar wet reflections; never collapse multi-meter architecture into unique 128-512 px Smart-UV bakes. |
 | color-grading-optics | `probe_2026_12_color_grade_restraint` | 2026-12-18 | 90d | final_v7 Neutral --no-warm-shift + GPT-2.5 PBR | Fix material albedos and scene lighting ratio first, then finish with neutral --no-warm-shift tone/optics (calibration.split = 0); never mask pale or mismatched assets with global shadow warm-split band-aids. |
 | frontend-ui | `probe_2026_12_frontend_v11_two_basin_gpu_probe` | 2026-12-20 | 90d | v11/v12 Two-Basin Exile + Engine-As-Tool + 7-Panel GPU Probe | Route Mode A apps/showcases via frontend-ui-engineering (skip engineering-craft.md, exile Basin 1 static printmaker + Basin 2 mystic/ocean voids, tie WebGL2/physics to product work), gate with scripts/ui_live_probe.cjs --strict --require-interactive, and iterate via fresh-context xhigh blind critique (council for multi-concept/milestones). |
-| multi-agent-orchestration | `probe_2026_12_model_role_split_architecture` | 2026-12-18 | 90d | GPT-6.3 Astra (Craft) + Blind Claude Opus 5.5 (xhigh Audit) + Expert Inversion | Route 2D/3D craft to GPT-6.3 Astra (pi), audit actual anonymized outputs via fresh-context blind Claude Opus 5.5 (claudeAgent, xhigh) with Blocking vs Nits split, and steer via Coordinator Expert Inversion; never let a builder self-certify consequential work. |
 | 3d-environment-architecture | `probe_2026_12_ref_calibrated_choreography_lock` | 2026-12-19 | 90d | Anchor-Calibrated ref2layout + choreography_check (Candidate B) | Lock Stage-0 clay space directly from the reference plate via ref2layout.py --anchor + choreography_check.py --strict + blender_scale_audit.py --from-ref instead of hardcoded room presets; separate fixed world geometry from camera focal/dolly choreography. |
 | 3d-craft-workflow | `probe_2026_12_v7_lean_realscan_pbr_and_hazy_lighting` | 2026-12-19 | 90d | v7 Lean Real-Scan PBR + Adaptive Disp + Weather-Matched HDRI (64 spp) | Use lean 10-25 node real-scanned 2K-4K PBR shaders (frequency-split Cycles adaptive 16-bit displacement + mipmapped tangent NormalMap on lightweight base meshes), match SUN.angle to atmospheric haze (4-12 deg hazy/cloudy vs 0.53 deg clear) with real HDRI/Nishita sky (zero pasted sun discs), and gate via craft_audit (shading,lighting,crispness,signage) + ref_diff radiometry. |
 | 3d-video-rendering | `probe_2026_12_video_temporal_stability_rtx3060` | 2026-12-18 | 90d | Vulkan EEVEE Next (32-48 spp + Raytracing) | Use Vulkan EEVEE Next (32-48 spp, 512 MiB shadow pool, raytracing on) for animated shots and fast inner-loop lookdev checks on 6 GB GPUs; reserve Cycles OIDN (64+ spp) for hero stills and UV2 GI lightmap baking; never ship low-sample (16 spp) Cycles OptiX video. |
@@ -176,30 +175,6 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 - `evals/frontend-ui-engineering/results.md`
 - `skills/frontend-ui-engineering/scripts/ui_live_probe.cjs`
 
-### Model Role Split: Astra Craft + Fresh Blind Opus Audit + Coordinator Expert Inversion vs Single-Model Self-Graded Loop (`probe_2026_12_model_role_split_architecture`)
-
-- **Domain:** `multi-agent-orchestration` | **Measured:** `2026-12-18` | **TTL:** `90` days
-- **Environment:** Bay 04 multi-track production (Totality -> Arm A/B -> Unified v3 -> final_v6 -> final_v7): GPT-6.3 Astra via pi (high/xhigh), Claude Opus 5.5 via claudeAgent (xhigh blind), Antigravity Coordinator.
-- **Question:** Does separating specialist craft, fresh-context blind auditing, and Expert Inversion orchestration beat a single self-graded model loop?
-- **Routing Rule:** Route 2D/3D craft to GPT-6.3 Astra (pi), audit actual anonymized outputs via fresh-context blind Claude Opus 5.5 (claudeAgent, xhigh) with Blocking vs Nits split, and steer via Coordinator Expert Inversion; never let a builder self-certify consequential work.
-- **Measured Verdict:** Role-split gauntlet caught four severe defects self-grading missed (v6 warm tint wash, WebGL v2 mushy Smart-UV bakes, Cycles 16-spp video boil, v1 cable anchor slip) and achieved clean saturation stop (+0.5 blind sweep, 0 blockers).
-
-| Arm | Role | Key Measured Metrics | Summary |
-| --- | --- | --- | --- |
-| GPT-6.3 Astra (Craft) + Blind Claude Opus 5.5 (xhigh Audit) + Expert Inversion | **winner** | `major_defects_caught_by_blind_audit=4`, `final_blind_delta=0.5`, `final_blockers=0`, `saturation_stop_triggered=true` | Eliminates builder confirmation bias while preserving specialist first-principles architecture ownership and preventing infinite nit-polish churn. |
-| Single-Model Self-Graded / Step-Recipe Delegation | baseline | `major_defects_caught_by_blind_audit=0`, `saturation_stop_triggered=false` | Builders systematically rationalize defects in artifacts they authored and lock into weak initial recipes (e.g., procedural BoxGeometry or Smart-UV baking). |
-
-**Failure Boundaries:**
-- **GPT-6.3 Astra (Craft) + Blind Claude Opus 5.5 (xhigh Audit) + Expert Inversion:** Blind critic loses value if builder chat history, model names, or version labels leak into the review packet.
-- **GPT-6.3 Astra (Craft) + Blind Claude Opus 5.5 (xhigh Audit) + Expert Inversion:** If Blocking defects and non-blocking Nits are not strictly split, fresh critics can cause endless scope churn.
-- **Single-Model Self-Graded / Step-Recipe Delegation:** High false-positive self-certification rate on visual, layout, and edge-case bugs; acceptable only for trivial one-step edits.
-
-**Verified Artifacts:**
-- `slice-lab/Compare.html`
-- `slice-lab/step-lab/final_v7/blind_v6/`
-- `slice-lab/step-lab/final_v7/_blind_v6_key.json`
-- `Totality/lab/dusk-approach.png`
-
 ### Reference-Calibrated 3D Space & Choreography Lock vs Hardcoded Scene Presets (`probe_2026_12_ref_calibrated_choreography_lock`)
 
 - **Domain:** `3d-environment-architecture` | **Measured:** `2026-12-19` | **TTL:** `90` days
@@ -307,5 +282,6 @@ Update via `python -B skills/agent-loop/scripts/capability_probe.py record ... -
 - `probe_2026_12_champion_fusion_v6_frequency_split_crispness` (2026-12-19): Champion-Preserving Fusion + Frequency-Split Micro-Normal + Broad-Wet EEVEE (v6) vs Clean-Slate Rewrite (v4) & Cramped Legacy Champion (v8)
 - `probe_2026_12_cinematography_lightgroup_relight` (2026-12-18): Cinematography Key-to-Fill Overhaul & Sub-Second Multi-Lightgroup Relighting (v8 vs v7)
 - `probe_2026_12_council_forge_v4_porous_wet_craft_gate` (2026-12-19): Response-Based Craft Gate + Dual-Output Porous Wet Adaptive Surface + Lesson Compiler (Clean-Slate v4) vs Unaudited Monolithic Stage-1 Build (v2)
+- `probe_2026_12_model_role_split_architecture` (2026-12-18): Model Role Split: Astra Craft + Fresh Blind Opus Audit + Coordinator Expert Inversion vs Single-Model Self-Graded Loop
 - `probe_2026_12_procedural_content_density_story_dress` (2026-12-18): Procedural Content-Density Dressing (BVH Wind Traps + Snapped Cables + Overhang Runoff) vs Manual Prop Dressing
 - `probe_2026_12_stage0_scale_gate_and_lut_distill` (2026-12-18): Stage-0 Spatial Scale Gate + Offline .cube LUT Distillation (Clean-Slate v2) vs Legacy Iterative Patching (v8)

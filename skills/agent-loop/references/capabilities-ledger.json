@@ -631,7 +631,7 @@
       "domain": "multi-agent-orchestration",
       "measured_date": "2026-12-18",
       "ttl_days": 90,
-      "status": "active",
+      "status": "archived",
       "environment": "Bay 04 multi-track production (Totality -> Arm A/B -> Unified v3 -> final_v6 -> final_v7): GPT-6.3 Astra via pi (high/xhigh), Claude Opus 5.5 via claudeAgent (xhigh blind), Antigravity Coordinator.",
       "question": "Does separating specialist craft, fresh-context blind auditing, and Expert Inversion orchestration beat a single self-graded model loop?",
       "winner": "role_split_blind_gauntlet",

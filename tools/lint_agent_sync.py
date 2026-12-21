@@ -8,6 +8,7 @@ Prevents lazy agent accumulation over time:
   4. Anti-project-leak guard (no scratch paths or project-specific overfits in reusable skills/rules)
   5. Capabilities ledger freshness & auto-generated ROUTING.md / CAPABILITIES.md parity
   6. Zero tracked junk (.bak/.tmp/.pyc/oversized blobs) and valid Python syntax across all scripts
+  7. Model-default parity (AGENTS.md <-> harness-defaults.json) & model-agnostic skills guard (no hardcoded model routing/slugs in skills)
 
 Usage:
     python -B tools/lint_agent_sync.py [--repo <path>] [--strict] [--install-hook]
@@ -59,6 +60,27 @@ DUMP_FILENAME_PATTERN = re.compile(
 JUNK_FILE_PATTERN = re.compile(r"(\.(bak|tmp|orig|pyc|pyo|swp)$|(^|/)__pycache__(/|$))", re.IGNORECASE)
 LINK_PATTERN = re.compile(r"(?<!!)\[[^\]]+\]\(([^)#\s]+)\)")
 IMG_LINK_PATTERN = re.compile(r"!\[[^\]]*\]\(([^)#\s]+)\)")
+
+# Single-source-of-truth guard: model slugs & routing codenames belong in AGENTS.md / overrides / harness-defaults.json, not skills
+SKILL_MODEL_ALLOW_TOKEN = "lint-allow: model-routing"
+SKILL_MODEL_SLUG_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9._/-])("
+    r"openai-codex/[a-z0-9._-]+"
+    r"|gpt-[0-9]+(?:\.[0-9]+)?(?:-[a-z0-9.-]+)?"
+    r"|gemini-[0-9]+(?:\.[0-9]+)?(?:-[a-z0-9.-]+)?"
+    r"|gemini-pro-[a-z0-9.-]+"
+    r"|claude-(?:opus|sonnet|haiku|fable)(?:-[0-9.a-z-]+)?"
+    r")(?![A-Za-z0-9._-])",
+    re.IGNORECASE,
+)
+# Case-sensitive so lowercase domain words (e.g. `.opus` audio codec, `neon` sign lighting) never false-positive
+SKILL_MODEL_NAME_PATTERN = re.compile(
+    r"(?<![./\w])("
+    r"Claude\s+(?:Opus|Sonnet|Haiku|Fable)"
+    r"|Gemini\s+(?:Neon|Carbon|Argon|Hydrogen|Pro|Flash)"
+    r"|Astra|Neon|Opus|Sonnet|Haiku|Fable"
+    r")\b"
+)
 
 
 def _strip_fenced_code(text: str) -> str:
@@ -519,8 +541,9 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                 rel = pyf.relative_to(repo).as_posix()
                 _add(blockers, "py-syntax", f"{rel}:{exc.lineno}", f"SyntaxError: {exc.msg}", "fix Python syntax error")
 
-    # 8. Model defaults & stale-slug parity (AGENTS.md <-> harness-defaults.json <-> active skills/overrides)
+    # 8. Model defaults, stale-slug parity, and skill model-agnostic guard
     hd_path = repo / "harness-defaults.json"
+    active_model_slugs: set[str] = set()
     if hd_path.is_file() and agents_md.is_file():
         try:
             hd = json.loads(hd_path.read_text(encoding="utf-8"))
@@ -529,7 +552,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             hd = None
         if isinstance(hd, dict):
             agents_txt = agents_md.read_text(encoding="utf-8")
-            m_astra = re.search(r"`openai-codex/(gpt-[0-9.]+-astra)`", agents_txt)
+            m_astra = re.search(r"`openai-codex/([a-z0-9._-]+)`", agents_txt)
             canonical_astra = m_astra.group(1) if m_astra else None
             pi_cfg = hd.get("pi") if isinstance(hd.get("pi"), dict) else {}
             codex_cfg = hd.get("codex") if isinstance(hd.get("codex"), dict) else {}
@@ -537,13 +560,15 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             prefs = t3_settings.get("providerModelPreferences") if isinstance(t3_settings, dict) else {}
 
             if canonical_astra:
+                active_model_slugs.add(canonical_astra)
+                active_model_slugs.add(f"openai-codex/{canonical_astra}")
                 pi_model = str(pi_cfg.get("defaultModel", "")).split("/")[-1]
                 if pi_model and pi_model != canonical_astra:
                     _add(
                         blockers,
                         "model-drift",
                         "harness-defaults.json",
-                        f"pi.defaultModel {pi_cfg.get('defaultModel')!r} != canonical AGENTS.md Astra {canonical_astra!r}",
+                        f"pi.defaultModel {pi_cfg.get('defaultModel')!r} != canonical AGENTS.md model {canonical_astra!r}",
                         f"update pi.defaultModel to {canonical_astra!r} and re-run setup-links.ps1",
                     )
                 codex_model = str(codex_cfg.get("model", "")).split("/")[-1]
@@ -552,7 +577,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                         blockers,
                         "model-drift",
                         "harness-defaults.json",
-                        f"codex.model {codex_cfg.get('model')!r} != canonical AGENTS.md Astra {canonical_astra!r}",
+                        f"codex.model {codex_cfg.get('model')!r} != canonical AGENTS.md model {canonical_astra!r}",
                         f"update codex.model to {canonical_astra!r} and re-run setup-links.ps1",
                     )
 
@@ -581,6 +606,9 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                 active_defaults.append((t3_def["instanceId"], "t3.settings.defaultModelSelection.model", t3_def["model"].strip()))
 
             for prov, field_name, slug in active_defaults:
+                if len(slug) >= 5:
+                    active_model_slugs.add(slug)
+                    active_model_slugs.add(slug.split("/")[-1])
                 hidden = hidden_by_provider.get(prov, set())
                 if slug in hidden or slug.split("/")[-1] in hidden:
                     _add(
@@ -608,6 +636,42 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                                 f"stale/hidden model slug {m.group(1)!r} referenced in active doc",
                                 "update to current AGENTS.md canonical slug or defer to AGENTS.md",
                             )
+
+    # 9. Keep skills model-agnostic: model slugs and routing codenames live in AGENTS.md / overrides / harness-defaults.json
+    skill_mds = [
+        md for md in scan_mds
+        if md.relative_to(repo).parts and md.relative_to(repo).parts[0] in ("skills", "skills-codex", "skills-antigravity")
+    ]
+    dynamic_slug_pat = None
+    dyn_slugs = sorted((s for s in active_model_slugs if len(s) >= 5), key=len, reverse=True)
+    if dyn_slugs:
+        dynamic_slug_pat = re.compile(
+            r"(?<![A-Za-z0-9._/-])(" + "|".join(re.escape(s) for s in dyn_slugs) + r")(?![A-Za-z0-9._-])",
+            re.IGNORECASE,
+        )
+    for md in skill_mds:
+        rel = md.relative_to(repo).as_posix()
+        clean_lines = _strip_fenced_code(md.read_text(encoding="utf-8", errors="ignore")).splitlines()
+        for idx, line in enumerate(clean_lines, 1):
+            prev_line = clean_lines[idx - 2] if idx >= 2 else ""
+            if SKILL_MODEL_ALLOW_TOKEN in line or SKILL_MODEL_ALLOW_TOKEN in prev_line:
+                continue
+            hit: str | None = None
+            for pat in (SKILL_MODEL_SLUG_PATTERN, dynamic_slug_pat, SKILL_MODEL_NAME_PATTERN):
+                if pat is None:
+                    continue
+                m = pat.search(line)
+                if m:
+                    hit = m.group(1)
+                    break
+            if hit:
+                _add(
+                    blockers,
+                    "skill-model-routing",
+                    f"{rel}:{idx}",
+                    f"model preference/slug {hit!r} hardcoded inside skill (model routing belongs in AGENTS.md)",
+                    f"defer to AGENTS.md routing or describe the required capability/policy without naming a model (or add <!-- {SKILL_MODEL_ALLOW_TOKEN} --> for a rare exception)",
+                )
 
     return {
         "schema": "agent-sync-lint/v1",

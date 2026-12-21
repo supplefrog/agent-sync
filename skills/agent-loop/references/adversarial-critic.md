@@ -16,7 +16,7 @@ A copy-ready verification protocol for **fresh-context blind critics** (`xhigh` 
 
 ## 2. Copy-Ready Universal Critic Prompt
 
-Paste into a fresh-context `xhigh` reviewer per `AGENTS.md` routing (prefer fresh Astra or Neon; reserve Opus for multi-family councils, blind A/B juries, or high-stakes adversarial QA):
+Paste into a fresh-context `xhigh` reviewer per `AGENTS.md` routing:
 
 ```markdown
 You are a fresh-context adversarial critic auditing a deliverable. You have ZERO

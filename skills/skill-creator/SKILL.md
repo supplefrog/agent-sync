@@ -26,12 +26,13 @@ Match verification to skill variance—do not run heavy multi-arm loops where de
 - **Deterministic / tool / workflow skills (default):**
   1. Validate structure and repo budgets via `python -B tools/lint_agent_sync.py --strict` (or [scripts/quick_validate.py](scripts/quick_validate.py) for standalone skills).
   2. Write fast unit and negative-control tests proving scripts and gates catch real failures.
-  3. Dogfood the skill end-to-end on real inputs, then run a fresh-context `xhigh` blind review (prefer fresh Astra or Neon; use 3-family `council` only for genuine architectural tradeoffs), acting strictly on Blocking defects or step-function insights and ignoring nits.
+  3. Dogfood the skill end-to-end on real inputs, then run a fresh-context `xhigh` blind review per `AGENTS.md` (use 3-family `council` only for genuine architectural tradeoffs), acting strictly on Blocking defects or step-function insights and ignoring nits.
 - **High-variance creative / subjective skills (writing, art, aesthetics, judgment-heavy prompts):**
   - Use the frozen train/holdout multi-arm hillclimbing protocol in [references/council-hillclimb.md](references/council-hillclimb.md) with [agents/comparator.md](agents/comparator.md) as the blind A/B comparator rubric.
 
 ## 3. Anti-Overfit & Ablation Discipline
 - Explain *why* a non-obvious invariant matters instead of stacking rigid `ALWAYS`/`NEVER` patches around a single failure case.
 - Never hardcode example entities or one-model quirks into a shared skill.
+- Keep skills model-agnostic: model preferences, slugs, and role splits live exclusively in `AGENTS.md` (enforced by `tools/lint_agent_sync.py`); inside skills, state only required capabilities or provider safety policies.
 - When refining a skill, test deletions first: if removing a paragraph or rule preserves output quality, keep the deletion.
 - Verify trigger accuracy portably via isolated fresh delegates (checking observed `SKILL.md` reads on positive and near-miss negative queries) only when triggering is genuinely ambiguous.
