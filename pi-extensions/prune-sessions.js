@@ -1,10 +1,10 @@
-// Zero-context Pi lifecycle hook: prunes uncompressed Pi session JSONL logs older than 3 days.
+// Zero-context Pi lifecycle hook: prunes uncompressed Pi session JSONL logs older than 30 days.
 // Throttled to once every 12 hours on session_shutdown; registers no tools or prompt text.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const THROTTLE_MS = 12 * 60 * 60 * 1000;
 
 function pruneDir(dir, cutoffMs, keepPath) {
