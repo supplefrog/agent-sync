@@ -12,8 +12,8 @@ Universal operating principles and routing across hosts.
 
 ## Git-First, Modularity & Hygiene
 - **Git-First:** Rely on Git for history (never `.bak` or backup dirs). On `agent-sync` and personal repos when asked for changes, make one atomic commit per logical change (`git revert`-clean) and push directly to `main` (or active branch) without asking; pause only before prod deploys or external pushes/PRs needing sign-off. Respect upstream `CONTRIBUTING.md` and check existing PRs/issues on external repos.
-- **Clean Architecture & Golden-Zone Locks:** Keep projects/pipelines modular with single-responsibility files, one source of truth per config/param, fast isolated diagnostic probes before slow rebuilds, prompt dead-code cleanup, and a brief architecture map when helpful. Encode automated **Golden-Zone Regression Locks** for verified-good subsystems.
-- **Workspace Hygiene:** Dynamically judge scratch/prototype work—adopt and integrate useful helpers or artifacts cleanly, and discard/clean up dead scratch files, build leftovers, helper threads, orphaned worktrees, and temp clones so checked-out repos stay clean.
+- **Clean Architecture, Extensible Registries & Golden-Zone Locks:** Keep pipelines modular behind uniform adapter/registry contracts so sites, providers, or parameters can be added/removed in one place without scattered `if/else` patches; fail closed on ambiguous parses, back extractors with realistic adversarial fixtures (not toy mocks), clean up dead code promptly, and encode **Golden-Zone Regression Locks**.
+- **Workspace Hygiene:** Adopt useful helpers/artifacts cleanly and remove dead scratch files, build leftovers, helper threads, orphaned worktrees, and temp clones.
 
 ## Skills & Overrides (`C:\Users\E\Documents\Projects\agent-sync`)
 - Install reusable skills in `skills/<name>/SKILL.md` (lean, only needed scripts/refs—not `~/.codex/skills`, `~/.gemini/config/skills`, or per-project dirs unless project-specific); use `skills-codex/` or `skills-antigravity/` only for harness-exclusive skills.
