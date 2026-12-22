@@ -284,6 +284,17 @@ if (Test-Path -LiteralPath $piAgentDir -PathType Container) {
     $piAgentsMd = Join-Path $piAgentDir 'AGENTS.md'
     Ensure-FileHardlink -LinkPath $piAgentsMd -TargetPath $agentsMdTarget
     $writtenRuleFiles += $piAgentsMd
+
+    $piExtSrcDir = Join-Path $repoRoot 'pi-extensions'
+    if (Test-Path -LiteralPath $piExtSrcDir -PathType Container) {
+        $piExtDstDir = Join-Path $piAgentDir 'extensions'
+        if (-not (Test-Path -LiteralPath $piExtDstDir)) {
+            New-Item -ItemType Directory -Path $piExtDstDir -Force | Out-Null
+        }
+        Get-ChildItem -LiteralPath $piExtSrcDir -File | ForEach-Object {
+            Ensure-FileHardlink -LinkPath (Join-Path $piExtDstDir $_.Name) -TargetPath $_.FullName
+        }
+    }
 }
 
 $claudeDir = Join-Path $HOME '.claude'
