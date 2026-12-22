@@ -10,6 +10,8 @@ license: MIT
 
 Push visual fidelity, real-time interactivity, and everyday app user experience to the outer edge of browser craft. Route by surface job first and load **only** the reference file the job requires.
 
+**Alignment check for every mode.** On the first rendered pass, inspect each affected row at actual size with populated controls, including optional actions and long labels. Compare resting, hover, focus, and expanded states at wide and narrow widths. Measure shared centerlines, baselines, edge spacing, and any clipping in the browser. Check the visible glyphs as well as their boxes, especially native selects, chevrons, and slider thumbs. Fix visible drift before handoff and recheck the same views directly.
+
 ## 1. Mode Router
 
 - **Mode A — Flagship Apps, Tactile Instruments, Expressive Sites & New Identities:** Follow **§2–§4 directly**. **Do not read** `engineering-craft.md`. Load [physical-craft.md](references/physical-craft.md) whenever building WebGL2 shaders, 3D/optical/acoustic simulations, verlet/spring physics, machined hardware, animated Canvas worlds, or interactive Web Audio/DSP; load [media-and-parts.md](references/media-and-parts.md) *only* for external photos, generated raster assets, or third-party UI libraries.
