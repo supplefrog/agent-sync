@@ -23,7 +23,7 @@ Match the source to real acoustic physics instead of forcing procedural hacks pa
 Import `audio_engine` directly from Python scripts (Blender film audio, offline micro-sample baking for web/Chrome extensions via `encode_audio` to `.ogg`/`.opus`/`.m4a`, or music stems):
 
 - **No aliasing, no abrupt chops, no metallic comb reverb:** Prefer `varispeed_sinc` or `rubberband_shift` over linear `np.interp`, slice phrases on energy valleys (`cut_phrase_valley` / `extract_phrase_pool`) to prevent abrupt cutoffs and single-phrase looping, and use tap-free `diffuse_stereo` instead of sparse metallic delay taps.
-- **Linear stem balance:** Calibrate stems with `active_rms_normalize` (single linear scalar, zero crest-squashing compression) and leave `>= 1.0 dB` headroom before PCM export (`write_wav(..., bits=16|24)`).
+- **Linear stem balance, co-located occlusion & ducking:** Calibrate stems with `active_rms_normalize` (single linear scalar, zero crest-squashing compression), match occlusion bandwidth across co-located sources (never leave breathing dry when voice in the same cavity is occluded), apply gentle sidechain/envelope ducking on secondary ambient/breath beds under primary vocal transients, and leave `>= 1.0 dB` headroom before PCM export (`write_wav(..., bits=16|24)`).
 
 ## 3. Mandatory Gate & Fresh Blind Listening Loop
 
