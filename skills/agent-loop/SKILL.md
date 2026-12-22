@@ -10,7 +10,7 @@ description: >-
 
 # Autonomous Quality Loop (Cheap Persistence)
 
-Use when fidelity, architecture, or realism actually matters—skip for simple one-step edits. Respect `AGENTS.md`'s role split: let the routed craft/implementation model own execution and self-tooling while the orchestrator guards user intent, trims irrelevant complexity/bloat, audits performance, and enforces clean bounded rounds.
+Use when fidelity, architecture, or realism actually matters—skip for simple one-step edits. Respect `AGENTS.md`'s role split: let routed specialists own execution, design ideation, performance audits, and self-tooling while the orchestrator guards user intent, hands tasks over cleanly, trims irrelevant complexity/bloat, and enforces bounded rounds.
 
 ## 1. Outcome-First Delegation & Fast Inner Loops
 - **Hand off outcome + bar + invariants, never step-by-step recipes:** Give the specialist the end goal, concrete external bar (reference plate, benchmark, or test suite), and hard physical/technical constraints. Let them choose or build the best technical method from first principles.
