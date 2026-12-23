@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zlib
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -81,6 +82,39 @@ class VerifyGateTests(unittest.TestCase):
             self.assertEqual(verdict["summary"]["blocking_failures"], 2)
             failed_ids = {f["id"] for f in verdict["blocking_failures"]}
             self.assertEqual(failed_ids, {"empty_fail", "missing_fail"})
+
+    def test_zero_max_matches_respects_implicit_minimum(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "contract.json"
+            (Path(tmp) / "sample.txt").write_text("clean", encoding="utf-8")
+            for kind in ("file_exists", "regex_present", "regex_absent"):
+                with self.subTest(kind=kind):
+                    gate = {"id": "limit", "type": kind, "path": "sample.txt", "max_matches": 0}
+                    if kind != "file_exists":
+                        gate["pattern"] = "missing"
+                    path.write_text(json.dumps({"gates": [gate]}), encoding="utf-8")
+                    proc = _run_cli("verify_gate.py", str(path))
+                    if kind == "regex_absent":
+                        self.assertEqual(proc.returncode, 0, proc.stderr)
+                    else:
+                        self.assertEqual(proc.returncode, 2, proc.stderr)
+                        self.assertIn("min_matches exceeds max_matches", json.loads(proc.stderr)["error"])
+
+    def test_max_matches_limits_file_and_regex_totals(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("a.txt", "b.txt"):
+                (root / name).write_text("hit", encoding="utf-8")
+            contract = {"vars": {"limit": 2}, "gates": [
+                {"id": "glob", "type": "file_exists", "path": "*.txt", "max_matches": "${limit}"},
+                {"id": "paths", "type": "file_exists", "paths": ["a.txt", "b.txt"], "max_matches": 1},
+                {"id": "regex", "type": "regex_present", "glob": "*.txt", "pattern": "hit",
+                 "max_matches": "${limit}"},
+            ]}
+            verdict = vg.run_contract(contract, base_dir=root)
+            self.assertEqual([r["id"] for r in verdict["blocking_failures"]], ["paths"])
+            proof = vg.run_contract(contract, base_dir=root, var_overrides={"limit": "1"}, expect_reject=True)
+            self.assertEqual(proof["results"][0]["metrics"]["rejecting_gate_ids"], ["glob", "paths", "regex"])
 
     def test_sha256_unchanged_all_sources_and_tamper_detection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -211,6 +245,39 @@ class VerifyGateTests(unittest.TestCase):
             failed_ids = {f["id"] for f in verdict["blocking_failures"]}
             self.assertEqual(failed_ids, {"nonzero_fail", "timeout_fail"})
 
+    def test_command_utf8_decoding_and_missing_capture(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            gate = {"id": "utf8", "type": "command_pass",
+                    "command": [sys.executable, "-B", "-c",
+                                r"import sys; sys.stdout.buffer.write(b'\xe2\x9c\x81'); sys.stderr.buffer.write(b'\xff')"],
+                    "stdout_regex": "^\u2701$", "stderr_regex": "^\ufffd$"}
+            contract = {"gates": [gate]}
+            verdict = vg.run_contract(contract, base_dir=tmp)
+            self.assertTrue(verdict["passed"], verdict)
+            for stream in ("stdout", "stderr"):
+                proc = subprocess.CompletedProcess(gate["command"], 0, "\u2701", "\ufffd")
+                setattr(proc, stream, None)
+                with self.subTest(stream=stream), patch.object(vg.subprocess, "run", return_value=proc):
+                    proof = vg.run_contract(contract, base_dir=tmp, expect_reject=True)
+                    self.assertFalse(proof["passed"])
+                    self.assertFalse(proof["artifact_verdict"]["passed"])
+
+    def test_interpolated_resolution_and_numeric_bounds(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_png_rgb(root / "image.png", 16, 16, lambda x, y: (x, y, 0))
+            (root / "dims.json").write_text('{"w":16}', encoding="utf-8")
+            contract = {"vars": {"w": 16, "h": 16}, "gates": [
+                {"id": "image", "type": "image_sanity", "path": "image.png",
+                 "exact_resolution": ["${w}", "${h}"], "max_width": "${w}", "min_height": "${h}"},
+                {"id": "bounds", "type": "json_metric", "path": "dims.json", "metric": "w",
+                 "op": "in_range", "value": ["${w}", "${h}"]},
+            ]}
+            self.assertTrue(vg.run_contract(contract, base_dir=root)["passed"])
+            for invalid in ("0", "-1", "1.5", "NaN", "True", ""):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(vg.ContractError, "exact_resolution"):
+                    vg.run_contract(contract, base_dir=root, var_overrides={"h": invalid})
+
     def test_image_sanity_detects_blank_white_and_black_blowouts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -304,8 +371,250 @@ gates:
 
     def test_example_contract_schema_valid(self) -> None:
         contract = vg.load_contract(REFS_DIR / "gate-contract.example.json")
-        self.assertEqual(contract["name"], "bay04-final-v7-production-gate")
+        self.assertEqual(contract["name"], "offline-report-export")
         self.assertGreaterEqual(len(contract["gates"]), 15)
+
+    def test_example_executes_all_gate_types_and_catches_stale_report(self) -> None:
+        contract = vg.load_contract(REFS_DIR / "gate-contract.example.json")
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "report"
+            (bundle / "assets").mkdir(parents=True)
+            source = b'id,label\n1,"one, two"\n2,last\n'
+            (bundle / "source.csv").write_bytes(source)
+            (bundle.parent / "source.sha256").write_text(hashlib.sha256(source).hexdigest(), encoding="utf-8")
+            (bundle / "index.html").write_text(
+                '<title>Results</title><img src="assets/preview.png"><a href="source.csv">Data</a>',
+                encoding="utf-8",
+            )
+            _write_png_rgb(bundle / "assets/preview.png", 320, 180, lambda x, y: (x, y, 64))
+            report = {
+                "rows": {"exported": 2, "dropped": 0},
+                "offline": {"broken_links": [], "network_requests": 0, "errors": []},
+            }
+            summary = bundle / "summary.json"
+            summary.write_text(json.dumps(report), encoding="utf-8")
+            ok = vg.run_contract(contract, base_dir=bundle)
+            self.assertTrue(ok["passed"], ok["blocking_failures"])
+            self.assertEqual({r["type"] for r in ok["results"]}, vg.SUPPORTED_GATE_TYPES)
+            report["rows"]["exported"] = 1
+            summary.write_text(json.dumps(report), encoding="utf-8")
+            proof = vg.run_contract(contract, base_dir=bundle, expect_reject=True)
+            self.assertTrue(proof["passed"], proof)
+            self.assertEqual(proof["results"][0]["metrics"]["rejecting_gate_ids"], ["row_count_matches_source"])
+
+    def test_expect_reject_cli_measured_failure_passing_control_and_warnings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "contract.json"
+            artifact = Path(tmp) / "bad output"
+            artifact.mkdir()
+            gate = {"id": "errors", "type": "json_metric", "path": "report.json",
+                    "metric": "errors", "op": "==", "value": 0}
+            path.write_text(json.dumps({"gates": [gate]}), encoding="utf-8")
+            report = artifact / "report.json"
+            args = ("verify_gate.py", str(path), "--expect-reject", str(artifact))
+            report.write_text('{"errors": 0}', encoding="utf-8")
+            collapse = _run_cli(*args)
+            self.assertEqual(collapse.returncode, 1, collapse.stderr)
+            self.assertIn("passed", json.loads(collapse.stdout)["blocking_failures"][0]["message"])
+            report.write_text('{"errors": 1}', encoding="utf-8")
+            out = Path(tmp) / "verdict.json"
+            proc = _run_cli(*args, "--quiet", "--out", str(out))
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout, "")
+            proof = json.loads(out.read_text(encoding="utf-8"))
+            self.assertTrue(proof["passed"])
+            self.assertEqual(proof["summary"]["blocking_failures"], 0)
+            self.assertFalse(proof["artifact_verdict"]["passed"])
+            self.assertEqual(proof["results"][0]["metrics"]["rejecting_gate_ids"], ["errors"])
+            gate["severity"] = "warning"
+            path.write_text(json.dumps({"gates": [gate]}), encoding="utf-8")
+            self.assertEqual(_run_cli(*args).returncode, 1)
+            self.assertEqual(_run_cli(*args, "--strict-warnings").returncode, 0)
+
+    def test_expect_reject_cli_missing_directory_contract_and_omission(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "contract.json"
+            artifact = Path(tmp) / "artifact"
+            args = ("verify_gate.py", str(path), "--base-dir", str(artifact), "--expect-reject")
+            path.write_text('{"gates":[{"id":"required","type":"file_exists","path":"report"}]}', encoding="utf-8")
+            missing = _run_cli(*args, "--allow-missing")
+            self.assertEqual(missing.returncode, 2)
+            self.assertIn("directory", json.loads(missing.stderr)["error"])
+            artifact.mkdir()
+            self.assertEqual(_run_cli(*args).returncode, 1)
+            self.assertEqual(_run_cli(*args, "--allow-missing").returncode, 0)
+            path.write_text('{"gates":[{"id":"invalid","type":"file_exists"}]}', encoding="utf-8")
+            bad_contract = _run_cli(*args, "--allow-missing")
+            self.assertEqual(bad_contract.returncode, 2)
+            self.assertFalse(json.loads(bad_contract.stderr)["passed"])
+
+    def test_expect_reject_does_not_count_bad_threshold_as_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data.json").write_text('{"n": 2}', encoding="utf-8")
+            path = root / "contract.json"
+            out = root / "verdict.json"
+            gate = {"id": "threshold", "type": "json_metric", "path": "data.json", "metric": "n", "op": ">"}
+            path.write_text(json.dumps({"gates": [gate]}), encoding="utf-8")
+            proc = _run_cli("verify_gate.py", str(path), "--expect-reject", tmp, "--out", str(out))
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("metric value", json.loads(proc.stderr)["error"])
+            self.assertEqual(json.loads(out.read_text(encoding="utf-8")), json.loads(proc.stderr))
+
+    def test_expect_reject_ignores_unmeasured_failures_and_empty_scans(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "valid.txt").write_text("valid", encoding="utf-8")
+            (root / "data.json").write_text("{}", encoding="utf-8")
+            gates = [
+                {"type": "file_nonempty", "paths": ["valid.txt", "missing"]},
+                {"type": "json_metric", "path": "missing", "metric": "n", "op": ">", "value": 1},
+                {"type": "json_metric", "path": "data.json", "metric": "n", "op": ">", "value": 1},
+                {"type": "sha256_unchanged", "path": "valid.txt", "baseline_file": "missing"},
+                {"type": "regex_present", "glob": "*.absent", "pattern": "x", "allow_empty_glob": True},
+                {"type": "regex_absent", "path": "missing", "pattern": "x"},
+                {"type": "image_sanity", "path": "missing"},
+                {"type": "command_pass", "command": [sys.executable, "-B", "missing.py"]},
+            ]
+            contract = {"gates": [dict(g, id=str(i)) for i, g in enumerate(gates)]}
+            proof = vg.run_contract(contract, base_dir=root, expect_reject=True)
+            self.assertFalse(proof["passed"])
+            self.assertEqual(proof["artifact_verdict"]["summary"]["blocking_failures"], len(gates))
+            (root / "valid.txt").write_bytes(b"")
+            proof = vg.run_contract(contract, base_dir=root, expect_reject=True)
+            self.assertTrue(proof["passed"])
+            self.assertEqual(proof["results"][0]["metrics"]["rejecting_gate_ids"], ["0"])
+
+    def test_negative_control_only_counts_well_typed_metric_misses(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases = [
+                (None, ">", 1), ("3", "<", 1), (False, ">=", 1), (True, "==", 1),
+                (float("nan"), "<=", 5), (float("inf"), "not_in_range", [0, 1]),
+                (None, "in_range", [0, 2]), ("3", "not_in_range", [1, 3]),
+                (1, "len_eq", 0), (False, "len_le", 2), (None, "len_ge", 3),
+                (3, "contains", 1), (None, "not_contains", "x"), ("abc", "contains", 2),
+                ({}, "contains", []),
+                ([True], "==", [1]), ([1], "!=", [True]),
+                ({"a": [0, {"x": None}]}, "==", {"a": [1, {"x": 3}]}),
+                ([{"x": None}], "!=", [{"x": []}]),
+                ({"x": [float("inf")]}, "==", {"x": [0]}),
+                ([{"x": float("nan")}], "!=", [{"x": 1}]),
+                ([0, float("-inf")], "==", [0]), ({"extra": [None]}, "==", {}),
+            ]
+            measured = [(0, ">", 1), (2, "not_in_range", [1, 3]), ([], "len_ge", 1),
+                        ({"key": 1}, "contains", "other"), ("bad", "not_contains", "bad"),
+                        ([{"x": 1}], "==", [{"x": 2}]), ({"n": [1.0]}, "!=", {"n": [1]}),
+                        ({"extra": [2]}, "==", {}), ([None], "!=", [None])]
+            (root / "report.json").write_text(json.dumps({
+                f"v{i}": v for i, (v, _, _) in enumerate(cases + measured)
+            }), encoding="utf-8")
+            gates = [
+                {"id": f"g{i}", "type": "json_metric", "path": "report.json",
+                 "metric": f"v{i}", "op": op, "value": value}
+                for i, (_, op, value) in enumerate(cases + measured)
+            ]
+            proof = vg.run_contract({"gates": gates[:len(cases)]}, base_dir=root, expect_reject=True)
+            self.assertFalse(proof["passed"])
+            self.assertEqual(proof["artifact_verdict"]["summary"]["blocking_failures"], len(cases))
+            json.dumps(proof, allow_nan=False)
+            proof = vg.run_contract({"gates": gates}, base_dir=root, expect_reject=True)
+            self.assertEqual(proof["results"][0]["metrics"]["rejecting_gate_ids"],
+                             [g["id"] for g in gates[len(cases):]])
+
+    def test_negative_control_ignores_fail_fast_and_lists_every_rejection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bad.txt").write_text("bad", encoding="utf-8")
+            contract = {"fail_fast": True, "vars": {"minimum": 4}, "gates": [
+                {"id": "missing", "type": "file_exists", "path": "absent"},
+                {"id": "short", "type": "file_nonempty", "path": "bad.txt", "min_bytes": "${minimum}"},
+                {"id": "marker", "type": "regex_absent", "path": "bad.txt", "pattern": "bad"},
+            ]}
+            self.assertEqual(vg.run_contract(contract, base_dir=root)["summary"]["total"], 1)
+            proof = vg.run_contract(contract, base_dir=root, expect_reject=True)
+            self.assertEqual(proof["artifact_verdict"]["summary"]["total"], 3)
+            self.assertEqual(proof["results"][0]["metrics"]["rejecting_gate_ids"], ["short", "marker"])
+
+    def test_command_rejection_requires_completion_not_an_opaque_crash_code(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            py = [sys.executable, "-B"]
+            (root / "test_bad.py").write_text(
+                "import unittest\nclass TestBad(unittest.TestCase):\n"
+                "    def test_count(self): self.assertEqual(2, 3)\n", encoding="utf-8",
+            )
+            unmeasured = [
+                {"id": "missing", "command": py + ["missing.py"], "expected_exit_code": 2,
+                 "stdout_regex": "^DONE$"},
+                {"id": "crash", "command": py + ["-c", "raise ImportError('bad probe')"],
+                 "expected_exit_code": 1, "stdout_regex": "PASS", "reject_exit_codes": [1]},
+                {"id": "error", "command": py + ["-m", "unittest", "missing_test_module"],
+                 "reject_exit_codes": [1], "reject_stderr_regex": r"^FAILED \(failures=\d+\)$"},
+                {"id": "wrong-code", "command": py + ["-c", "print('FAIL'); exit(2)"],
+                 "reject_stdout_regex": "^FAIL$", "reject_exit_codes": [1]},
+            ]
+            gates = [dict(g, type="command_pass") for g in unmeasured]
+            proof = vg.run_contract({"gates": gates}, base_dir=root, expect_reject=True)
+            self.assertFalse(proof["passed"])
+            self.assertIn("reject_stderr_regex", proof["results"][0]["message"])
+            self.assertEqual([r["metrics"]["exit_code"] for r in proof["artifact_verdict"]["results"]],
+                             [2, 1, 1, 2])
+            gates.extend([
+                {"id": "tests", "type": "command_pass", "command": py + ["-m", "unittest", "test_bad"],
+                 "reject_exit_codes": [1], "reject_stderr_regex": r"^FAILED \(failures=1\)$"},
+                {"id": "stdout", "type": "command_pass",
+                 "command": py + ["-c", "print('FAIL'); print('x'*3000); exit(1)"],
+                 "reject_stdout_regex": "^FAIL$"},
+                {"id": "buggy-cli", "type": "command_pass", "command": py + ["-c", "pass"],
+                 "expected_exit_code": 2},
+                {"id": "clean-miss", "type": "command_pass", "command": py + ["-c", "print('wrong')"],
+                 "stdout_regex": "^PASS$"},
+            ])
+            proof = vg.run_contract({"gates": gates}, base_dir=root, expect_reject=True)
+            self.assertEqual(proof["results"][0]["metrics"]["rejecting_gate_ids"],
+                             ["tests", "stdout", "buggy-cli", "clean-miss"])
+            self.assertIn("reject_stdout_regex", _run_cli("verify_gate.py", "--help").stdout)
+
+    def test_invalid_bounds_preflight_even_if_missing_or_after_fail_fast(self) -> None:
+        bad = [
+            ("file_nonempty", {"min_bytes": 100, "max_bytes": 10}),
+            ("file_nonempty", {"max_bytes": -1}),
+            ("json_metric", {"metric": "x", "op": "len_eq", "value": -1}),
+            ("json_metric", {"metric": "x", "op": "len_ge", "value": 1.5}),
+            ("json_metric", {"metric": "x", "op": ">", "value": "invalid"}),
+            ("json_metric", {"metric": "x", "op": "==", "value": [{"x": float("nan")}]}),
+            ("json_metric", {"metric": "x", "op": "in_range", "value": [1, 0]}),
+            ("json_metric", {"metric": "x", "op": "not_in_range", "min": 5, "max": float("inf")}),
+            ("regex_absent", {"pattern": "x", "max_matches": -1}),
+            ("regex_present", {"pattern": "x", "min_matches": False}),
+            ("image_sanity", {"min_width": 100, "max_width": 10}),
+            ("image_sanity", {"min_std": 20, "max_luma_std": 10}),
+            ("image_sanity", {"min_mean_luma": 50, "max_mean_luma": 40}),
+            ("image_sanity", {"max_black_frac": -0.01}),
+            ("image_sanity", {"max_white_frac": 1.1}),
+            ("image_sanity", {"exact_resolution": [1, 2], "min_height": 3}),
+            ("command_pass", {"command": "unused", "reject_stdout_regex": ".*"}),
+            ("command_pass", {"command": "unused", "timeout_s": float("nan")}),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "contract.json"
+            for kind, params in bad:
+                contract = {"fail_fast": True, "gates": [
+                    {"id": "first", "type": "file_exists", "path": "missing"},
+                    {"id": "bad", "type": kind, "path": "missing", **params},
+                ]}
+                for negative in (False, True):
+                    with self.subTest(kind=kind, params=params, negative=negative):
+                        with self.assertRaisesRegex(vg.ContractError, "bad"):
+                            vg.run_contract(contract, base_dir=tmp, expect_reject=negative)
+            path.write_text(json.dumps({"gates": [
+                {"id": "bad", "type": "regex_absent", "path": path.name, "pattern": "zzz", "max_matches": -1}
+            ]}), encoding="utf-8")
+            for args in ((), ("--expect-reject", tmp)):
+                proc = _run_cli("verify_gate.py", str(path), *args)
+                self.assertEqual(proc.returncode, 2, proc.stderr)
+                self.assertIn("max_matches", json.loads(proc.stderr)["error"])
 
     def test_fail_fast_undefined_var_and_empty_baseline_hash(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -397,6 +706,268 @@ class SkillEvalRunnerTests(unittest.TestCase):
                 },
             ],
         }
+
+    def test_rejects_duplicate_trial_ids_across_tasks_and_generated_ids(self) -> None:
+        suite = self._mini_suite()
+        sub = ser.make_submission_template(suite, "baseline")
+        first, second = sub["entries"]
+        second["trial_id"] = first["trial_id"]
+        with self.assertRaisesRegex(ser.EvalError, "Duplicate trial_id"):
+            ser.grade_submission(suite, sub)
+        del first["trial_id"]
+        with self.assertRaisesRegex(ser.EvalError, "Duplicate trial_id"):
+            ser.grade_submission(suite, sub)
+
+    def test_rounded_rubric_weights_preserve_scale_and_compare(self) -> None:
+        for weight, score in ((0.1667, 10), (0.1666, 1), (0.1667, 7.5)):
+            with self.subTest(weight=weight, score=score):
+                suite = self._mini_suite()
+                suite["scoring"]["scale_min"] = 1
+                suite["tasks"][0]["rubric"] = [
+                    {"id": str(i), "weight": weight, "criteria": "Check"} for i in range(6)
+                ]
+                sub = ser.make_submission_template(suite, "base")
+                for entry in sub["entries"]:
+                    scores = entry["critic_scorecard"]["criteria_scores"]
+                    scores.update(dict.fromkeys(scores, score))
+                run = ser.grade_submission(suite, sub)
+                self.assertEqual(run["trials"][0]["score"], score)
+                self.assertEqual(ser.compare_runs(run, run)["decision"], "HOLD")
+
+    def test_require_critic_rejects_overall_only_even_in_panel(self) -> None:
+        suite = self._mini_suite()
+        sub = ser.make_submission_template(suite, "baseline")
+        first = sub["entries"][0]
+        panel = [first.pop("critic_scorecard"), {"overall_score": 10}]
+        first["critic_scorecards"] = panel
+        self.assertEqual(ser.grade_submission(suite, sub)["trials"][0]["score"], 5)
+        with self.assertRaisesRegex(ser.EvalError, "criteria_scores"):
+            ser.grade_submission(suite, sub, require_critic=True)
+        panel[1]["criteria_scores"] = {"correctness": 10, "robustness": 10}
+        self.assertEqual(ser.grade_submission(suite, sub, require_critic=True)["trials"][0]["score"], 5)
+
+    def test_full_coverage_cli_suite_policy_and_paired_partial_runs(self) -> None:
+        suite = self._mini_suite()
+        suite["scoring"]["promotion_policy"]["min_evaluated_tasks"] = 1
+        sub = ser.make_submission_template(suite, "baseline")
+        sub["entries"].pop()
+        with tempfile.TemporaryDirectory() as tmp:
+            sp = Path(tmp) / "suite.json"
+            ep = Path(tmp) / "entries.json"
+            sp.write_text(json.dumps(suite), encoding="utf-8")
+            ep.write_text(json.dumps(sub), encoding="utf-8")
+            proc = _run_cli("skill_eval_runner.py", "grade", str(sp), "--submission", str(ep),
+                            "--require-full-coverage")
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("task_research", json.loads(proc.stderr)["error"])
+        partial = ser.grade_submission(suite, sub)
+        self.assertEqual(partial["metrics"]["missing_task_ids"], ["task_research"])
+        sub["entries"][0]["critic_scorecard"]["criteria_scores"]["correctness"] = 10
+        better = ser.grade_submission(suite, sub)
+        self.assertEqual(ser.compare_runs(partial, better)["decision"], "REJECT")
+        suite["scoring"]["require_full_coverage"] = True
+        with self.assertRaisesRegex(ser.EvalError, "task_research"):
+            ser.grade_submission(suite, sub)
+
+    def test_compare_matches_task_trial_identity_and_scoring_not_order(self) -> None:
+        suite = self._mini_suite()
+        sub = ser.make_submission_template(suite, "baseline")
+        baseline = ser.grade_submission(suite, sub)
+        sub["entries"].reverse()
+        reordered = ser.grade_submission(suite, sub)
+        self.assertEqual(ser.compare_runs(baseline, reordered)["decision"], "HOLD")
+        for change in ("extra", "rename", "swap", "unscored"):
+            with self.subTest(change=change):
+                candidate = ser.make_submission_template(suite, "candidate")
+                first, second = candidate["entries"]
+                if change == "extra":
+                    candidate["entries"].append(dict(first, trial_id="extra"))
+                elif change == "rename":
+                    first["trial_id"] = "replacement"
+                elif change == "swap":
+                    first["trial_id"], second["trial_id"] = second["trial_id"], first["trial_id"]
+                else:
+                    del first["critic_scorecard"]
+                comparison = ser.compare_runs(baseline, ser.grade_submission(suite, candidate))
+                self.assertEqual(comparison["decision"], "REJECT")
+                self.assertIn("coverage", " ".join(comparison["reasons"]))
+
+    def test_trial_vars_cannot_override_builtins_or_weaken_paired_thresholds(self) -> None:
+        suite = self._mini_suite()
+        suite["tasks"][0]["gate_contract"]["gates"][0]["min_bytes"] = "${minimum}"
+        sub = ser.make_submission_template(suite, "base")
+        entry = sub["entries"][0]
+        for key in ("python", "base_dir", "contract_dir"):
+            entry["vars"] = {key: "other", "minimum": 1}
+            with self.subTest(key=key), self.assertRaisesRegex(ser.EvalError, key):
+                ser.grade_submission(suite, sub)
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "cli.py").write_bytes(b"pass")
+            entry.update(base_dir=tmp, vars={"minimum": 10})
+            baseline = ser.grade_submission(suite, sub)
+            self.assertFalse(baseline["trials"][0]["gate_passed"])
+            self.assertEqual(baseline["trials"][0]["vars"], {"minimum": "10"})
+            entry["vars"]["minimum"] = 1
+            candidate = ser.grade_submission(suite, sub)
+            self.assertEqual(candidate["suite_digest"], baseline["suite_digest"])
+            self.assertTrue(candidate["trials"][0]["gate_passed"])
+            comparison = ser.compare_runs(baseline, candidate)
+            self.assertEqual(comparison["decision"], "REJECT")
+            self.assertIn("vars", " ".join(comparison["reasons"]))
+
+    def test_compare_pairs_effective_vars_not_override_syntax_or_key_order(self) -> None:
+        suite = self._mini_suite()
+        contract = suite["tasks"][0]["gate_contract"]
+        contract["vars"] = {"source": "cli.py"}
+        contract["gates"][0]["path"] = "${target}"
+        sub = ser.make_submission_template(suite, "base")
+        entry = sub["entries"][0]
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "cli.py").write_bytes(b"pass")
+            entry.update(base_dir=tmp, vars={"alias": "${source}", "target": "${alias}"})
+            baseline = ser.grade_submission(suite, sub)
+            effective = dict.fromkeys(("source", "alias", "target"), "cli.py")
+            self.assertEqual(baseline["trials"][0]["vars"], effective)
+            entry["vars"] = effective
+            equivalent = ser.grade_submission(suite, sub)
+            self.assertEqual(ser.compare_runs(baseline, equivalent)["decision"], "HOLD")
+            # One-pass interpolation now sends a literal placeholder to the file gate.
+            entry["vars"] = {"target": "${alias}", "alias": "${source}"}
+            changed = ser.grade_submission(suite, sub)
+            self.assertEqual(changed["trials"][0]["vars"]["target"], "${source}")
+            comparison = ser.compare_runs(changed, baseline)
+            self.assertEqual(comparison["decision"], "REJECT")
+            self.assertIn("vars", " ".join(comparison["reasons"]))
+
+    def test_compare_checks_verdict_and_score_even_with_consistent_aggregates(self) -> None:
+        suite = self._mini_suite()
+        run = ser.grade_submission(suite, ser.make_submission_template(suite, "base"))
+        for field in ("passed", "blocking_failures", "low", "high", "missing_vars", "missing_verdict", "results"):
+            with self.subTest(field=field):
+                changed = json.loads(json.dumps(run))
+                trial = changed["trials"][0]
+                verdict = trial["gate_verdict"]
+                if field == "passed":
+                    verdict["passed"] = not trial["gate_passed"]
+                elif field == "blocking_failures":
+                    verdict["summary"][field] += 1
+                elif field == "missing_verdict":
+                    del trial["gate_verdict"]
+                elif field == "results":
+                    verdict["results"][0]["passed"] = not verdict["results"][0]["passed"]
+                elif field == "missing_vars":
+                    del trial["vars"]
+                else:
+                    trial["score"] = -1 if field == "low" else 11
+                    trial["passed"] = ser._trial_passed(trial, changed["scoring"])
+                    changed.update(ser._aggregate_trials(changed["trials"], changed["suite_task_ids"]))
+                for pair in ((run, changed), (changed, run)):
+                    with self.assertRaisesRegex(ser.EvalError, "trial"):
+                        ser.compare_runs(*pair)
+
+    def test_ambiguous_critic_fields_fail_before_grading(self) -> None:
+        suite = self._mini_suite()
+        sub = ser.make_submission_template(suite, "baseline")
+        entry = sub["entries"][0]
+        entry["critic_scorecards"] = [entry["critic_scorecard"]]
+        entry["critic_scorecard"] = {"overall_score": 10, "blocking_issues": ["ignored"]}
+        for required in (False, True):
+            with self.assertRaisesRegex(ser.EvalError, "both critic_scorecard"):
+                ser.grade_submission(suite, sub, require_critic=required)
+
+    def test_compare_recomputes_metrics_and_task_summary_for_both_runs(self) -> None:
+        suite = self._mini_suite()
+        sub = ser.make_submission_template(suite, "base")
+        run = ser.grade_submission(suite, sub)
+        for section, field, value in (
+            ("metrics", "mean_score", 10), ("metrics", "pass_rate", 1.0),
+            ("metrics", "blocker_count", 0), ("metrics", "total_suite_tasks", 1),
+            ("metrics", "missing_task_ids", ["task_code"]), ("metrics", "wilson_ci", {}),
+            ("task_summary", "mean_score", 10), ("task_summary", "gate_pass_rate", 1.0),
+            ("task_summary", "blocker_count", 0),
+        ):
+            with self.subTest(section=section, field=field):
+                changed = json.loads(json.dumps(run))
+                row = changed[section] if section == "metrics" else changed[section]["task_code"]
+                row[field] = value
+                for pair in ((run, changed), (changed, run)):
+                    with self.assertRaisesRegex(ser.EvalError, section):
+                        ser.compare_runs(*pair)
+        del run["suite_digest"]
+        with self.assertRaisesRegex(ser.EvalError, "suite_digest"):
+            ser.compare_runs(run, run)
+
+    def test_suite_digest_pins_external_gates_inline_gates_and_scoring(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            suite = self._mini_suite()
+            sub = ser.make_submission_template(suite, "base")
+            task = suite["tasks"][0]
+            external = Path(tmp) / "gate.json"
+            original = task["gate_contract"]
+            external.write_text(json.dumps(original), encoding="utf-8")
+            task["gate_contract"] = external.name
+            suite_path = Path(tmp) / "suite.json"
+            baseline = ser.grade_submission(suite, sub, suite_path=suite_path)
+            external.write_text(json.dumps(original, sort_keys=True, indent=4), encoding="utf-8")
+            reordered = json.loads(json.dumps(suite, sort_keys=True))
+            stable = ser.grade_submission(reordered, sub, suite_path=suite_path)
+            self.assertEqual(baseline["suite_digest"], stable["suite_digest"])
+            sub["entries"][1]["critic_scorecard"]["criteria_scores"]["grounding"] = 10
+            better = ser.grade_submission(suite, sub, suite_path=suite_path)
+            self.assertEqual(ser.compare_runs(baseline, better)["decision"], "PROMOTE")
+            for change in ("external", "inline", "scoring"):
+                with self.subTest(change=change):
+                    modified = json.loads(json.dumps(suite))
+                    external.write_text(json.dumps(original), encoding="utf-8")
+                    if change == "external":
+                        external.write_text(json.dumps({"gates": original["gates"][:1]}), encoding="utf-8")
+                    elif change == "inline":
+                        modified["tasks"][1]["gate_contract"]["gates"][0]["pattern"] = "."
+                    else:
+                        modified["scoring"]["pass_score_threshold"] = 1
+                    candidate = ser.grade_submission(modified, sub, suite_path=suite_path)
+                    self.assertNotEqual(baseline["suite_digest"], candidate["suite_digest"])
+                    self.assertEqual(ser.compare_runs(baseline, candidate)["decision"], "REJECT")
+
+    def test_compare_never_adopts_candidate_scoring_or_promotion_policy(self) -> None:
+        suite = self._mini_suite()
+        sub = ser.make_submission_template(suite, "base")
+        baseline = ser.grade_submission(suite, sub)
+        sub["entries"][1]["critic_scorecard"]["criteria_scores"]["grounding"] = 0.2
+        candidate = ser.grade_submission(suite, sub)
+        self.assertEqual(ser.compare_runs(baseline, candidate)["decision"], "HOLD")
+        override = {"min_mean_score_delta": 0.05}
+        self.assertEqual(ser.compare_runs(baseline, candidate, policy_overrides=override)["decision"], "PROMOTE")
+        for change in ("policy", "threshold"):
+            changed = json.loads(json.dumps(candidate))
+            if change == "policy":
+                changed["scoring"]["promotion_policy"].update(override)
+            else:
+                changed["scoring"]["pass_score_threshold"] = 0
+            comparison = ser.compare_runs(baseline, changed)
+            self.assertEqual(comparison["decision"], "REJECT")
+            self.assertEqual(comparison["policy"]["min_mean_score_delta"], 0.25)
+
+    def test_compare_matches_panel_members_and_score_modes_not_order(self) -> None:
+        suite = self._mini_suite()
+        sub = ser.make_submission_template(suite, "base")
+        entry = sub["entries"][0]
+        card = entry.pop("critic_scorecard")
+        entry["critic_scorecards"] = [dict(card, judge="a"), dict(card, judge="b")]
+        baseline = ser.grade_submission(suite, sub)
+        high = {"criteria_scores": {"correctness": 10, "robustness": 10}}
+        for change in ("reorder", "drop", "replace", "overall"):
+            with self.subTest(change=change):
+                panel = [dict(high, judge="b"), dict(high, judge="a")]
+                if change == "drop":
+                    panel.pop()
+                elif change == "replace":
+                    panel[1]["judge"] = "c"
+                elif change == "overall":
+                    panel[1] = {"judge": "a", "overall_score": 10}
+                entry["critic_scorecards"] = panel
+                result = ser.compare_runs(baseline, ser.grade_submission(suite, sub))
+                self.assertEqual(result["decision"], "PROMOTE" if change == "reorder" else "REJECT")
 
     def test_wilson_ci_bounds(self) -> None:
         empty = ser.wilson_ci(0, 0)

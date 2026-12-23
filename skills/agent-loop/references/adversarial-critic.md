@@ -2,6 +2,8 @@
 
 A copy-ready verification protocol for **fresh-context blind critics** (`xhigh` reasoning). Its job is to try to **break** a deliverable with concrete evidence before shipping—never to rubber-stamp a builder's summary and never to stall shipping over stylistic nits.
 
+Before dispatch, use the [brief audit](delegation-brief.md) to test the assignment itself. After delivery, audit the artifacts below.
+
 ## 1. Non-Negotiable Isolation Rules
 
 1. **Zero builder context:** Never pass builder chat transcripts, self-grades, rationalizations, model names, or version labels (`v6` vs `v7`, `old` vs `new`) to the critic.

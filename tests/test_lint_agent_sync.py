@@ -86,6 +86,82 @@ class LintAgentSyncTests(unittest.TestCase):
             self.assertIn("junk-file", kinds)
             self.assertIn("py-syntax", kinds)
 
+    def test_example_json_leaks_block_but_historical_ledger_does_not(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            refs = root / "skills" / "demo-skill" / "references"
+            (refs / "capabilities-ledger.json").write_text('{"probe": "bay04"}', encoding="utf-8")
+            example = refs / "gate-contract.example.json"
+            example.write_text('{"name": "preview-export"}', encoding="utf-8")
+            self.assertTrue(las.lint_repo(root)["passed"])
+            example.write_text(
+                '{\n"name": "bay04-export",\n"path": "final_v7_preview.png",\n'
+                '"source": "lever6_master.blend",\n"dir": ".t3\\\\scratch"\n}',
+                encoding="utf-8",
+            )
+            rep = las.lint_repo(root)
+            self.assertFalse(rep["passed"])
+            self.assertEqual(
+                [b["path"] for b in rep["blockers"] if b["check"] == "project-leak"],
+                [f"skills/demo-skill/references/gate-contract.example.json:{i}" for i in range(2, 6)],
+            )
+
+    def test_example_json_decodes_nested_keys_values_and_skips_third_party_skills(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            example = root / "skills/demo-skill/references/nested.example.json"
+            ignored = root / "skills/gsd-third-party/bad.example.json"
+            ignored.parent.mkdir()
+            ignored.write_text('{"bay04": invalid}', encoding="utf-8")
+            example.write_text(r'{"ok": ["escaped \"quote\"", "safe\/path"]}', encoding="utf-8")
+            self.assertTrue(las.lint_repo(root)["passed"])
+            example.write_text(
+                r'{"items":[{"\u002et3\/scratch":["AppData\/Local\/Temp",{"k":"lever6_master\u002eblend"}]}]}',
+                encoding="utf-8",
+            )
+            leaks = [b for b in las.lint_repo(root)["blockers"] if b["check"] == "project-leak"]
+            self.assertEqual(len(leaks), 3)
+            self.assertTrue(all(b["path"].endswith("nested.example.json:1") for b in leaks))
+
+    def test_only_top_level_gsd_skill_directories_are_exempt(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            nested = "skills/demo-skill/references/gsd-data"
+            for directory in (nested, "skills/gsd-third-party/references"):
+                folder = root / directory
+                folder.mkdir(parents=True)
+                (folder / "demo.example.json").write_text('{"key":"bay04"}', encoding="utf-8")
+                (folder / "demo.md").write_text("bay04", encoding="utf-8")
+            leaks = {b["path"] for b in las.lint_repo(root)["blockers"] if b["check"] == "project-leak"}
+            self.assertEqual(leaks, {f"{nested}/demo.example.json:1", f"{nested}/demo.md:1"})
+
+    def test_python_syntax_exempts_only_top_level_third_party_skills(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            exempt = [f"{name}/gsd-third-party" for name in ("skills", "skills-codex", "skills-antigravity")]
+            checked = ["skills/demo-skill/gsd-data", "tools/gsd-extra", "tests/gsd-"]
+            for folder in exempt + checked:
+                (root / folder).mkdir(parents=True)
+                (root / folder / "bad.py").write_text("def broken(:", encoding="utf-8")
+            errors = {b["path"] for b in las.lint_repo(root)["blockers"] if b["check"] == "py-syntax"}
+            self.assertEqual(errors, {f"{folder}/bad.py:1" for folder in checked})
+
+    def test_invalid_json_example_is_blocking(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            example = root / "skills/demo-skill/references/bad.example.json"
+            for data in (b'{"a":}', b'{"a":NaN}', b'"\xff"'):
+                with self.subTest(data=data):
+                    example.write_bytes(data)
+                    report = las.lint_repo(root)
+                    self.assertFalse(report["passed"])
+                    self.assertIn("invalid-json", {b["check"] for b in report["blockers"]})
+
     def test_fenced_code_example_links_do_not_false_positive(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

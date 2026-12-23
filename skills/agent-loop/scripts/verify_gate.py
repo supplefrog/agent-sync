@@ -4,6 +4,8 @@
 Validates a declarative JSON or YAML-subset contract of machine-checked gates
 before an agent may declare a slice complete. Exits 0 only when zero blocking
 failures occur; exits 1 on blocking failure; exits 2 on invalid contract/CLI.
+With --expect-reject DIR, the verdict tests rejection of a known-bad artifact;
+artifact_verdict retains the original gate results without inverting them.
 
 Pure Python stdlib core; uses PIL/numpy optionally for image_sanity pixel stats
 and PyYAML optionally (with built-in YAML-subset fallback) for YAML contracts.
@@ -16,6 +18,7 @@ import fnmatch
 import hashlib
 import json
 import math
+import operator
 import os
 from pathlib import Path
 import re
@@ -28,6 +31,7 @@ from typing import Any
 
 CONTRACT_SCHEMA = "gate-contract/v1"
 VERDICT_SCHEMA = "gate-verdict/v1"
+BUILTIN_VARS = frozenset({"python", "base_dir", "contract_dir"})
 
 DEFAULT_EXCLUDE_DIRS = frozenset(
     {".git", "__pycache__", ".venv", "venv", "node_modules", ".pytest_cache"}
@@ -379,6 +383,31 @@ def _interpolate_str(value: str, variables: dict[str, str]) -> str:
     return _VAR_TOKEN_RE.sub(_replace, value)
 
 
+def resolve_variables(
+    contract: dict[str, Any], base_dir: str, contract_path: Path | str | None,
+    var_overrides: dict[str, str] | None,
+) -> dict[str, str]:
+    variables: dict[str, str] = {
+        "base_dir": base_dir,
+        "contract_dir": str(Path(contract_path).resolve().parent if contract_path else Path.cwd()),
+        "python": sys.executable,
+    }
+    raw_vars = contract.get("vars", {})
+    if not isinstance(raw_vars, dict):
+        raise ContractError("Contract 'vars' must be an object")
+    for k, v in raw_vars.items():
+        variables[str(k)] = str(v)
+    if var_overrides:
+        for k, v in var_overrides.items():
+            variables[str(k)] = str(v)
+
+    # Allow variables to reference earlier/builtin vars cleanly (one pass)
+    for k in list(variables.keys()):
+        if "${" in variables[k]:
+            variables[k] = _interpolate_str(variables[k], variables)
+    return variables
+
+
 def _interpolate_obj(obj: Any, variables: dict[str, str]) -> Any:
     if isinstance(obj, str):
         return _interpolate_str(obj, variables)
@@ -483,65 +512,188 @@ def resolve_json_path(data: Any, dot_path: str) -> tuple[bool, Any, str]:
 
 
 def _is_real_number(val: Any) -> bool:
-    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
+    return type(val) is int or (isinstance(val, float) and math.isfinite(val))
 
 
-def _compare_metric(actual: Any, op: str, expected: Any, gate: dict[str, Any]) -> tuple[bool, str]:
-    if op == "==":
-        ok = actual == expected and (type(actual) is bool) == (type(expected) is bool)
-        return ok, f"actual={actual!r} == {expected!r}"
-    if op == "!=":
-        ok = not (actual == expected and (type(actual) is bool) == (type(expected) is bool))
-        return ok, f"actual={actual!r} != {expected!r}"
-    if op in ("<=", ">=", "<", ">"):
-        if not _is_real_number(actual) or not _is_real_number(expected):
-            return (
-                False,
-                f"Numeric comparison {op!r} requires finite numbers (actual={actual!r}, expected={expected!r})",
-            )
-        if op == "<=":
-            ok = actual <= expected
-        elif op == ">=":
-            ok = actual >= expected
-        elif op == "<":
-            ok = actual < expected
-        else:
-            ok = actual > expected
-        return ok, f"actual={actual} {op} {expected}"
-    if op in ("in_range", "not_in_range"):
-        if "min" in gate and "max" in gate:
-            lo, hi = gate["min"], gate["max"]
-        elif isinstance(expected, (list, tuple)) and len(expected) == 2:
-            lo, hi = expected[0], expected[1]
-        else:
-            raise ContractError(
-                f"Gate {gate['id']!r}: {op} requires 'value: [min, max]' or 'min'/'max'"
-            )
-        if not (_is_real_number(actual) and _is_real_number(lo) and _is_real_number(hi)):
-            return False, f"Range check requires finite numbers (actual={actual!r}, range=[{lo!r}, {hi!r}])"
+_NUMERIC_OPS = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
+_LENGTH_OPS = {"len_eq": operator.eq, "len_le": operator.le, "len_ge": operator.ge}
+_RANGE_OPS = ("in_range", "not_in_range")
+
+
+def _metric_range(gate: dict[str, Any]) -> tuple[Any, Any]:
+    bounds = gate.get("value")
+    if "min" in gate or "max" in gate:
+        bounds = (gate.get("min"), gate.get("max"))
+    if not (isinstance(bounds, (list, tuple)) and len(bounds) == 2
+            and all(map(_is_real_number, bounds)) and bounds[0] <= bounds[1]):
+        raise ContractError(f"Gate {gate['id']!r}: invalid expected range")
+    return bounds[0], bounds[1]
+
+
+def _finite_metric(value: Any) -> bool:
+    if isinstance(value, dict):
+        return all(map(_finite_metric, value.values()))
+    if isinstance(value, list):
+        return all(map(_finite_metric, value))
+    return not isinstance(value, float) or math.isfinite(value)
+
+
+_UNPAIRED = object()
+
+
+def _compatible_metrics(actual: Any, expected: Any) -> bool:
+    # Extra keys/items may be a measured difference, but null needs an explicit null operand.
+    if expected is None:
+        return True
+    if expected is not _UNPAIRED and type(actual) is not type(expected):
+        return _is_real_number(actual) and _is_real_number(expected)
+    if isinstance(actual, list):
+        peers = [] if expected is _UNPAIRED else expected
+        return all(_compatible_metrics(a, peers[i] if i < len(peers) else _UNPAIRED)
+                   for i, a in enumerate(actual))
+    if isinstance(actual, dict):
+        peers = {} if expected is _UNPAIRED else expected
+        return all(_compatible_metrics(v, peers.get(k, _UNPAIRED)) for k, v in actual.items())
+    return actual is not None
+
+
+def _metric_bound(value: Any, raw: Any) -> Any:
+    # Preserve typed JSON literals; only interpolated numeric operands need conversion.
+    if isinstance(value, list):
+        return [_metric_bound(v, r) for v, r in zip(value, raw)]
+    if isinstance(value, str) and value != raw:
+        try:
+            return int(value) if re.fullmatch(r"[+-]?\d+", value) else float(value)
+        except ValueError:
+            pass  # The operator's normal validation reports the invalid bound.
+    return value
+
+
+def _validate_gate_bounds(gate: dict[str, Any], raw_gate: dict[str, Any]) -> None:
+    """Check interpolated thresholds before any probe runs, even under fail_fast."""
+    kind = gate["type"]
+    prefix = f"Gate {gate['id']!r}: "
+
+    def bound(key: str, *, integer: bool = True, lo: int | None = 0, hi: int | None = None) -> None:
+        if key not in gate:
+            return
+        val = gate[key]
+        # Path/image/count options historically allow numeric strings from ${vars}.
+        # JSON comparison operands, in contrast, are typed contract values.
+        if isinstance(val, str) and kind != "json_metric":
+            try:
+                gate[key] = val = int(val) if integer else float(val)
+            except ValueError as exc:
+                raise ContractError(f"{prefix}invalid {key}: {val!r}") from exc
+        if (not _is_real_number(val) or (integer and type(val) is not int)
+                or (lo is not None and val < lo) or (hi is not None and val > hi)):
+            raise ContractError(f"{prefix}invalid {key}: {val!r}")
+
+    def ordered(low: str, high: str, default: int = 0) -> None:
+        if high in gate and gate.get(low, default) > gate[high]:
+            raise ContractError(f"{prefix}{low} exceeds {high}")
+
+    if kind == "json_metric":
+        op = gate.get("op")
+        if isinstance(op, str) and op in (*_NUMERIC_OPS, *_LENGTH_OPS, *_RANGE_OPS):
+            for key in ("min", "max", "value"):
+                if key in gate:
+                    gate[key] = _metric_bound(gate[key], raw_gate[key])
+        value = gate.get("value")
+        if op in _RANGE_OPS:
+            _metric_range(gate)
+        elif not isinstance(op, str) or op not in (
+            *_NUMERIC_OPS, *_LENGTH_OPS, "==", "!=", "contains", "not_contains"
+        ):
+            raise ContractError(f"{prefix}unsupported json_metric op {op!r}")
+        elif ("value" not in gate or (op in _NUMERIC_OPS and not _is_real_number(value))
+              or not _finite_metric(value)):
+            raise ContractError(f"{prefix}missing or invalid metric value")
+        elif op in _LENGTH_OPS:
+            bound("value")
+    elif kind == "file_nonempty":
+        bound("min_bytes")
+        bound("max_bytes")
+        ordered("min_bytes", "max_bytes", 1)
+    elif kind in ("file_exists", "regex_present", "regex_absent"):
+        bound("min_matches")
+        bound("max_matches")
+        ordered("min_matches", "max_matches", default=0 if kind == "regex_absent" else 1)
+        if kind != "file_exists" and gate.get("patterns") == []:
+            raise ContractError(f"{prefix}no regex patterns supplied")
+    elif kind == "image_sanity":
+        exact = gate.get("exact_resolution")
+        if "exact_resolution" in gate:
+            if not isinstance(exact, (list, tuple)) or len(exact) != 2:
+                raise ContractError(f"{prefix}invalid exact_resolution")
+            try:
+                exact = [int(n) if isinstance(n, str) else n for n in exact]
+            except ValueError as exc:
+                raise ContractError(f"{prefix}invalid exact_resolution") from exc
+            if not all(type(n) is int and n > 0 for n in exact):
+                raise ContractError(f"{prefix}invalid exact_resolution")
+            gate["exact_resolution"] = exact
+        for i, axis in enumerate(("width", "height")):
+            low, high = f"min_{axis}", f"max_{axis}"
+            bound(low)
+            bound(high, lo=1)
+            ordered(low, high)
+            if exact and not gate.get(low, 0) <= exact[i] <= gate.get(high, exact[i]):
+                raise ContractError(f"{prefix}exact_resolution contradicts {axis} bounds")
+        for key in ("min_luma_std", "min_std", "max_luma_std", "min_mean_luma", "max_mean_luma"):
+            bound(key, integer=False, hi=255)
+        ordered("min_mean_luma", "max_mean_luma")
+        ordered("min_luma_std", "max_luma_std")
+        ordered("min_std", "max_luma_std")
+        bound("min_unique_luma", hi=256)
+        for color in ("white", "black"):
+            bound(f"max_{color}_frac", integer=False, hi=1)
+            bound(f"{color}_threshold", hi=255)
+    elif kind == "command_pass":
+        bound("expected_exit_code", lo=None)
+        bound("timeout_s", integer=False)
+        if gate.get("timeout_s") == 0:
+            raise ContractError(f"{prefix}timeout_s must be positive")
+        codes = gate.get("reject_exit_codes")
+        if "reject_exit_codes" in gate and not (
+            isinstance(codes, list) and codes and all(type(c) is int and c >= 0 for c in codes)
+        ):
+            raise ContractError(f"{prefix}reject_exit_codes must be a nonempty list of exit codes")
+        for key in ("reject_stdout_regex", "reject_stderr_regex"):
+            if key not in gate:
+                continue
+            try:
+                if not isinstance(gate[key], str) or re.search(gate[key], "", re.MULTILINE):
+                    raise ContractError(f"{prefix}{key} must require positive output")
+            except re.error as exc:
+                raise ContractError(f"{prefix}invalid {key}: {exc}") from exc
+
+
+def _compare_metric(actual: Any, op: str, expected: Any, gate: dict[str, Any]) -> tuple[bool | None, str]:
+    """None means no comparison was possible, not a measured threshold miss."""
+    if not _finite_metric(actual):
+        return None, "non-finite metric"
+    if op in ("==", "!="):
+        if not _compatible_metrics(actual, expected):
+            return None, f"incompatible metric types: {actual!r} {op} {expected!r}"
+        ok = actual == expected if op == "==" else actual != expected
+        return ok, f"actual={actual!r} {op} {expected!r}"
+    if op in _NUMERIC_OPS or op in _RANGE_OPS:
+        if not _is_real_number(actual):
+            return None, f"{op} requires a finite number (actual={actual!r})"
+        if op in _NUMERIC_OPS:
+            return _NUMERIC_OPS[op](actual, expected), f"actual={actual} {op} {expected}"
+        lo, hi = _metric_range(gate)
         inside = lo <= actual <= hi
-        ok = inside if op == "in_range" else not inside
-        return ok, f"actual={actual} {op} [{lo}, {hi}]"
-    if op in ("len_eq", "len_le", "len_ge"):
-        if not isinstance(actual, (list, dict, str)):
-            return False, f"{op} requires list/dict/str, got {type(actual).__name__}"
-        if not _is_real_number(expected):
-            raise ContractError(f"Gate {gate['id']!r}: {op} requires numeric expected length")
-        n = len(actual)
-        if op == "len_eq":
-            ok = n == expected
-        elif op == "len_le":
-            ok = n <= expected
-        else:
-            ok = n >= expected
-        return ok, f"len={n} ({op} {expected})"
-    if op in ("contains", "not_contains"):
-        if not isinstance(actual, (list, dict, str)):
-            return False, f"{op} requires list/dict/str, got {type(actual).__name__}"
-        found = expected in actual
-        ok = found if op == "contains" else not found
-        return ok, f"actual {op} {expected!r}"
-    raise ContractError(f"Gate {gate['id']!r}: unsupported json_metric op {op!r}")
+        return (inside if op == "in_range" else not inside), f"actual={actual} {op} [{lo}, {hi}]"
+    if not isinstance(actual, (list, dict, str)):
+        return None, f"{op} requires list/dict/str, got {type(actual).__name__}"
+    if op in _LENGTH_OPS:
+        return _LENGTH_OPS[op](len(actual), expected), f"len={len(actual)} ({op} {expected})"
+    if isinstance(actual, (str, dict)) and not isinstance(expected, str):
+        return None, f"{op} on {type(actual).__name__} requires a string operand"
+    found = expected in actual
+    return (found if op == "contains" else not found), f"actual {op} {expected!r}"
 
 
 # ---------------------------------------------------------------------------
@@ -702,6 +854,8 @@ def _eval_file_exists(gate: dict[str, Any], base_dir: Path) -> tuple[bool, str, 
 
     if missing:
         return False, f"Missing required path(s): {', '.join(missing)}", {"missing": missing, "matched_count": len(matched)}
+    if "max_matches" in gate and len(matched) > gate["max_matches"]:
+        return False, f"Matched {len(matched)} paths (max={gate['max_matches']})", {"matched_count": len(matched)}
     return True, f"Verified {len(matched)} path(s) exist", {"matched_count": len(matched)}
 
 
@@ -804,7 +958,10 @@ def _eval_json_metric(gate: dict[str, Any], base_dir: Path) -> tuple[bool, str, 
         return False, msg, {"metric": dot_path}
 
     passed, cmp_msg = _compare_metric(actual, str(op), gate.get("value"), gate)
-    return passed, f"{dot_path}: {cmp_msg}", {"metric": dot_path, "actual": actual, "op": op}
+    metrics = {"metric": dot_path, "op": op, "measured_rejection": passed is False}
+    if passed is not None:
+        metrics["actual"] = actual
+    return passed is True, f"{dot_path}: {cmp_msg}", metrics
 
 
 def _collect_scan_files(
@@ -969,6 +1126,8 @@ def _eval_regex(
         "matches": matches,
     }
     if expect_present:
+        if "max_matches" in gate and total_matches > gate["max_matches"]:
+            return False, f"Found {total_matches} regex match(es) (max={gate['max_matches']})", metrics
         min_matches = int(gate.get("min_matches", 1))
         ok = total_matches >= min_matches
         msg = (
@@ -986,6 +1145,25 @@ def _eval_regex(
         else f"Found {total_matches} forbidden regex match(es) (max={max_matches}); first: {matches[0]}"
     )
     return ok, msg, metrics
+
+
+_COMMAND_EVIDENCE_HELP = (
+    "For command_pass, a failed check with exit 0 counts as completed. "
+    "For nonzero exits require a failure summary via reject_stdout_regex or "
+    "reject_stderr_regex; reject_exit_codes can narrow matches but alone cannot prove rejection."
+)
+
+
+def _measured_command_failure(gate: dict[str, Any], code: int, stdout: str, stderr: str) -> bool:
+    if code < 0 or ("reject_exit_codes" in gate and code not in gate["reject_exit_codes"]):
+        return False
+    # Match full streams, not the truncated diagnostic tails. All supplied markers must match.
+    markers = [(gate[key], stream) for key, stream in (
+        ("reject_stdout_regex", stdout), ("reject_stderr_regex", stderr)
+    ) if key in gate]
+    if not markers:
+        return code == 0
+    return all(re.search(pattern, stream, re.MULTILINE) for pattern, stream in markers)
 
 
 def _eval_command_pass(gate: dict[str, Any], base_dir: Path) -> tuple[bool, str, dict[str, Any]]:
@@ -1014,7 +1192,8 @@ def _eval_command_pass(gate: dict[str, Any], base_dir: Path) -> tuple[bool, str,
             cwd=str(cwd),
             shell=use_shell,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout_s,
             env=env,
         )
@@ -1023,8 +1202,9 @@ def _eval_command_pass(gate: dict[str, Any], base_dir: Path) -> tuple[bool, str,
     except OSError as exc:
         return False, f"Failed to launch command: {exc}", {}
 
-    stdout = proc.stdout or ""
-    stderr = proc.stderr or ""
+    stdout, stderr = proc.stdout, proc.stderr
+    if stdout is None or stderr is None:
+        return False, "Command output capture incomplete", {"exit_code": proc.returncode, "measured_rejection": False}
     metrics = {
         "exit_code": proc.returncode,
         "expected_exit_code": expected_rc,
@@ -1045,6 +1225,7 @@ def _eval_command_pass(gate: dict[str, Any], base_dir: Path) -> tuple[bool, str,
         failures.append(f"stderr matched forbidden /{gate['stderr_absent_regex']}/")
 
     if failures:
+        metrics["measured_rejection"] = _measured_command_failure(gate, proc.returncode, stdout, stderr)
         return False, "; ".join(failures), metrics
     return True, f"Command passed (exit_code={proc.returncode})", metrics
 
@@ -1157,6 +1338,30 @@ def evaluate_gate(gate: dict[str, Any], base_dir: Path) -> dict[str, Any]:
     }
 
 
+def _rejection_evidence(gate: dict[str, Any], metrics: dict[str, Any], allow_missing: bool) -> bool:
+    """Count observed violations, never a probe that couldn't measure its input."""
+    kind = gate["type"]
+    if kind == "file_exists":
+        return allow_missing or ("max_matches" in gate and metrics["matched_count"] > gate["max_matches"])
+    if kind == "file_nonempty":
+        lo = int(gate.get("min_bytes", 1))
+        hi = gate.get("max_bytes")
+        return allow_missing or any(
+            size < lo or (hi is not None and size > int(hi))
+            for size in metrics["sizes_bytes"].values()
+        )
+    if kind == "sha256_unchanged":
+        return "actual_sha256" in metrics
+    if kind in ("json_metric", "command_pass"):
+        return metrics.get("measured_rejection", False)
+    if kind in ("regex_present", "regex_absent"):
+        skipped = metrics.get("skipped_binary_files", 0) if gate.get("target", "content") == "content" else 0
+        return metrics.get("files_scanned", 0) > skipped
+    if kind == "image_sanity":
+        return "mode" in metrics
+    return False
+
+
 def run_contract(
     contract: dict[str, Any],
     *,
@@ -1164,6 +1369,8 @@ def run_contract(
     contract_path: Path | str | None = None,
     var_overrides: dict[str, str] | None = None,
     strict_warnings: bool = False,
+    expect_reject: bool = False,
+    allow_missing: bool = False,
 ) -> dict[str, Any]:
     """Execute all gates in a contract and return a structured verdict dict."""
     t0 = time.perf_counter()
@@ -1180,31 +1387,23 @@ def run_contract(
     else:
         resolved_base = Path.cwd().resolve()
 
-    variables: dict[str, str] = {
-        "base_dir": str(resolved_base),
-        "python": sys.executable,
-    }
-    raw_vars = contract.get("vars", {})
-    if not isinstance(raw_vars, dict):
-        raise ContractError("Contract 'vars' must be an object")
-    for k, v in raw_vars.items():
-        variables[str(k)] = str(v)
-    if var_overrides:
-        for k, v in var_overrides.items():
-            variables[str(k)] = str(v)
+    if allow_missing and not expect_reject:
+        raise ContractError("--allow-missing requires --expect-reject")
+    if expect_reject and not resolved_base.is_dir():
+        raise ContractError(f"Rejected artifact directory not found or not a directory: {resolved_base}")
 
-    # Allow variables to reference earlier/builtin vars cleanly (one pass)
-    for k in list(variables.keys()):
-        if "${" in variables[k]:
-            variables[k] = _interpolate_str(variables[k], variables)
+    variables = resolve_variables(contract, str(resolved_base), contract_path, var_overrides)
 
     gates_interp = _interpolate_obj(contract["gates"], variables)
-    fail_fast = bool(contract.get("fail_fast", False))
+    for gate, raw_gate in zip(gates_interp, contract["gates"]):
+        _validate_gate_bounds(gate, raw_gate)
+    fail_fast = bool(contract.get("fail_fast", False)) and not expect_reject
 
     results: list[dict[str, Any]] = []
     blocking_failures: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
 
+    evidence: list[str] = []
     for gate in gates_interp:
         res = evaluate_gate(gate, resolved_base)
         results.append(res)
@@ -1213,11 +1412,13 @@ def run_contract(
                 warnings.append(res)
             else:
                 blocking_failures.append(res)
+                if expect_reject and _rejection_evidence(gate, res["metrics"], allow_missing):
+                    evidence.append(res["id"])
                 if fail_fast:
                     break
 
     passed = len(blocking_failures) == 0
-    return {
+    verdict = {
         "schema": VERDICT_SCHEMA,
         "contract": contract.get("name", "unnamed-contract"),
         "contract_path": str(Path(contract_path).resolve()) if contract_path else None,
@@ -1234,6 +1435,37 @@ def run_contract(
         "warnings": warnings,
         "results": results,
         "duration_s": round(time.perf_counter() - t0, 4),
+    }
+
+    if not expect_reject:
+        return verdict
+    return _negative_control_verdict(verdict, evidence)
+
+
+def _negative_control_verdict(verdict: dict[str, Any], evidence: list[str]) -> dict[str, Any]:
+    if verdict["passed"]:
+        message = "Contract passed on the rejected artifact"
+    elif not evidence:
+        message = ("No measured blocking rejection; check paths and probe failures. "
+                   "Use --allow-missing only for intentional file_exists/file_nonempty omissions. "
+                   + _COMMAND_EVIDENCE_HELP)
+    else:
+        message = f"Rejected by: {', '.join(evidence)}"
+    proven = bool(evidence)
+    check = {
+        "id": "expect_reject", "type": "negative_control", "severity": "blocking",
+        "description": "Contract must reject the known-bad artifact",
+        "passed": proven, "message": message, "metrics": {"rejecting_gate_ids": evidence},
+        "duration_s": verdict["duration_s"],
+    }
+    return {
+        **verdict,
+        "passed": proven,
+        "summary": {"total": 1, "passed": int(proven), "blocking_failures": int(not proven), "warnings": 0},
+        "results": [check],
+        "blocking_failures": [] if proven else [check],
+        "warnings": [],
+        "artifact_verdict": verdict,
     }
 
 
@@ -1255,6 +1487,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--base-dir",
         help="Override base directory for relative paths inside the contract",
+    )
+    parser.add_argument(
+        "--expect-reject", nargs="?", const="", metavar="DIR",
+        help="Prove a measured blocking failure on a rejected artifact (DIR or --base-dir). " + _COMMAND_EVIDENCE_HELP,
+    )
+    parser.add_argument(
+        "--allow-missing", action="store_true",
+        help="Count missing file_exists/file_nonempty inputs as intentional rejection evidence",
     )
     parser.add_argument(
         "--var",
@@ -1286,27 +1526,29 @@ def main(argv: list[str] | None = None) -> int:
     try:
         contract = load_contract(args.contract)
         overrides = _parse_var_args(args.var)
+        negative = args.expect_reject is not None
+        if negative and bool(args.expect_reject) == bool(args.base_dir):
+            raise ContractError("Specify exactly one artifact directory: --expect-reject DIR or --expect-reject --base-dir DIR")
         verdict = run_contract(
             contract,
-            base_dir=args.base_dir,
+            base_dir=args.expect_reject or args.base_dir,
             contract_path=args.contract,
             var_overrides=overrides,
             strict_warnings=args.strict_warnings,
+            expect_reject=negative,
+            allow_missing=args.allow_missing,
         )
-    except ContractError as exc:
-        err_payload = {
-            "schema": VERDICT_SCHEMA,
-            "passed": False,
-            "error": str(exc),
-        }
-        print(json.dumps(err_payload, indent=2), file=sys.stderr)
-        return 2
+    except (ValueError, TypeError, OSError, re.error) as exc:
+        verdict = {"schema": VERDICT_SCHEMA, "passed": False, "error": str(exc)}
 
     rendered = json.dumps(verdict, indent=2) + "\n"
-    if args.out:
+    if args.out and ("error" not in verdict or args.expect_reject is not None):
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(rendered, encoding="utf-8")
+    if "error" in verdict:
+        sys.stderr.write(rendered)
+        return 2
     if not args.quiet:
         sys.stdout.write(rendered)
     return 0 if verdict["passed"] else 1

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -128,6 +129,8 @@ def validate_suite(suite: dict[str, Any], *, suite_dir: Path | None = None) -> N
         raise EvalError("Suite must contain a non-empty 'tasks' list")
 
     scoring = _merge_scoring_config(suite)
+    if not isinstance(scoring.get("require_full_coverage", False), bool):
+        raise EvalError("scoring.require_full_coverage must be a boolean")
     if scoring["scale_min"] >= scoring["scale_max"]:
         raise EvalError("scoring.scale_min must be < scoring.scale_max")
 
@@ -192,11 +195,17 @@ def validate_suite(suite: dict[str, Any], *, suite_dir: Path | None = None) -> N
 # ---------------------------------------------------------------------------
 
 
+def _round_score(score: float, scoring: dict[str, Any]) -> float:
+    return max(float(scoring["scale_min"]), min(float(scoring["scale_max"]), round(score, 6)))
+
+
 def _score_single_critic_card(
     card: dict[str, Any],
     rubric: list[dict[str, Any]],
     scoring: dict[str, Any],
     task_id: str,
+    *,
+    require_criteria: bool = False,
 ) -> tuple[float, int, int]:
     """Return (weighted_score, blocking_count, nit_count) for one blind critic card.
 
@@ -225,7 +234,7 @@ def _score_single_critic_card(
             raise EvalError(f"Task {task_id!r}: missing rubric scores for {sorted(missing)}")
         if extra:
             raise EvalError(f"Task {task_id!r}: unknown rubric score keys {sorted(extra)}")
-        weighted = 0.0
+        weighted = weight_sum = 0.0
         for crit in rubric:
             val = cscores[crit["id"]]
             if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(val):
@@ -234,16 +243,20 @@ def _score_single_critic_card(
                 raise EvalError(
                     f"Task {task_id!r}: score {val} for {crit['id']!r} outside [{lo}, {hi}]"
                 )
-            weighted += float(val) * float(crit["weight"])
-        return round(weighted, 6), len(blockers), len(nits)
+            weight = float(crit["weight"])
+            weighted += float(val) * weight
+            weight_sum += weight
+        return _round_score(weighted / weight_sum, scoring), len(blockers), len(nits)
 
+    if require_criteria and rubric:
+        raise EvalError(f"Task {task_id!r}: --require-critic requires criterion-level 'criteria_scores'")
     if "overall_score" in card and card["overall_score"] is not None:
         val = card["overall_score"]
         if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(val):
             raise EvalError(f"Task {task_id!r}: non-numeric overall_score: {val!r}")
         if val < lo or val > hi:
             raise EvalError(f"Task {task_id!r}: overall_score {val} outside [{lo}, {hi}]")
-        return round(float(val), 6), len(blockers), len(nits)
+        return _round_score(float(val), scoring), len(blockers), len(nits)
 
     raise EvalError(
         f"Task {task_id!r}: critic scorecard must include 'criteria_scores' or 'overall_score'"
@@ -262,6 +275,21 @@ def _resolve_task_contract(
     return verify_gate.load_contract(cpath), cpath
 
 
+def _canonical_json(value: Any) -> str:
+    try:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise EvalError(f"Invalid JSON value in evaluation data: {exc}") from exc
+
+
+def _trial_passed(trial: dict[str, Any], scoring: dict[str, Any]) -> bool:
+    return not (
+        (scoring["require_zero_gate_blockers"] and not trial["gate_passed"])
+        or (scoring["require_zero_critic_blockers"] and trial["critic_blocker_count"] > 0)
+        or (trial["score"] is not None and trial["score"] < float(scoring["pass_score_threshold"]))
+    )
+
+
 def grade_submission(
     suite: dict[str, Any],
     submission: dict[str, Any],
@@ -270,6 +298,7 @@ def grade_submission(
     suite_path: Path | str | None = None,
     submission_path: Path | str | None = None,
     require_critic: bool = False,
+    require_full_coverage: bool = False,
 ) -> dict[str, Any]:
     """Grade all trials in a submission against the suite's gates and blind rubrics."""
     suite_dir = Path(suite_path).resolve().parent if suite_path else None
@@ -310,47 +339,76 @@ def grade_submission(
     scoring = _merge_scoring_config(suite)
     task_map = {t["id"]: t for t in suite["tasks"]}
 
-    graded_trials: list[dict[str, Any]] = []
-    per_task_buckets: dict[str, list[dict[str, Any]]] = {}
-
+    # Resolve generated IDs and coverage before any gate can launch a command.
+    trial_ids: set[str] = set()
+    task_counts: dict[str, int] = {}
+    trials = []
     for idx, entry in enumerate(entries):
         if not isinstance(entry, dict):
             raise EvalError(f"Submission entry #{idx} must be an object")
+        if "critic_scorecard" in entry and "critic_scorecards" in entry:
+            raise EvalError(f"Submission entry #{idx} cannot supply both critic_scorecard and critic_scorecards")
         tid = entry.get("task_id")
-        if tid not in task_map:
+        if not isinstance(tid, str) or tid not in task_map:
             raise EvalError(f"Submission entry #{idx} references unknown task_id {tid!r}")
+        task_counts[tid] = task_counts.get(tid, 0) + 1
+        trial_id = entry.get("trial_id", f"{tid}#t{task_counts[tid]}")
+        if trial_id is None or not str(trial_id).strip():
+            raise EvalError(f"Submission entry #{idx} has an empty trial_id")
+        trial_id = str(trial_id)
+        if trial_id in trial_ids:
+            raise EvalError(f"Duplicate trial_id: {trial_id!r}")
+        trial_ids.add(trial_id)
+        raw_vars = entry.get("vars", {})
+        if not isinstance(raw_vars, dict):
+            raise EvalError(f"Submission entry #{idx}: vars must be an object")
+        var_overrides = {str(k): str(v) for k, v in raw_vars.items()}
+        reserved = var_overrides.keys() & verify_gate.BUILTIN_VARS
+        if reserved:
+            raise EvalError(f"Submission entry #{idx} cannot override built-in vars: {sorted(reserved)}")
+        trials.append((tid, trial_id, entry, var_overrides))
+
+    missing = sorted(task_map.keys() - task_counts.keys())
+    if missing and (require_full_coverage or scoring.get("require_full_coverage")):
+        raise EvalError(f"Submission missing required suite tasks: {missing}")
+
+    # Snapshot all contracts before running commands. Hash exactly what we execute.
+    contracts = {tid: _resolve_task_contract(task, suite_dir) for tid, task in task_map.items()}
+    manifest = {
+        "suite": suite,
+        "scoring": scoring,
+        "external_contracts": {tid: gc for tid, (gc, path) in contracts.items() if path is not None},
+    }
+    suite_digest = hashlib.sha256(_canonical_json(manifest).encode("utf-8")).hexdigest()
+    graded_trials: list[dict[str, Any]] = []
+    for tid, trial_id, entry, var_overrides in trials:
         task = task_map[tid]
-        trial_id = str(entry.get("trial_id", f"{tid}#t{len(per_task_buckets.get(tid, [])) + 1}"))
 
         # 1. Execute hard invariant gates live via verify_gate.py
         raw_base = entry.get("base_dir")
-        gate_contract, cpath = _resolve_task_contract(task, suite_dir)
+        gate_contract, cpath = contracts[tid]
         if not raw_base:
+            failure = {
+                "id": "_missing_base_dir",
+                "type": "submission",
+                "severity": "blocking",
+                "passed": False,
+                "message": "Submission entry omitted 'base_dir' workspace path",
+            }
             gate_verdict: dict[str, Any] = {
                 "schema": verify_gate.VERDICT_SCHEMA,
                 "contract": gate_contract.get("name", tid),
                 "passed": False,
-                "summary": {"total": len(gate_contract["gates"]), "passed": 0, "blocking_failures": 1, "warnings": 0},
-                "blocking_failures": [
-                    {
-                        "id": "_missing_base_dir",
-                        "type": "submission",
-                        "severity": "blocking",
-                        "passed": False,
-                        "message": "Submission entry omitted 'base_dir' workspace path",
-                    }
-                ],
+                "summary": {"total": 1, "passed": 0, "blocking_failures": 1, "warnings": 0},
+                "blocking_failures": [failure],
                 "warnings": [],
-                "results": [],
+                "results": [failure],
                 "duration_s": 0.0,
             }
         else:
             bpath = Path(str(raw_base))
             if not bpath.is_absolute():
                 bpath = (sub_dir / bpath).resolve()
-            var_overrides = {
-                str(k): str(v) for k, v in (entry.get("vars") or {}).items()
-            }
             gate_verdict = verify_gate.run_contract(
                 gate_contract,
                 base_dir=bpath,
@@ -358,6 +416,9 @@ def grade_submission(
                 var_overrides=var_overrides,
             )
 
+        variables = verify_gate.resolve_variables(
+            gate_contract, gate_verdict.get("base_dir", ""), cpath, var_overrides
+        )
         gate_passed = bool(gate_verdict["passed"])
         gate_blockers = int(gate_verdict["summary"]["blocking_failures"])
         gate_warnings = int(gate_verdict["summary"]["warnings"])
@@ -381,27 +442,25 @@ def grade_submission(
         if cards:
             scores: list[float] = []
             for card in cards:
-                sc, bcnt, ncnt = _score_single_critic_card(card, task["rubric"], scoring, tid)
+                sc, bcnt, ncnt = _score_single_critic_card(
+                    card, task["rubric"], scoring, tid, require_criteria=require_critic
+                )
                 scores.append(sc)
                 critic_blockers += bcnt
                 nit_count += ncnt
-            critic_score = round(sum(scores) / len(scores), 6)
+            critic_score = _round_score(math.fsum(scores) / len(scores), scoring)
             critic_status = "scored"
-
-        # 3. Combine deterministic verdict (nits NEVER block!)
-        passed = True
-        if scoring["require_zero_gate_blockers"] and not gate_passed:
-            passed = False
-        if scoring["require_zero_critic_blockers"] and critic_blockers > 0:
-            passed = False
-        if critic_score is not None and critic_score < float(scoring["pass_score_threshold"]):
-            passed = False
 
         trial_rec = {
             "trial_id": trial_id,
             "task_id": tid,
             "domain": task["domain"],
-            "passed": passed,
+            "vars": {k: v for k, v in variables.items() if k not in verify_gate.BUILTIN_VARS},
+            "critic_panel": [
+                {"judge": str(card.get("judge", "")),
+                 "mode": "criteria" if card.get("criteria_scores") is not None else "overall"}
+                for card in cards
+            ],
             "gate_passed": gate_passed,
             "gate_blocker_count": gate_blockers,
             "gate_warning_count": gate_warnings,
@@ -412,68 +471,126 @@ def grade_submission(
             "nit_count": nit_count,
             "gate_verdict": gate_verdict,
         }
+        trial_rec["passed"] = _trial_passed(trial_rec, scoring)
         graded_trials.append(trial_rec)
-        per_task_buckets.setdefault(tid, []).append(trial_rec)
-
-    # Aggregate run metrics
-    total_trials = len(graded_trials)
-    passed_trials = sum(1 for t in graded_trials if t["passed"])
-    gate_passed_trials = sum(1 for t in graded_trials if t["gate_passed"])
-    scored_vals = [t["score"] for t in graded_trials if t["score"] is not None]
-    mean_score = round(sum(scored_vals) / len(scored_vals), 6) if scored_vals else None
-
-    gate_blocker_total = sum(t["gate_blocker_count"] for t in graded_trials)
-    critic_blocker_total = sum(t["critic_blocker_count"] for t in graded_trials)
-    nit_total = sum(t["nit_count"] for t in graded_trials)
-
-    task_summary: dict[str, Any] = {}
-    for tid in [t["id"] for t in suite["tasks"] if t["id"] in per_task_buckets]:
-        bucket = per_task_buckets[tid]
-        b_pass = sum(1 for r in bucket if r["passed"])
-        b_gate = sum(1 for r in bucket if r["gate_passed"])
-        b_scores = [r["score"] for r in bucket if r["score"] is not None]
-        task_summary[tid] = {
-            "domain": bucket[0]["domain"],
-            "trials": len(bucket),
-            "pass_rate": round(b_pass / len(bucket), 6),
-            "gate_pass_rate": round(b_gate / len(bucket), 6),
-            "mean_score": round(sum(b_scores) / len(b_scores), 6) if b_scores else None,
-            "blocker_count": sum(r["blocker_count"] for r in bucket),
-            "gate_blocker_count": sum(r["gate_blocker_count"] for r in bucket),
-            "critic_blocker_count": sum(r["critic_blocker_count"] for r in bucket),
-            "nit_count": sum(r["nit_count"] for r in bucket),
-        }
 
     return {
         "schema": RUN_SCHEMA,
         "suite_id": suite["suite_id"],
+        "suite_digest": suite_digest,
+        "suite_task_ids": list(task_map),
         "variant": variant_name,
         "variant_metadata": variant_meta,
         "timestamp_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "scoring": scoring,
-        "metrics": {
-            "evaluated_tasks": len(task_summary),
-            "total_suite_tasks": len(suite["tasks"]),
-            "total_trials": total_trials,
-            "passed_trials": passed_trials,
-            "pass_rate": round(passed_trials / total_trials, 6),
-            "gate_pass_rate": round(gate_passed_trials / total_trials, 6),
-            "blocker_count": gate_blocker_total + critic_blocker_total,
-            "gate_blocker_count": gate_blocker_total,
-            "critic_blocker_count": critic_blocker_total,
-            "nit_count": nit_total,
-            "mean_score": mean_score,
-            "wilson_ci": wilson_ci(passed_trials, total_trials),
-            "gate_wilson_ci": wilson_ci(gate_passed_trials, total_trials),
-        },
-        "task_summary": task_summary,
         "trials": graded_trials,
+        **_aggregate_trials(graded_trials, list(task_map)),
+    }
+
+
+def _aggregate_trials(trials: list[dict[str, Any]], task_ids: list[str]) -> dict[str, Any]:
+    """Use the same reductions when grading and verifying saved runs."""
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for trial in trials:
+        buckets.setdefault(trial["task_id"], []).append(trial)
+
+    def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        scores = [r["score"] for r in rows if r["score"] is not None]
+        return {
+            "pass_rate": round(sum(r["passed"] for r in rows) / len(rows), 6),
+            "gate_pass_rate": round(sum(r["gate_passed"] for r in rows) / len(rows), 6),
+            "mean_score": round(math.fsum(scores) / len(scores), 6) if scores else None,
+            "blocker_count": sum(r["blocker_count"] for r in rows),
+            "gate_blocker_count": sum(r["gate_blocker_count"] for r in rows),
+            "critic_blocker_count": sum(r["critic_blocker_count"] for r in rows),
+            "nit_count": sum(r["nit_count"] for r in rows),
+        }
+
+    passed = sum(t["passed"] for t in trials)
+    gate_passed = sum(t["gate_passed"] for t in trials)
+    return {
+        "metrics": {
+            "evaluated_tasks": len(buckets),
+            "total_suite_tasks": len(task_ids),
+            "missing_task_ids": sorted(set(task_ids) - buckets.keys()),
+            "total_trials": len(trials),
+            "passed_trials": passed,
+            **summarize(trials),
+            "wilson_ci": wilson_ci(passed, len(trials)),
+            "gate_wilson_ci": wilson_ci(gate_passed, len(trials)),
+        },
+        "task_summary": {
+            tid: {"domain": rows[0]["domain"], "trials": len(rows), **summarize(rows)}
+            for tid, rows in buckets.items()
+        },
     }
 
 
 # ---------------------------------------------------------------------------
 # Baseline vs Candidate comparison (PROMOTE / HOLD / REJECT)
 # ---------------------------------------------------------------------------
+
+
+def _trial_coverage(
+    run: dict[str, Any], label: str
+) -> dict[str, tuple[str, dict[str, str], list[tuple[str, str]]]]:
+    """Match trials by identity, not order or aggregate count; scoring must also be paired."""
+    trials = run.get("trials")
+    if not isinstance(trials, list) or not trials:
+        raise EvalError(f"{label} requires non-empty trial records")
+    coverage = {}
+    task_ids = run.get("suite_task_ids")
+    if (not isinstance(task_ids, list) or not all(isinstance(t, str) and t for t in task_ids)
+            or len(set(task_ids)) != len(task_ids)):
+        raise EvalError(f"{label} requires a valid suite task list; regrade this run")
+    for trial in trials:
+        if not isinstance(trial, dict) or not all(
+            isinstance(trial.get(k), str) and trial[k].strip() for k in ("task_id", "trial_id", "domain")
+        ):
+            raise EvalError(f"{label} has a trial without task_id, trial_id or domain")
+        tid, trial_id = trial["task_id"], trial["trial_id"]
+        if trial_id in coverage:
+            raise EvalError(f"{label} duplicate trial_id: {trial_id!r}")
+        verdict = trial.get("gate_verdict")
+        summary = verdict.get("summary") if isinstance(verdict, dict) else None
+        results = verdict.get("results") if isinstance(verdict, dict) else None
+        if (not isinstance(summary, dict) or not isinstance(results, list) or not results
+                or summary.get("total") != len(results)
+                or not all(isinstance(r, dict) and type(r.get("passed")) is bool
+                           and r.get("severity") in ("blocking", "warning") for r in results)):
+            raise EvalError(f"{label} invalid gate_verdict for trial {trial_id!r}")
+        blockers = sum(not r["passed"] and r["severity"] == "blocking" for r in results)
+        if (verdict.get("passed") is not trial.get("gate_passed")
+                or trial.get("gate_passed") is not (blockers == 0)
+                or type(summary.get("blocking_failures")) is not int
+                or summary["blocking_failures"] != blockers or trial.get("gate_blocker_count") != blockers
+                or not isinstance(verdict.get("blocking_failures"), list)
+                or len(verdict["blocking_failures"]) != blockers):
+            raise EvalError(f"{label} inconsistent gate_verdict for trial {trial_id!r}")
+        variables = trial.get("vars")
+        panel = trial.get("critic_panel")
+        score = trial.get("score")
+        counts = ("gate_blocker_count", "critic_blocker_count", "blocker_count", "nit_count")
+        if (
+            tid not in task_ids or "score" not in trial
+            or not isinstance(variables, dict)
+            or not all(isinstance(v, str) for v in variables.values())
+            or (score is not None and (not verify_gate._is_real_number(score)
+                or not run["scoring"]["scale_min"] <= score <= run["scoring"]["scale_max"]))
+            or not isinstance(panel, list) or bool(panel) != (score is not None)
+            or not all(isinstance(c, dict) and isinstance(c.get("judge"), str)
+                       and c.get("mode") in ("criteria", "overall") for c in panel)
+            or not all(type(trial.get(k)) is int and trial[k] >= 0 for k in counts)
+            or trial["blocker_count"] != trial["gate_blocker_count"] + trial["critic_blocker_count"]
+            or trial.get("passed") is not _trial_passed(trial, run["scoring"])
+        ):
+            raise EvalError(f"{label} inconsistent trial {trial_id!r}")
+        coverage[trial_id] = (tid, variables, sorted((c["judge"], c["mode"]) for c in panel))
+
+    for key, expected in _aggregate_trials(trials, task_ids).items():
+        if _canonical_json(run.get(key)) != _canonical_json(expected):
+            raise EvalError(f"{label} {key} inconsistent with trial records")
+    return coverage
 
 
 def compare_runs(
@@ -486,22 +603,28 @@ def compare_runs(
     for label, run in (("baseline", baseline), ("candidate", candidate)):
         if not isinstance(run, dict) or run.get("schema") != RUN_SCHEMA:
             raise EvalError(f"{label} is not a valid {RUN_SCHEMA} artifact")
+        digest = run.get("suite_digest")
+        if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+            raise EvalError(f"{label} lacks a valid suite_digest; regrade this run")
+        scoring = run.get("scoring")
+        if (not isinstance(scoring, dict) or not DEFAULT_SCORING.keys() <= scoring.keys()
+                or not all(verify_gate._is_real_number(scoring[k]) for k in ("scale_min", "scale_max"))
+                or scoring["scale_min"] >= scoring["scale_max"]
+                or not isinstance(scoring["promotion_policy"], dict)
+                or not DEFAULT_SCORING["promotion_policy"].keys() <= scoring["promotion_policy"].keys()):
+            raise EvalError(f"{label} requires complete grading and promotion rules")
 
     if baseline.get("suite_id") != candidate.get("suite_id"):
         raise EvalError(
             f"Cannot compare different suites: baseline={baseline.get('suite_id')!r} vs candidate={candidate.get('suite_id')!r}"
         )
 
-    policy = dict(DEFAULT_SCORING["promotion_policy"])
-    base_pol = (baseline.get("scoring") or {}).get("promotion_policy")
-    if isinstance(base_pol, dict):
-        policy.update(base_pol)
-    cand_pol = (candidate.get("scoring") or {}).get("promotion_policy")
-    if isinstance(cand_pol, dict):
-        policy.update(cand_pol)
+    policy = dict(baseline["scoring"]["promotion_policy"])
     if policy_overrides:
         policy.update(policy_overrides)
 
+    base_coverage = _trial_coverage(baseline, "baseline")
+    cand_coverage = _trial_coverage(candidate, "candidate")
     bm = baseline["metrics"]
     cm = candidate["metrics"]
     pass_rate_delta = round(float(cm["pass_rate"]) - float(bm["pass_rate"]), 6)
@@ -591,8 +714,22 @@ def compare_runs(
 
     # Deterministic REJECT / PROMOTE / HOLD decision
     reject_reasons: list[str] = []
+    if baseline["suite_digest"] != candidate["suite_digest"] or baseline["suite_task_ids"] != candidate["suite_task_ids"]:
+        reject_reasons.append("Mismatched suite_digest or task manifest; grade against the same suite and gates")
+    if _canonical_json(baseline["scoring"]) != _canonical_json(candidate["scoring"]):
+        reject_reasons.append("Mismatched scoring rules or promotion policy")
+    for label, metrics in (("Baseline", bm), ("Candidate", cm)):
+        if metrics["evaluated_tasks"] != metrics.get("total_suite_tasks") or metrics.get("missing_task_ids"):
+            reject_reasons.append(
+                f"{label} lacks full suite coverage ({metrics['evaluated_tasks']}/{metrics.get('total_suite_tasks')})"
+            )
     if missing_in_candidate:
         reject_reasons.append(f"Candidate omitted baseline task(s): {missing_in_candidate}")
+    if base_coverage != cand_coverage:
+        changed = sorted(
+            k for k in base_coverage.keys() | cand_coverage.keys() if base_coverage.get(k) != cand_coverage.get(k)
+        )
+        reject_reasons.append(f"Unmatched task/trial, vars or critic scoring mode/panel coverage: {changed}")
     if blocker_delta > int(policy["max_new_blockers"]):
         reject_reasons.append(
             f"Total blockers increased ({bm['blocker_count']} -> {cm['blocker_count']}, delta={blocker_delta:+d})"
@@ -748,7 +885,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_grade.add_argument("suite", help="Path to eval suite JSON")
     p_grade.add_argument("--submission", required=True, help="Path to eval-submission/v1 JSON")
     p_grade.add_argument("--variant", help="Override variant name")
-    p_grade.add_argument("--require-critic", action="store_true", help="Fail if any trial lacks a critic scorecard")
+    p_grade.add_argument("--require-critic", action="store_true", help="Require complete criterion scores for every critic card and trial")
+    p_grade.add_argument("--require-full-coverage", action="store_true",
+                         help="Require all suite tasks (also configurable via scoring.require_full_coverage)")
     p_grade.add_argument("--out", help="Write eval-run/v1 JSON to file")
 
     p_cmp = sub.add_parser("compare", help="Compare baseline vs candidate eval-run/v1 records")
@@ -807,7 +946,10 @@ def main(argv: list[str] | None = None) -> int:
                 suite_path=args.suite,
                 submission_path=sub_path,
                 require_critic=args.require_critic,
+                require_full_coverage=args.require_full_coverage,
             )
+            if run["metrics"]["missing_task_ids"]:
+                print(f"Partial run; cannot promote. Missing tasks: {run['metrics']['missing_task_ids']}", file=sys.stderr)
             _write_or_print(run, args.out)
             return 0
 

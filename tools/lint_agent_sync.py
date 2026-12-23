@@ -47,7 +47,8 @@ BUDGETS: dict[str, int] = {
 # Project-specific overfit / private scratch leak patterns (never allowed in reusable skills or AGENTS.md)
 LEAK_PATTERN = re.compile(
     r"(\.t3[/\\]scratch|slice-lab|AppData[/\\]Local[/\\]Temp|C:\\Users\\[^\\]+\\Desktop|"
-    r"\bbay\s*04\b|\bhighveld\b|\bfinal_v[678]\b|\bclean_v6_master\b|\broof_finisheddeck\b|\bcargo_lot19\b)",
+    r"(?<![a-z0-9])(?:bay\s*04|final_v[678]|lever6_master\.blend)(?![a-z0-9])|"
+    r"\bhighveld\b|\bclean_v6_master\b|\broof_finisheddeck\b|\bcargo_lot19\b)",
     re.IGNORECASE,
 )
 
@@ -81,6 +82,27 @@ SKILL_MODEL_NAME_PATTERN = re.compile(
     r"|Astra|Neon|Opus|Sonnet|Haiku|Fable"
     r")\b"
 )
+
+
+def _invalid_json_constant(token: str) -> None:
+    raise ValueError(f"invalid JSON constant: {token}")
+
+
+def _third_party_skill(path: Path, skills_root: Path) -> bool:
+    parts = path.relative_to(skills_root).parts
+    return len(parts) > 1 and parts[0].startswith("gsd-")
+
+
+def _example_strings(text: str):
+    """Validate first, then decode every key/value token at any depth with its source line."""
+    decoder = json.JSONDecoder(parse_constant=_invalid_json_constant)
+    decoder.decode(text)
+    # A valid JSON string cannot span lines. Token scanning also preserves duplicate keys.
+    for number, line in enumerate(text.split("\n"), 1):
+        pos = 0
+        while (start := line.find('"', pos)) != -1:
+            value, pos = decoder.raw_decode(line, start)
+            yield number, value
 
 
 def _strip_fenced_code(text: str) -> str:
@@ -413,7 +435,8 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             "keep AGENTS.md and skill descriptions razor-thin",
         )
 
-    # 4. Anti-project-leak / anti-scratch-path guard in reusable markdown
+    # 4. Reusable docs and examples only, not historical probe ledgers.
+    scan_examples: list[Path] = []
     scan_mds: list[Path] = []
     if agents_md.is_file():
         scan_mds.append(agents_md)
@@ -422,17 +445,28 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
     for sroot_name in ("skills", "skills-codex", "skills-antigravity"):
         sroot = repo / sroot_name
         if sroot.is_dir():
+            scan_examples.extend(
+                p for p in sorted(sroot.rglob("*.example.json"))
+                if not _third_party_skill(p, sroot)
+            )
             for md in sorted(sroot.rglob("*.md")):
                 if md.name in ("CAPABILITIES.md", "ROUTING.md"):
                     continue
-                if "gsd-" in md.parts:
+                if _third_party_skill(md, sroot):
                     continue
                 scan_mds.append(md)
 
-    for md in scan_mds:
-        rel = md.relative_to(repo).as_posix()
-        txt = md.read_text(encoding="utf-8", errors="ignore")
-        for idx, line in enumerate(txt.splitlines(), 1):
+    for doc in scan_mds + scan_examples:
+        rel = doc.relative_to(repo).as_posix()
+        if doc.suffix.lower() == ".json":
+            try:
+                lines = list(_example_strings(doc.read_text(encoding="utf-8")))
+            except (ValueError, RecursionError) as exc:
+                _add(blockers, "invalid-json", rel, f"invalid JSON example: {exc}", "fix the example JSON")
+                continue
+        else:
+            lines = enumerate(doc.read_text(encoding="utf-8", errors="ignore").splitlines(), 1)
+        for idx, line in lines:
             m = LEAK_PATTERN.search(line)
             if m:
                 _add(
@@ -532,7 +566,9 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
     py_roots = [repo / d for d in ("tools", "tests", "skills", "skills-codex", "skills-antigravity") if (repo / d).is_dir()]
     for root in py_roots:
         for pyf in sorted(root.rglob("*.py")):
-            if "__pycache__" in pyf.parts or "gsd-" in pyf.parts:
+            if "__pycache__" in pyf.parts or (
+                root.name in ("skills", "skills-codex", "skills-antigravity") and _third_party_skill(pyf, root)
+            ):
                 continue
             stats["py_checked"] += 1
             try:
