@@ -4,7 +4,7 @@ Give the builder the outcome, inputs, delivery location, acceptance evidence and
 
 1. **False-Reject / Necessity:** Could a better solution meet the user's goal yet fail this instruction? Cut the instruction or restate the protected outcome.
 2. **False-Accept / Sufficiency:** What is the cheapest visibly wrong result that still passes? Add the smallest observation that distinguishes it from success.
-3. **Provenance / Who locked it?** For each hard limit cite the user, interface contract, safety rule, physical limit or measured baseline. An orchestrator hypothesis, preference, or prior-round constant is not a lock. Preserve explicit user method requirements even when alternatives work.
+3. **Provenance:** Cite the user, contract, safety/physics or verified quality floor behind each limit. Approval of an outcome doesn't freeze its parameters. Keep explicitly required methods.
 
 | Situation | Keep | Cut unless locked |
 |---|---|---|
