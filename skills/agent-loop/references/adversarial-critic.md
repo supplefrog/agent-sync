@@ -6,7 +6,7 @@ Before dispatch, use the [brief audit](delegation-brief.md) to test the assignme
 
 ## 1. Non-Negotiable Isolation Rules
 
-1. **Zero builder context:** Never pass builder chat transcripts, self-grades, rationalizations, model names, or version labels (`v6` vs `v7`, `old` vs `new`) to the critic.
+1. **Fresh non-author:** The coordinator verifies a new, read-only reviewer thread against **all** contributors. No builder transcript, grades, hypotheses, model names or version labels. Any edit makes the reviewer an author; freeze the revised output and dispatch a new critic.
 2. **Inspect actual artifacts, never claims:** Pass the real rendered images/videos, live DOM/screenshot probes, runnable code/tests, or primary-source citations—plus the raw `verify_gate.py` JSON verdict.
 3. **Anonymize visual/comparative pairs:** Strip filenames, EXIF/PNG text chunks, and timestamps into neutral labels (`K_*` vs `L_*`, `A` vs `B`) and keep the mapping key outside the critic's prompt.
 4. **Binding spec authority:** Every blocking defect MUST cite either (a) a quoted requirement from the spec, (b) an objective runtime/math/physics failure with reproduction evidence, or (c) a measurable regression vs. the concrete reference bar.
@@ -32,18 +32,22 @@ praise effort and not to invent out-of-spec polish requests.
 - Deliverable Artifacts (inspect directly): <paths to actual outputs / anonymized K & L>
 
 ## Adversarial Audit Procedure
-1. Verify every hard invariant against the actual artifacts (do NOT trust prose claims).
-2. Run the domain-specific failure checks below and attempt to reproduce edge-case breaks.
+1. Start from the intended outcome, not the implementation. What assumption, if wrong, breaks the result even with green tests? Try to reproduce that failure on the actual artifact.
+2. Verify hard constraints. For each blocker recommend the smallest decisive fix and how to verify it. Recommend replacement when the approach itself fails. Don't invent a problem to justify a rewrite.
 3. Score each rubric criterion strictly on `[0, 10]` anchored to the external bar.
 4. Separate findings strictly into `blocking_issues` (must include exact file/line/crop/repro)
    and `nits` (non-blocking observations that MUST NOT affect pass/fail).
 
 ## Required Output (JSON Scorecard + Concise Findings)
-Return this exact JSON block (compatible with `scripts/skill_eval_runner.py`):
+For formal evaluations return only a JSON object (no fences); copy the supplied task, trial and verified snapshot identifiers:
 
 ```json
 {
-  "judge": "<model-id>-xhigh-blind",
+  "task_id": "<task>",
+  "trial_id": "<trial>",
+  "artifact_sha256": "<snapshot digest>",
+  "contract_sha256": "<acceptance digest>",
+  "judge": "<stable panel role>",
   "winner": "<K | L | single-artifact-id>",
   "criteria_scores": {
     "<rubric_id_1>": 0.0,
@@ -65,6 +69,12 @@ Return this exact JSON block (compatible with `scripts/skill_eval_runner.py`):
 ```
 
 ---
+
+### Formal evaluations (coordinator only)
+
+1. Freeze each trial’s files in its own `base_dir` (no links, logs or review records). Run `python -B skill_eval_runner.py snapshot DIR --suite SUITE --task-id TASK` from `scripts/` (include `--vars JSON` for overrides). Give each new reviewer the task/trial IDs, suite, artifacts and both digests to recompute. Collect raw JSON as the final answer.
+2. Keep reviews **outside** the builder submission. For each trial save `{"trial-id":{"authors":["all-contributing-thread-IDs"],"completions":[...]}}` in one coordinator-owned map. List every author separately by thread ID, not node or model ID. Never reuse a reviewer thread across trials or variants. Copy each completed T3 delegate result’s structured content directly (childThreadId, childRunId, latestTerminalRunId, status, latestTerminalStatus, hasPendingChildRuns, summary). Confirm it was a fresh read-only review, not another implementation. Do not accept a builder's export: offline checks verify consistency, not authenticity.
+3. Run `python -B skill_eval_runner.py grade SUITE --submission SUB --reviews MAP --require-critic --require-full-coverage`. Check the verdict, not just exit status. Inline cards and old scored runs require regrading. Gate-only runs cannot promote.
 
 ## 3. Domain-Specific Adversarial Playbooks
 
@@ -99,9 +109,6 @@ Never trust model memory on fast-moving specs, versions, APIs, or benchmarks:
 
 ---
 
-## 4. Saturation Stop & Anti-Churn Gate
+## 4. Stop condition
 
-Stop iterating and ship as soon as ALL three hold:
-1. `verify_gate.py` exits `0` (`blocking_failures == 0`).
-2. Fresh-context blind critic reports `blocking_issues == []` (ignoring any `nits`).
-3. Marginal gain over the prior round falls below the diminishing-returns bar (`< +0.2–0.3` on a 10-point rubric, or `skill_eval_runner.py compare` returns `HOLD`).
+Require passing gates and a fresh independent reviewer with no blockers on the exact candidate. Ignore nits. A benchmark HOLD is not approval.

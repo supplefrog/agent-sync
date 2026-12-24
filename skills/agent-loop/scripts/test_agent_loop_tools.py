@@ -653,6 +653,208 @@ gates:
 
 
 class SkillEvalRunnerTests(unittest.TestCase):
+    def _template(self, suite, variant):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        sub = ser.make_submission_template(suite, variant)
+        for entry, task in zip(sub["entries"], suite["tasks"]):
+            root = Path(tmp.name) / task["id"]
+            root.mkdir()
+            (root / "unrelated.txt").write_text("missing required deliverables")
+            entry.update(base_dir=str(root), critic_scorecard={
+                "judge": "primary", "criteria_scores": {c["id"]: 0.0 for c in task["rubric"]},
+            })
+        return sub
+
+    def _records(self, suite, sub, suite_path=None):
+        from urllib.parse import quote
+        from uuid import uuid4
+        contracts, suite_digest, _ = ser._manifest(suite, suite_path.parent if suite_path else None)
+        sub = json.loads(json.dumps(sub))
+        reviews = {}
+        for entry in sub["entries"]:
+            tid = entry.get("trial_id", entry["task_id"] + "#t1")
+            cards = entry.pop("critic_scorecards", [])
+            if "critic_scorecard" in entry:
+                cards.append(entry.pop("critic_scorecard"))
+            if not cards:
+                continue
+            jobs = []
+            reviews[tid] = {"authors": ["builder"], "completions": jobs}
+            for i, card in enumerate(cards):
+                thread = "thread:delegated-task:" + str(uuid4())
+                run = "run:thread:" + quote(thread, safe="") + ":ordinal:1"
+                card.setdefault("blocking_issues", [])
+                card.setdefault("judge", f"seat-{i}")
+                gc, cpath = contracts[entry["task_id"]]
+                variables = vg.resolve_variables(gc, entry["base_dir"], cpath,
+                                                 {k: str(v) for k, v in entry.get("vars", {}).items()})
+                card.update(task_id=entry["task_id"], trial_id=tid, contract_sha256=ser._binding(suite_digest, variables),
+                            artifact_sha256=ser.evidence.snapshot(Path(entry["base_dir"])))
+                jobs.append(dict(childThreadId=thread, childRunId=run, latestTerminalRunId=run,
+                                 status="completed", latestTerminalStatus="completed",
+                                 hasPendingChildRuns=False, summary=json.dumps(card)))
+        return sub, reviews
+
+    def _grade(self, suite, sub, **options):
+        sub, reviews = self._records(suite, sub, options.get("suite_path"))
+        return ser.grade_submission(suite, sub, reviews=reviews, **options)
+
+    def _passing_review(self):
+        suite = self._mini_suite()
+        sub = self._template(suite, "candidate")
+        for e in sub["entries"]:
+            root = Path(e["base_dir"])
+            (root / "cli.py").write_text("print(1)")
+            (root / "report.md").write_text("https://example.org")
+            scores = e["critic_scorecard"]["criteria_scores"]
+            scores.update(dict.fromkeys(scores, 9))
+        return suite, *self._records(suite, sub)
+
+    def test_independent_or_reject_before_gates(self):
+        suite, sub, reviews = self._passing_review()
+        self.assertEqual(ser.grade_submission(suite, sub, reviews=reviews, require_critic=True)
+                         ["metrics"]["passed_trials"], 2)
+        for defect in ("self", "coauthor", "missing", "duplicate", "stale", "different_trial",
+                       "different_task", "blank", "anonymous", "reused", "pending", "failed",
+                       "later_run", "no_authors", "no_blocker_verdict", "wrong_run"):
+            with self.subTest(defect=defect):
+                bad = json.loads(json.dumps(reviews))
+                row = bad["task_code#t1"]
+                job = row["completions"][0]
+                card = json.loads(job["summary"])
+                if defect == "self":
+                    row["authors"] = [job["childThreadId"]]
+                elif defect == "coauthor":
+                    row["authors"].append(job["childThreadId"].upper())
+                elif defect == "missing":
+                    del bad["task_code#t1"]
+                elif defect == "duplicate":
+                    row["completions"].append(dict(job, summary=json.dumps(dict(card, judge="other"))))
+                elif defect == "stale":
+                    card["artifact_sha256"] = "a"*64
+                elif defect == "different_trial":
+                    card["trial_id"] = "different"
+                elif defect == "different_task":
+                    card["task_id"] = "other"
+                elif defect == "blank":
+                    card["judge"] = " "
+                elif defect == "anonymous":
+                    del job["childThreadId"]
+                elif defect == "reused":
+                    job["childRunId"] = job["latestTerminalRunId"] = job["childRunId"][:-1]+"2"
+                elif defect == "pending":
+                    job["hasPendingChildRuns"] = True
+                elif defect == "failed":
+                    job["latestTerminalStatus"] = "failed"
+                elif defect == "later_run":
+                    job["latestTerminalRunId"] = "later"
+                elif defect == "no_authors":
+                    row["authors"] = []
+                elif defect == "no_blocker_verdict":
+                    del card["blocking_issues"]
+                elif defect == "wrong_run":
+                    job["childRunId"] = "other"
+                job["summary"] = json.dumps(card)
+                with patch.object(vg, "run_contract") as gate, self.assertRaises(ser.EvalError):
+                    ser.grade_submission(suite, sub, reviews=bad)
+                gate.assert_not_called()
+
+    def test_rejects_changed_files_and_changed_saved_approvals(self):
+        suite, sub, reviews = self._passing_review()
+        run = ser.grade_submission(suite, sub, reviews=reviews)
+        for defect in ("self", "stale", "score", "removed"):
+            changed = json.loads(json.dumps(run))
+            trial = changed["trials"][0]
+            if defect == "self":
+                trial["review"]["authors"].append(trial["review"]["completions"][0]["childThreadId"])
+            elif defect == "stale":
+                trial["artifact_sha256"] = "b"*64
+            elif defect == "score":
+                trial["score"] = 10
+                changed.update(ser._aggregate_trials(changed["trials"], changed["suite_task_ids"]))
+            else:
+                del trial["review"]
+            with self.subTest(defect=defect), self.assertRaises(ser.EvalError):
+                ser.compare_runs(run, changed)
+        root = Path(sub["entries"][0]["base_dir"])
+        original = vg.run_contract
+
+        def change_output(*args, **kwargs):
+            verdict = original(*args, **kwargs)
+            (root / "cli.py").write_text("print(2)")
+            return verdict
+
+        with patch.object(vg, "run_contract", side_effect=change_output), self.assertRaisesRegex(ser.EvalError, "changed"):
+            ser.grade_submission(suite, sub, reviews=reviews)
+        with self.assertRaisesRegex(ser.EvalError, "artifact"):
+            ser.grade_submission(suite, sub, reviews=reviews)
+
+    def test_review_binds_the_contract_and_no_cross_variant_reuse(self):
+        suite, sub, reviews = self._passing_review()
+        good = ser.grade_submission(suite, sub, reviews=reviews)
+        for field in ("prompt", "rubric", "gate_contract", "vars"):
+            changed = json.loads(json.dumps(suite))
+            task = changed["tasks"][0]
+            alternative = json.loads(json.dumps(sub))
+            if field == "prompt":
+                task[field] = "Changed"
+            elif field == "rubric":
+                task[field][0]["criteria"] = "Different standard"
+            elif field == "gate_contract":
+                task[field]["gates"][0]["min_bytes"] = 1
+            else:
+                alternative["entries"][0]["vars"] = {"limit": "1"}
+            with self.subTest(field=field), self.assertRaisesRegex(ser.EvalError, "contract"):
+                ser.grade_submission(changed, alternative, reviews=reviews)
+        partial = json.loads(json.dumps(reviews))
+        job = partial["task_research#t1"]["completions"][0]
+        card = json.loads(job["summary"])
+        card["criteria_scores"]["grounding"] = 8
+        job["summary"] = json.dumps(card)
+        older = ser.grade_submission(suite, sub, reviews=partial)
+        result = ser.compare_runs(older, good)
+        self.assertEqual(result["decision"], "REJECT")
+        self.assertIn("reused", str(result["reasons"]))
+
+    def test_review_freezes_inputs_and_rejects_manifest_drift(self):
+        suite, sub, reviews = self._passing_review()
+        run = ser.grade_submission(suite, sub, reviews=reviews)
+        frozen = json.loads(json.dumps(run))
+        suite["tasks"][0]["rubric"][0]["criteria"] = "New standard"
+        reviews["task_code#t1"]["authors"].clear()
+        self.assertEqual(run, frozen)
+        for delta in (0, -1):
+            result = ser.compare_runs(run, frozen, policy_overrides={"min_mean_score_delta": delta})
+            self.assertEqual(result["decision"], "HOLD")
+        frozen["manifest"]["suite"]["tasks"][0]["rubric"][0]["criteria"] = "New standard"
+        with self.assertRaisesRegex(ser.EvalError, "manifest"):
+            ser.compare_runs(run, frozen)
+
+    def test_no_duplicate_keys_in_review_exports_or_verdicts(self):
+        suite, sub, reviews = self._passing_review()
+        job = reviews["task_code#t1"]["completions"][0]
+        job["summary"] = '{"blocking_issues":["stop"],' + job["summary"][1:]
+        with self.assertRaisesRegex(ser.EvalError, "scorecard"):
+            ser.grade_submission(suite, sub, reviews=reviews)
+        with self.assertRaisesRegex(ser.EvalError, "Duplicate"):
+            ser.evidence.load_json('{"trial":1,"trial":2}')
+
+    def test_no_unreviewed_promotion_or_inline_approval(self):
+        suite, sub, reviews = self._passing_review()
+        with self.assertRaisesRegex(ser.EvalError, "review required"):
+            ser.grade_submission(suite, sub, require_critic=True)
+        current = ser.grade_submission(suite, sub)
+        Path(sub["entries"][0]["base_dir"], "cli.py").unlink()
+        worse = ser.grade_submission(suite, sub)
+        self.assertEqual(ser.compare_runs(worse, current)["decision"], "HOLD")
+        suite["scoring"]["require_critic"] = True
+        with self.assertRaisesRegex(ser.EvalError, "review required"):
+            ser.grade_submission(suite, sub)
+        sub["entries"][0]["critic_scorecard"] = {"judge": "builder", "overall_score": 10}
+        with self.assertRaisesRegex(ser.EvalError, "Inline"):
+            ser.grade_submission(suite, sub, reviews=reviews)
+
     def _mini_suite(self) -> dict:
         return {
             "schema": ser.SUITE_SCHEMA,
@@ -726,59 +928,59 @@ class SkillEvalRunnerTests(unittest.TestCase):
                 suite["tasks"][0]["rubric"] = [
                     {"id": str(i), "weight": weight, "criteria": "Check"} for i in range(6)
                 ]
-                sub = ser.make_submission_template(suite, "base")
+                sub = self._template(suite, "base")
                 for entry in sub["entries"]:
                     scores = entry["critic_scorecard"]["criteria_scores"]
                     scores.update(dict.fromkeys(scores, score))
-                run = ser.grade_submission(suite, sub)
+                run = self._grade(suite, sub)
                 self.assertEqual(run["trials"][0]["score"], score)
                 self.assertEqual(ser.compare_runs(run, run)["decision"], "HOLD")
 
     def test_require_critic_rejects_overall_only_even_in_panel(self) -> None:
         suite = self._mini_suite()
-        sub = ser.make_submission_template(suite, "baseline")
+        sub = self._template(suite, "baseline")
         first = sub["entries"][0]
         panel = [first.pop("critic_scorecard"), {"overall_score": 10}]
         first["critic_scorecards"] = panel
-        self.assertEqual(ser.grade_submission(suite, sub)["trials"][0]["score"], 5)
+        self.assertEqual(self._grade(suite, sub)["trials"][0]["score"], 5)
         with self.assertRaisesRegex(ser.EvalError, "criteria_scores"):
-            ser.grade_submission(suite, sub, require_critic=True)
+            self._grade(suite, sub, require_critic=True)
         panel[1]["criteria_scores"] = {"correctness": 10, "robustness": 10}
-        self.assertEqual(ser.grade_submission(suite, sub, require_critic=True)["trials"][0]["score"], 5)
+        self.assertEqual(self._grade(suite, sub, require_critic=True)["trials"][0]["score"], 5)
 
     def test_full_coverage_cli_suite_policy_and_paired_partial_runs(self) -> None:
         suite = self._mini_suite()
         suite["scoring"]["promotion_policy"]["min_evaluated_tasks"] = 1
-        sub = ser.make_submission_template(suite, "baseline")
+        sub = self._template(suite, "baseline")
         sub["entries"].pop()
         with tempfile.TemporaryDirectory() as tmp:
             sp = Path(tmp) / "suite.json"
             ep = Path(tmp) / "entries.json"
             sp.write_text(json.dumps(suite), encoding="utf-8")
-            ep.write_text(json.dumps(sub), encoding="utf-8")
+            ep.write_text(json.dumps(self._records(suite, sub)[0]), encoding="utf-8")
             proc = _run_cli("skill_eval_runner.py", "grade", str(sp), "--submission", str(ep),
                             "--require-full-coverage")
             self.assertEqual(proc.returncode, 2)
             self.assertIn("task_research", json.loads(proc.stderr)["error"])
-        partial = ser.grade_submission(suite, sub)
+        partial = self._grade(suite, sub)
         self.assertEqual(partial["metrics"]["missing_task_ids"], ["task_research"])
         sub["entries"][0]["critic_scorecard"]["criteria_scores"]["correctness"] = 10
-        better = ser.grade_submission(suite, sub)
+        better = self._grade(suite, sub)
         self.assertEqual(ser.compare_runs(partial, better)["decision"], "REJECT")
         suite["scoring"]["require_full_coverage"] = True
         with self.assertRaisesRegex(ser.EvalError, "task_research"):
-            ser.grade_submission(suite, sub)
+            self._grade(suite, sub)
 
     def test_compare_matches_task_trial_identity_and_scoring_not_order(self) -> None:
         suite = self._mini_suite()
-        sub = ser.make_submission_template(suite, "baseline")
-        baseline = ser.grade_submission(suite, sub)
+        sub = self._template(suite, "baseline")
+        baseline = self._grade(suite, sub)
         sub["entries"].reverse()
-        reordered = ser.grade_submission(suite, sub)
+        reordered = self._grade(suite, sub)
         self.assertEqual(ser.compare_runs(baseline, reordered)["decision"], "HOLD")
         for change in ("extra", "rename", "swap", "unscored"):
             with self.subTest(change=change):
-                candidate = ser.make_submission_template(suite, "candidate")
+                candidate = self._template(suite, "candidate")
                 first, second = candidate["entries"]
                 if change == "extra":
                     candidate["entries"].append(dict(first, trial_id="extra"))
@@ -788,27 +990,31 @@ class SkillEvalRunnerTests(unittest.TestCase):
                     first["trial_id"], second["trial_id"] = second["trial_id"], first["trial_id"]
                 else:
                     del first["critic_scorecard"]
-                comparison = ser.compare_runs(baseline, ser.grade_submission(suite, candidate))
+                if change == "unscored":
+                    with self.assertRaisesRegex(ser.EvalError, "every trial"):
+                        self._grade(suite, candidate)
+                    continue
+                comparison = ser.compare_runs(baseline, self._grade(suite, candidate))
                 self.assertEqual(comparison["decision"], "REJECT")
                 self.assertIn("coverage", " ".join(comparison["reasons"]))
 
     def test_trial_vars_cannot_override_builtins_or_weaken_paired_thresholds(self) -> None:
         suite = self._mini_suite()
         suite["tasks"][0]["gate_contract"]["gates"][0]["min_bytes"] = "${minimum}"
-        sub = ser.make_submission_template(suite, "base")
+        sub = self._template(suite, "base")
         entry = sub["entries"][0]
         for key in ("python", "base_dir", "contract_dir"):
             entry["vars"] = {key: "other", "minimum": 1}
             with self.subTest(key=key), self.assertRaisesRegex(ser.EvalError, key):
-                ser.grade_submission(suite, sub)
+                self._grade(suite, sub)
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "cli.py").write_bytes(b"pass")
             entry.update(base_dir=tmp, vars={"minimum": 10})
-            baseline = ser.grade_submission(suite, sub)
+            baseline = self._grade(suite, sub)
             self.assertFalse(baseline["trials"][0]["gate_passed"])
             self.assertEqual(baseline["trials"][0]["vars"], {"minimum": "10"})
             entry["vars"]["minimum"] = 1
-            candidate = ser.grade_submission(suite, sub)
+            candidate = self._grade(suite, sub)
             self.assertEqual(candidate["suite_digest"], baseline["suite_digest"])
             self.assertTrue(candidate["trials"][0]["gate_passed"])
             comparison = ser.compare_runs(baseline, candidate)
@@ -820,20 +1026,20 @@ class SkillEvalRunnerTests(unittest.TestCase):
         contract = suite["tasks"][0]["gate_contract"]
         contract["vars"] = {"source": "cli.py"}
         contract["gates"][0]["path"] = "${target}"
-        sub = ser.make_submission_template(suite, "base")
+        sub = self._template(suite, "base")
         entry = sub["entries"][0]
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "cli.py").write_bytes(b"pass")
             entry.update(base_dir=tmp, vars={"alias": "${source}", "target": "${alias}"})
-            baseline = ser.grade_submission(suite, sub)
+            baseline = self._grade(suite, sub)
             effective = dict.fromkeys(("source", "alias", "target"), "cli.py")
             self.assertEqual(baseline["trials"][0]["vars"], effective)
             entry["vars"] = effective
-            equivalent = ser.grade_submission(suite, sub)
+            equivalent = self._grade(suite, sub)
             self.assertEqual(ser.compare_runs(baseline, equivalent)["decision"], "HOLD")
             # One-pass interpolation now sends a literal placeholder to the file gate.
             entry["vars"] = {"target": "${alias}", "alias": "${source}"}
-            changed = ser.grade_submission(suite, sub)
+            changed = self._grade(suite, sub)
             self.assertEqual(changed["trials"][0]["vars"]["target"], "${source}")
             comparison = ser.compare_runs(changed, baseline)
             self.assertEqual(comparison["decision"], "REJECT")
@@ -841,7 +1047,7 @@ class SkillEvalRunnerTests(unittest.TestCase):
 
     def test_compare_checks_verdict_and_score_even_with_consistent_aggregates(self) -> None:
         suite = self._mini_suite()
-        run = ser.grade_submission(suite, ser.make_submission_template(suite, "base"))
+        run = self._grade(suite, self._template(suite, "base"))
         for field in ("passed", "blocking_failures", "low", "high", "missing_vars", "missing_verdict", "results"):
             with self.subTest(field=field):
                 changed = json.loads(json.dumps(run))
@@ -867,7 +1073,7 @@ class SkillEvalRunnerTests(unittest.TestCase):
 
     def test_ambiguous_critic_fields_fail_before_grading(self) -> None:
         suite = self._mini_suite()
-        sub = ser.make_submission_template(suite, "baseline")
+        sub = self._template(suite, "baseline")
         entry = sub["entries"][0]
         entry["critic_scorecards"] = [entry["critic_scorecard"]]
         entry["critic_scorecard"] = {"overall_score": 10, "blocking_issues": ["ignored"]}
@@ -877,8 +1083,8 @@ class SkillEvalRunnerTests(unittest.TestCase):
 
     def test_compare_recomputes_metrics_and_task_summary_for_both_runs(self) -> None:
         suite = self._mini_suite()
-        sub = ser.make_submission_template(suite, "base")
-        run = ser.grade_submission(suite, sub)
+        sub = self._template(suite, "base")
+        run = self._grade(suite, sub)
         for section, field, value in (
             ("metrics", "mean_score", 10), ("metrics", "pass_rate", 1.0),
             ("metrics", "blocker_count", 0), ("metrics", "total_suite_tasks", 1),
@@ -900,20 +1106,20 @@ class SkillEvalRunnerTests(unittest.TestCase):
     def test_suite_digest_pins_external_gates_inline_gates_and_scoring(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             suite = self._mini_suite()
-            sub = ser.make_submission_template(suite, "base")
+            sub = self._template(suite, "base")
             task = suite["tasks"][0]
             external = Path(tmp) / "gate.json"
             original = task["gate_contract"]
             external.write_text(json.dumps(original), encoding="utf-8")
             task["gate_contract"] = external.name
             suite_path = Path(tmp) / "suite.json"
-            baseline = ser.grade_submission(suite, sub, suite_path=suite_path)
+            baseline = self._grade(suite, sub, suite_path=suite_path)
             external.write_text(json.dumps(original, sort_keys=True, indent=4), encoding="utf-8")
             reordered = json.loads(json.dumps(suite, sort_keys=True))
-            stable = ser.grade_submission(reordered, sub, suite_path=suite_path)
+            stable = self._grade(reordered, sub, suite_path=suite_path)
             self.assertEqual(baseline["suite_digest"], stable["suite_digest"])
             sub["entries"][1]["critic_scorecard"]["criteria_scores"]["grounding"] = 10
-            better = ser.grade_submission(suite, sub, suite_path=suite_path)
+            better = self._grade(suite, sub, suite_path=suite_path)
             self.assertEqual(ser.compare_runs(baseline, better)["decision"], "PROMOTE")
             for change in ("external", "inline", "scoring"):
                 with self.subTest(change=change):
@@ -925,16 +1131,16 @@ class SkillEvalRunnerTests(unittest.TestCase):
                         modified["tasks"][1]["gate_contract"]["gates"][0]["pattern"] = "."
                     else:
                         modified["scoring"]["pass_score_threshold"] = 1
-                    candidate = ser.grade_submission(modified, sub, suite_path=suite_path)
+                    candidate = self._grade(modified, sub, suite_path=suite_path)
                     self.assertNotEqual(baseline["suite_digest"], candidate["suite_digest"])
                     self.assertEqual(ser.compare_runs(baseline, candidate)["decision"], "REJECT")
 
     def test_compare_never_adopts_candidate_scoring_or_promotion_policy(self) -> None:
         suite = self._mini_suite()
-        sub = ser.make_submission_template(suite, "base")
-        baseline = ser.grade_submission(suite, sub)
+        sub = self._template(suite, "base")
+        baseline = self._grade(suite, sub)
         sub["entries"][1]["critic_scorecard"]["criteria_scores"]["grounding"] = 0.2
-        candidate = ser.grade_submission(suite, sub)
+        candidate = self._grade(suite, sub)
         self.assertEqual(ser.compare_runs(baseline, candidate)["decision"], "HOLD")
         override = {"min_mean_score_delta": 0.05}
         self.assertEqual(ser.compare_runs(baseline, candidate, policy_overrides=override)["decision"], "PROMOTE")
@@ -950,11 +1156,11 @@ class SkillEvalRunnerTests(unittest.TestCase):
 
     def test_compare_matches_panel_members_and_score_modes_not_order(self) -> None:
         suite = self._mini_suite()
-        sub = ser.make_submission_template(suite, "base")
+        sub = self._template(suite, "base")
         entry = sub["entries"][0]
         card = entry.pop("critic_scorecard")
         entry["critic_scorecards"] = [dict(card, judge="a"), dict(card, judge="b")]
-        baseline = ser.grade_submission(suite, sub)
+        baseline = self._grade(suite, sub)
         high = {"criteria_scores": {"correctness": 10, "robustness": 10}}
         for change in ("reorder", "drop", "replace", "overall"):
             with self.subTest(change=change):
@@ -966,7 +1172,7 @@ class SkillEvalRunnerTests(unittest.TestCase):
                 elif change == "overall":
                     panel[1] = {"judge": "a", "overall_score": 10}
                 entry["critic_scorecards"] = panel
-                result = ser.compare_runs(baseline, ser.grade_submission(suite, sub))
+                result = ser.compare_runs(baseline, self._grade(suite, sub))
                 self.assertEqual(result["decision"], "PROMOTE" if change == "reorder" else "REJECT")
 
     def test_wilson_ci_bounds(self) -> None:
@@ -1067,8 +1273,8 @@ class SkillEvalRunnerTests(unittest.TestCase):
                 ],
             }
 
-            base_run = ser.grade_submission(suite, base_sub)
-            cand_run = ser.grade_submission(suite, cand_sub)
+            base_run = self._grade(suite, base_sub)
+            cand_run = self._grade(suite, cand_sub)
 
             self.assertEqual(base_run["metrics"]["pass_rate"], 0.5)
             self.assertEqual(base_run["metrics"]["blocker_count"], 2)  # 1 gate + 1 critic
@@ -1087,7 +1293,7 @@ class SkillEvalRunnerTests(unittest.TestCase):
             cand_tiny_sub = json.loads(json.dumps(cand_sub))
             cand_tiny_sub["variant"] = "candidate_micro"
             cand_tiny_sub["entries"][1]["critic_scorecard"]["criteria_scores"]["grounding"] = 9.0
-            cand_tiny_run = ser.grade_submission(suite, cand_tiny_sub)
+            cand_tiny_run = self._grade(suite, cand_tiny_sub)
             cmp_hold = ser.compare_runs(cand_run, cand_tiny_run)
             self.assertEqual(cmp_hold["decision"], "HOLD")
 
@@ -1095,7 +1301,7 @@ class SkillEvalRunnerTests(unittest.TestCase):
             cand_reg_sub = json.loads(json.dumps(cand_sub))
             cand_reg_sub["variant"] = "candidate_regressed"
             cand_reg_sub["entries"][0]["critic_scorecard"]["blocking_issues"] = ["New race condition"]
-            cand_reg_run = ser.grade_submission(suite, cand_reg_sub)
+            cand_reg_run = self._grade(suite, cand_reg_sub)
             cmp_reject = ser.compare_runs(cand_run, cand_reg_run)
             self.assertEqual(cmp_reject["decision"], "REJECT")
 
@@ -1154,7 +1360,7 @@ class SkillEvalRunnerTests(unittest.TestCase):
                     },
                 ],
             }
-            base_run = ser.grade_submission(suite, base_sub)
+            base_run = self._grade(suite, base_sub)
             self.assertAlmostEqual(base_run["task_summary"]["task_code"]["mean_score"], 8.5, places=4)
 
             # Hidden single-task regression (-0.7 on task_research) even though overall mean rises (+0.35)!
@@ -1166,7 +1372,7 @@ class SkillEvalRunnerTests(unittest.TestCase):
                 "critic_scorecard": {"judge": "j1", "criteria_scores": {"correctness": 9.9, "robustness": 9.9}, "blocking_issues": [], "nits": []},
             }
             hidden_reg_sub["entries"][1]["critic_scorecard"]["criteria_scores"]["grounding"] = 8.3
-            hidden_reg_run = ser.grade_submission(suite, hidden_reg_sub)
+            hidden_reg_run = self._grade(suite, hidden_reg_sub)
             cmp_hidden = ser.compare_runs(base_run, hidden_reg_run)
             self.assertEqual(cmp_hidden["decision"], "REJECT")
 
@@ -1174,7 +1380,7 @@ class SkillEvalRunnerTests(unittest.TestCase):
             cherry_sub = json.loads(json.dumps(base_sub))
             cherry_sub["variant"] = "cherry_picked"
             cherry_sub["entries"] = [cherry_sub["entries"][0]]
-            cherry_run = ser.grade_submission(suite, cherry_sub)
+            cherry_run = self._grade(suite, cherry_sub)
             cmp_cherry = ser.compare_runs(base_run, cherry_run)
             self.assertEqual(cmp_cherry["decision"], "REJECT")
 

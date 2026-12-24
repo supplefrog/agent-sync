@@ -12,6 +12,7 @@ Pure Python stdlib + sibling verify_gate.py.
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -25,10 +26,11 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import verify_gate  # noqa: E402
+import review_evidence as evidence  # noqa: E402
 
 SUITE_SCHEMA = "eval-suite/v1"
 SUBMISSION_SCHEMA = "eval-submission/v1"
-RUN_SCHEMA = "eval-run/v1"
+RUN_SCHEMA = "eval-run/v2"
 COMPARISON_SCHEMA = "eval-comparison/v1"
 
 WILSON_Z_95 = 1.959963984540054
@@ -49,8 +51,7 @@ DEFAULT_SCORING: dict[str, Any] = {
 }
 
 
-class EvalError(ValueError):
-    """Raised on malformed suite, submission, or comparison inputs."""
+EvalError = evidence.EvidenceError
 
 
 # ---------------------------------------------------------------------------
@@ -108,7 +109,7 @@ def load_suite(suite_path: Path | str) -> dict[str, Any]:
     if not path.is_file():
         raise EvalError(f"Eval suite not found: {path}")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = evidence.load_json(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise EvalError(f"Invalid JSON in suite {path}: {exc}") from exc
     validate_suite(data, suite_dir=path.parent)
@@ -129,6 +130,8 @@ def validate_suite(suite: dict[str, Any], *, suite_dir: Path | None = None) -> N
         raise EvalError("Suite must contain a non-empty 'tasks' list")
 
     scoring = _merge_scoring_config(suite)
+    if not isinstance(scoring.get("require_critic", False), bool):
+        raise EvalError("scoring.require_critic must be a boolean")
     if not isinstance(scoring.get("require_full_coverage", False), bool):
         raise EvalError("scoring.require_full_coverage must be a boolean")
     if scoring["scale_min"] >= scoring["scale_max"]:
@@ -290,6 +293,40 @@ def _trial_passed(trial: dict[str, Any], scoring: dict[str, Any]) -> bool:
     )
 
 
+def _manifest(suite, suite_dir):
+    task_map = {task["id"]: task for task in suite["tasks"]}
+    scoring = _merge_scoring_config(suite)
+    # Snapshot all contracts before running commands. Hash exactly what we execute.
+    contracts = {tid: _resolve_task_contract(task, suite_dir) for tid, task in task_map.items()}
+    manifest = {
+        "suite": suite,
+        "scoring": scoring,
+        "external_contracts": {tid: gc for tid, (gc, path) in contracts.items() if path is not None},
+    }
+    suite_digest = hashlib.sha256(_canonical_json(manifest).encode("utf-8")).hexdigest()
+    return contracts, suite_digest, manifest
+
+
+def _binding(suite_digest, variables):
+    payload = [suite_digest, {k: v for k, v in variables.items() if k not in verify_gate.BUILTIN_VARS}]
+    return hashlib.sha256(_canonical_json(payload).encode()).hexdigest()
+
+
+def _review_result(receipt, tid, trial_id, digest, binding, rubric, scoring, required, seen):
+    cards = []
+    if receipt is not None or required or digest is not None:
+        cards = evidence.read_panel(receipt, tid, trial_id, digest, binding, seen)
+    scores = [_score_single_critic_card(c, rubric, scoring, trial_id, require_criteria=required) for c in cards]
+    return {
+        "critic_panel": [{"judge": c["judge"], "mode": "criteria" if c.get("criteria_scores") is not None
+                          else "overall"} for c in cards],
+        "critic_status": "scored" if scores else "not_provided",
+        "score": _round_score(math.fsum(s for s, _, _ in scores) / len(scores), scoring) if scores else None,
+        "critic_blocker_count": sum(b for _, b, _ in scores),
+        "nit_count": sum(n for _, _, n in scores),
+    }
+
+
 def grade_submission(
     suite: dict[str, Any],
     submission: dict[str, Any],
@@ -297,12 +334,14 @@ def grade_submission(
     variant: str | None = None,
     suite_path: Path | str | None = None,
     submission_path: Path | str | None = None,
+    reviews: dict[str, Any] | None = None,
     require_critic: bool = False,
     require_full_coverage: bool = False,
 ) -> dict[str, Any]:
     """Grade all trials in a submission against the suite's gates and blind rubrics."""
     suite_dir = Path(suite_path).resolve().parent if suite_path else None
     sub_dir = Path(submission_path).resolve().parent if submission_path else Path.cwd()
+    suite, submission, reviews = deepcopy((suite, submission, reviews))
     validate_suite(suite, suite_dir=suite_dir)
 
     if not isinstance(submission, dict):
@@ -348,6 +387,8 @@ def grade_submission(
             raise EvalError(f"Submission entry #{idx} must be an object")
         if "critic_scorecard" in entry and "critic_scorecards" in entry:
             raise EvalError(f"Submission entry #{idx} cannot supply both critic_scorecard and critic_scorecards")
+        if "critic_scorecard" in entry or "critic_scorecards" in entry:
+            raise EvalError("Inline critic scorecards are not independent; supply coordinator --reviews")
         tid = entry.get("task_id")
         if not isinstance(tid, str) or tid not in task_map:
             raise EvalError(f"Submission entry #{idx} references unknown task_id {tid!r}")
@@ -372,14 +413,33 @@ def grade_submission(
     if missing and (require_full_coverage or scoring.get("require_full_coverage")):
         raise EvalError(f"Submission missing required suite tasks: {missing}")
 
-    # Snapshot all contracts before running commands. Hash exactly what we execute.
-    contracts = {tid: _resolve_task_contract(task, suite_dir) for tid, task in task_map.items()}
-    manifest = {
-        "suite": suite,
-        "scoring": scoring,
-        "external_contracts": {tid: gc for tid, (gc, path) in contracts.items() if path is not None},
-    }
-    suite_digest = hashlib.sha256(_canonical_json(manifest).encode("utf-8")).hexdigest()
+    if reviews is None:
+        reviews = {}
+    elif not reviews:
+        raise EvalError("Empty review export")
+    if not isinstance(reviews, dict) or reviews.keys() - trial_ids:
+        raise EvalError("Review records must be keyed by submission trial ID")
+    if (require_critic or reviews or scoring.get("require_critic")) and reviews.keys() != trial_ids:
+        raise EvalError("Independent review required for every trial")
+    require_critic = require_critic or bool(scoring.get("require_critic"))
+    seen: set[str] = set()
+    contracts, suite_digest, manifest = _manifest(suite, suite_dir)
+    snapshots = {}
+    results = {}
+    for tid, trial_id, entry, overrides in trials:
+        digest = None
+        variables = {}
+        if reviews:
+            if not isinstance(entry.get("base_dir"), str) or not entry["base_dir"].strip():
+                raise EvalError("Reviewed trial needs an artifact directory")
+            root = sub_dir / entry["base_dir"]
+            digest = evidence.snapshot(root)
+            snapshots[trial_id] = (root, digest)
+            gc, cpath = contracts[tid]
+            variables = verify_gate.resolve_variables(gc, str(root.resolve()), cpath, overrides)
+        results[trial_id] = _review_result(reviews.get(trial_id), tid, trial_id, digest, _binding(suite_digest, variables),
+                                           task_map[tid]["rubric"], scoring, require_critic, seen)
+
     graded_trials: list[dict[str, Any]] = []
     for tid, trial_id, entry, var_overrides in trials:
         task = task_map[tid]
@@ -423,59 +483,33 @@ def grade_submission(
         gate_blockers = int(gate_verdict["summary"]["blocking_failures"])
         gate_warnings = int(gate_verdict["summary"]["warnings"])
 
-        # 2. Aggregate fresh-context blind critic scorecards (if provided)
-        cards: list[dict[str, Any]] = []
-        if "critic_scorecards" in entry and entry["critic_scorecards"] is not None:
-            if not isinstance(entry["critic_scorecards"], list):
-                raise EvalError(f"Trial {trial_id!r}: 'critic_scorecards' must be a list")
-            cards = entry["critic_scorecards"]
-        elif "critic_scorecard" in entry and entry["critic_scorecard"] is not None:
-            cards = [entry["critic_scorecard"]]
-
-        if require_critic and not cards:
-            raise EvalError(f"Trial {trial_id!r}: critic scorecard required (--require-critic)")
-
-        critic_score: float | None = None
-        critic_blockers = 0
-        nit_count = 0
-        critic_status = "not_provided"
-        if cards:
-            scores: list[float] = []
-            for card in cards:
-                sc, bcnt, ncnt = _score_single_critic_card(
-                    card, task["rubric"], scoring, tid, require_criteria=require_critic
-                )
-                scores.append(sc)
-                critic_blockers += bcnt
-                nit_count += ncnt
-            critic_score = _round_score(math.fsum(scores) / len(scores), scoring)
-            critic_status = "scored"
-
+        digest = snapshots[trial_id][1] if reviews else None
+        receipt = reviews.get(trial_id)
+        result = results[trial_id]
         trial_rec = {
             "trial_id": trial_id,
             "task_id": tid,
             "domain": task["domain"],
             "vars": {k: v for k, v in variables.items() if k not in verify_gate.BUILTIN_VARS},
-            "critic_panel": [
-                {"judge": str(card.get("judge", "")),
-                 "mode": "criteria" if card.get("criteria_scores") is not None else "overall"}
-                for card in cards
-            ],
+            "artifact_sha256": digest,
+            "review": receipt,
+            **result,
             "gate_passed": gate_passed,
             "gate_blocker_count": gate_blockers,
             "gate_warning_count": gate_warnings,
-            "critic_status": critic_status,
-            "score": critic_score,
-            "critic_blocker_count": critic_blockers,
-            "blocker_count": gate_blockers + critic_blockers,
-            "nit_count": nit_count,
+            "blocker_count": gate_blockers + result["critic_blocker_count"],
             "gate_verdict": gate_verdict,
         }
         trial_rec["passed"] = _trial_passed(trial_rec, scoring)
         graded_trials.append(trial_rec)
 
+    for root, digest in snapshots.values():
+        if evidence.snapshot(root) != digest:
+            raise EvalError("Reviewed artifacts changed during grading; freeze the outputs and re-review")
     return {
         "schema": RUN_SCHEMA,
+        "require_critic": require_critic,
+        "manifest": manifest,
         "suite_id": suite["suite_id"],
         "suite_digest": suite_digest,
         "suite_task_ids": list(task_map),
@@ -543,6 +577,17 @@ def _trial_coverage(
     if (not isinstance(task_ids, list) or not all(isinstance(t, str) and t for t in task_ids)
             or len(set(task_ids)) != len(task_ids)):
         raise EvalError(f"{label} requires a valid suite task list; regrade this run")
+    seen: set[str] = set()
+    manifest = run.get("manifest")
+    if (not isinstance(manifest, dict)
+            or hashlib.sha256(_canonical_json(manifest).encode()).hexdigest() != run["suite_digest"]):
+        raise EvalError(f"{label} review manifest does not match suite_digest")
+    suite = manifest["suite"]
+    rubrics = {task["id"]: task["rubric"] for task in suite["tasks"]}
+    if (list(rubrics) != task_ids or run["suite_id"] != suite["suite_id"]
+            or type(run.get("require_critic")) is not bool
+            or (manifest["scoring"].get("require_critic") and not run["require_critic"])):
+        raise EvalError(f"{label} missing trial grading rules")
     for trial in trials:
         if not isinstance(trial, dict) or not all(
             isinstance(trial.get(k), str) and trial[k].strip() for k in ("task_id", "trial_id", "domain")
@@ -585,6 +630,11 @@ def _trial_coverage(
             or trial.get("passed") is not _trial_passed(trial, run["scoring"])
         ):
             raise EvalError(f"{label} inconsistent trial {trial_id!r}")
+        result = _review_result(trial.get("review"), tid, trial_id, trial.get("artifact_sha256"),
+                                _binding(run["suite_digest"], variables), rubrics[tid], run["scoring"],
+                                run["require_critic"], seen)
+        if any(trial.get(k) != v for k, v in result.items()):
+            raise EvalError(f"{label} trial {trial_id!r} inconsistent with independent review")
         coverage[trial_id] = (tid, variables, sorted((c["judge"], c["mode"]) for c in panel))
 
     for key, expected in _aggregate_trials(trials, task_ids).items():
@@ -599,7 +649,7 @@ def compare_runs(
     *,
     policy_overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compare baseline and candidate eval-run/v1 records with deterministic decision."""
+    """Compare baseline and candidate eval-run/v2 records with deterministic decision."""
     for label, run in (("baseline", baseline), ("candidate", candidate)):
         if not isinstance(run, dict) or run.get("schema") != RUN_SCHEMA:
             raise EvalError(f"{label} is not a valid {RUN_SCHEMA} artifact")
@@ -714,6 +764,19 @@ def compare_runs(
 
     # Deterministic REJECT / PROMOTE / HOLD decision
     reject_reasons: list[str] = []
+    def reviewers(run):
+        return {job["childThreadId"].casefold() for trial in run["trials"]
+                for job in (trial["review"] or {}).get("completions", [])}
+
+    if baseline != candidate and reviewers(baseline) & reviewers(candidate):
+        reject_reasons.append("Reviewer thread reused across variants")
+    if candidate["metrics"]["critic_blocker_count"]:
+        reject_reasons.append("Candidate has unresolved review blockers")
+    if baseline["require_critic"] != candidate["require_critic"]:
+        reject_reasons.append("Mismatched review requirements")
+    if any(_canonical_json(r["scoring"]) != _canonical_json(r["manifest"]["scoring"])
+           for r in (baseline, candidate)):
+        reject_reasons.append("Scoring rules changed after review")
     if baseline["suite_digest"] != candidate["suite_digest"] or baseline["suite_task_ids"] != candidate["suite_task_ids"]:
         reject_reasons.append("Mismatched suite_digest or task manifest; grade against the same suite and gates")
     if _canonical_json(baseline["scoring"]) != _canonical_json(candidate["scoring"]):
@@ -783,11 +846,14 @@ def compare_runs(
                 promote_reasons.append(
                     f"Eliminated all blocking failures ({bm['blocker_count']} -> 0)"
                 )
-            if mean_score_delta is not None and mean_score_delta >= min_score_delta:
+            if mean_score_delta is not None and mean_score_delta > 0 and mean_score_delta >= min_score_delta:
                 promote_reasons.append(
                     f"Mean score gain ({mean_score_delta:+.4f}) meets/exceeds promotion bar (>= +{min_score_delta})"
                 )
 
+        if promote_reasons and any(not t["critic_panel"] for t in candidate["trials"]):
+            hold_reasons.append("Independent review required for promotion")
+            promote_reasons.clear()
         if promote_reasons:
             decision = "PROMOTE"
             reasons = promote_reasons
@@ -846,12 +912,6 @@ def make_submission_template(suite: dict[str, Any], variant: str) -> dict[str, A
                 "trial_id": f"{task['id']}#t1",
                 "base_dir": f"./outputs/{variant}/{task['id']}",
                 "vars": {},
-                "critic_scorecard": {
-                    "judge": "fresh-blind-xhigh",
-                    "criteria_scores": {c["id"]: 0.0 for c in task["rubric"]},
-                    "blocking_issues": [],
-                    "nits": [],
-                },
             }
         )
     return {
@@ -873,6 +933,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
+    p_snapshot = sub.add_parser("snapshot", help="Fingerprint a frozen deliverable directory")
+    p_snapshot.add_argument("base_dir", type=Path)
+    p_snapshot.add_argument("--suite", type=Path)
+    p_snapshot.add_argument("--task-id")
+    p_snapshot.add_argument("--vars", default="{}", help="Trial variable overrides as a JSON object")
     p_val = sub.add_parser("validate-suite", help="Validate an eval-suite/v1 file and its gate contracts")
     p_val.add_argument("suite", help="Path to eval suite JSON")
 
@@ -885,14 +950,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_grade.add_argument("suite", help="Path to eval suite JSON")
     p_grade.add_argument("--submission", required=True, help="Path to eval-submission/v1 JSON")
     p_grade.add_argument("--variant", help="Override variant name")
+    p_grade.add_argument("--reviews", type=Path, help="Coordinator-owned T3 review records by trial ID")
     p_grade.add_argument("--require-critic", action="store_true", help="Require complete criterion scores for every critic card and trial")
     p_grade.add_argument("--require-full-coverage", action="store_true",
                          help="Require all suite tasks (also configurable via scoring.require_full_coverage)")
-    p_grade.add_argument("--out", help="Write eval-run/v1 JSON to file")
+    p_grade.add_argument("--out", help="Write eval-run/v2 JSON to file")
 
-    p_cmp = sub.add_parser("compare", help="Compare baseline vs candidate eval-run/v1 records")
-    p_cmp.add_argument("baseline_run", help="Path to baseline eval-run/v1 JSON")
-    p_cmp.add_argument("candidate_run", help="Path to candidate eval-run/v1 JSON")
+    p_cmp = sub.add_parser("compare", help="Compare baseline vs candidate eval-run/v2 records")
+    p_cmp.add_argument("baseline_run", help="Path to baseline eval-run/v2 JSON")
+    p_cmp.add_argument("candidate_run", help="Path to candidate eval-run/v2 JSON")
     p_cmp.add_argument("--min-score-delta", type=float, help="Override promotion min_mean_score_delta")
     p_cmp.add_argument("--out", help="Write comparison JSON to file")
     p_cmp.add_argument("--fail-on-reject", action="store_true", help="Exit 1 if decision is REJECT")
@@ -914,6 +980,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
     try:
+        if args.cmd == "snapshot":
+            digest = evidence.snapshot(args.base_dir)
+            if args.suite:
+                suite = load_suite(args.suite)
+                contracts, suite_digest, _ = _manifest(suite, args.suite.resolve().parent)
+                if args.task_id not in contracts:
+                    raise EvalError("Specify a valid --task-id")
+                gc, cpath = contracts[args.task_id]
+                raw = evidence.load_json(args.vars)
+                if not isinstance(raw, dict) or raw.keys() & verify_gate.BUILTIN_VARS:
+                    raise EvalError("Invalid --vars")
+                variables = verify_gate.resolve_variables(gc, str(args.base_dir.resolve()), cpath,
+                                                          {k: str(v) for k, v in raw.items()})
+                _write_or_print(dict(artifact_sha256=digest, contract_sha256=_binding(suite_digest, variables)), None)
+            else:
+                print(digest)
+            return 0
         if args.cmd == "validate-suite":
             suite = load_suite(args.suite)
             _write_or_print(
@@ -935,27 +1018,33 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "grade":
             suite = load_suite(args.suite)
+            reviews = None
+            if args.reviews:
+                reviews = evidence.load_json(args.reviews.read_text(encoding="utf-8"))
+                if not reviews:
+                    raise EvalError("Empty review export")
             sub_path = Path(args.submission)
             if not sub_path.is_file():
                 raise EvalError(f"Submission file not found: {sub_path}")
-            submission = json.loads(sub_path.read_text(encoding="utf-8"))
+            submission = evidence.load_json(sub_path.read_text(encoding="utf-8"))
             run = grade_submission(
                 suite,
                 submission,
                 variant=args.variant,
                 suite_path=args.suite,
                 submission_path=sub_path,
+                reviews=reviews,
                 require_critic=args.require_critic,
                 require_full_coverage=args.require_full_coverage,
             )
             if run["metrics"]["missing_task_ids"]:
                 print(f"Partial run; cannot promote. Missing tasks: {run['metrics']['missing_task_ids']}", file=sys.stderr)
             _write_or_print(run, args.out)
-            return 0
+            return int(bool(reviews) and run["metrics"]["passed_trials"] != len(run["trials"]))
 
         if args.cmd == "compare":
-            base = json.loads(Path(args.baseline_run).read_text(encoding="utf-8"))
-            cand = json.loads(Path(args.candidate_run).read_text(encoding="utf-8"))
+            base = evidence.load_json(Path(args.baseline_run).read_text(encoding="utf-8"))
+            cand = evidence.load_json(Path(args.candidate_run).read_text(encoding="utf-8"))
             overrides = {}
             if args.min_score_delta is not None:
                 overrides["min_mean_score_delta"] = args.min_score_delta
