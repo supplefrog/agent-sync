@@ -680,15 +680,14 @@ class SkillEvalRunnerTests(unittest.TestCase):
             if not cards:
                 continue
             jobs = []
-            reviews[tid] = {"authors": ["builder"], "completions": jobs}
+            reviews[tid] = {"authors": [str(uuid4())], "completions": jobs}
             for i, card in enumerate(cards):
                 thread = "thread:delegated-task:" + str(uuid4())
                 run = "run:thread:" + quote(thread, safe="") + ":ordinal:1"
                 card.setdefault("blocking_issues", [])
                 card.setdefault("judge", f"seat-{i}")
                 gc, cpath = contracts[entry["task_id"]]
-                variables = vg.resolve_variables(gc, entry["base_dir"], cpath,
-                                                 {k: str(v) for k, v in entry.get("vars", {}).items()})
+                variables = ser.workspace.logical_vars(gc, {k: str(v) for k, v in entry.get("vars", {}).items()})
                 card.update(task_id=entry["task_id"], trial_id=tid, contract_sha256=ser._binding(suite_digest, variables),
                             artifact_sha256=ser.evidence.snapshot(Path(entry["base_dir"])))
                 jobs.append(dict(childThreadId=thread, childRunId=run, latestTerminalRunId=run,
@@ -700,16 +699,19 @@ class SkillEvalRunnerTests(unittest.TestCase):
         sub, reviews = self._records(suite, sub, options.get("suite_path"))
         return ser.grade_submission(suite, sub, reviews=reviews, **options)
 
-    def _passing_review(self):
-        suite = self._mini_suite()
+    def _ready(self, suite, score=9):
         sub = self._template(suite, "candidate")
         for e in sub["entries"]:
             root = Path(e["base_dir"])
             (root / "cli.py").write_text("print(1)")
             (root / "report.md").write_text("https://example.org")
             scores = e["critic_scorecard"]["criteria_scores"]
-            scores.update(dict.fromkeys(scores, 9))
-        return suite, *self._records(suite, sub)
+            scores.update(dict.fromkeys(scores, score))
+        return sub
+
+    def _passing_review(self):
+        suite = self._mini_suite()
+        return suite, *self._records(suite, self._ready(suite))
 
     def test_independent_or_reject_before_gates(self):
         suite, sub, reviews = self._passing_review()
@@ -854,6 +856,225 @@ class SkillEvalRunnerTests(unittest.TestCase):
         sub["entries"][0]["critic_scorecard"] = {"judge": "builder", "overall_score": 10}
         with self.assertRaisesRegex(ser.EvalError, "Inline"):
             ser.grade_submission(suite, sub, reviews=reviews)
+
+    def test_no_promotion_from_noise_unmet_bar_or_identical_outputs(self):
+        suite = self._mini_suite()
+
+        def run(score, rev, fail=False):
+            sub = self._template(suite, "base") if fail else self._ready(suite)
+            for entry in sub["entries"]:
+                scores = entry["critic_scorecard"]["criteria_scores"]
+                scores.update(dict.fromkeys(scores, score))
+                Path(entry["base_dir"], "revision.txt").write_text(rev)
+            return self._grade(suite, sub)
+        for before, after, decision in ((9, 8.99, "HOLD"), (7.95, 8.05, "HOLD"), (8.05, 7.95, "HOLD"),
+                                        (5, 7, "HOLD"), (9, 8.6, "REJECT"), (8, 9, "PROMOTE")):
+            with self.subTest(before=before, after=after):
+                result = ser.compare_runs(run(before, "A"), run(after, "B"))
+                self.assertEqual(result["decision"], decision)
+        for low, high in ((8, 9), (9, 7), (10, 0)):
+            result = ser.compare_runs(run(low, "A"), run(high, "A"))
+            self.assertEqual(result["decision"], "HOLD")
+            self.assertEqual(result["delta_vs_baseline"]["attributable_score_delta"], 0)
+        self.assertEqual(ser.compare_runs(run(3, "A", True), run(4, "B", True))["decision"], "HOLD")
+
+    def test_rejects_failure_swaps_but_holds_partial_repairs(self):
+        suite = self._mini_suite()
+        suite["tasks"][0]["gate_contract"].update(fail_fast=True, gates=[
+            dict(id=k, type="file_nonempty", path=k) for k in ("A", "B")])
+
+        def run(files, defects, score):
+            sub = self._ready(suite, score)
+            entry = sub["entries"][0]
+            for filename in files:
+                Path(entry["base_dir"], filename).write_text("ok")
+            entry["critic_scorecard"]["blocking_issues"] = [
+                dict(id=k, spec_ref="No lost rows", evidence="Missing row "+k) for k in defects]
+            return self._grade(suite, sub)
+        old = run("A", "123", 5)
+        self.assertEqual(len(old["trials"][0]["gate_verdict"]["results"]), 2)
+        for files, defects, decision in (("B", "1", "REJECT"), ("AB", "4", "REJECT"),
+                                         ("AB", "1", "HOLD"), ("A", "", "HOLD"), ("AB", "", "PROMOTE")):
+            with self.subTest(files=files, defects=defects):
+                self.assertEqual(ser.compare_runs(old, run(files, defects, 9))["decision"], decision)
+
+    def test_no_cross_arm_or_other_trial_author_on_either_panel(self):
+        suite = self._mini_suite()
+        x, y = self._ready(suite, 8), self._ready(suite, 9)
+        for entry in y["entries"]:
+            Path(entry["base_dir"], "revision").write_text("new")
+        for role in ("base", "candidate", "neither", "other trial"):
+            a, left = self._records(suite, x)
+            b, right = self._records(suite, y)
+            base_judge = left["task_code#t1"]["completions"][0]["childThreadId"]
+            cand_judge = right["task_code#t1"]["completions"][0]["childThreadId"]
+            if role == "base":
+                left["task_code#t1"]["authors"].append(cand_judge)
+            elif role == "candidate":
+                right["task_research#t1"]["authors"].append(base_judge)
+            elif role == "other trial":
+                right["task_research#t1"]["authors"].append(cand_judge)
+                with self.assertRaisesRegex(ser.EvalError, "authored"):
+                    ser.grade_submission(suite, b, reviews=right)
+                continue
+            run_a = ser.grade_submission(suite, a, reviews=left)
+            run_b = ser.grade_submission(suite, b, reviews=right)
+            result = ser.compare_runs(run_a, run_b)
+            self.assertEqual(result["decision"], "PROMOTE" if role == "neither" else "REJECT")
+
+    def test_blind_paired_review_or_unrelated_fresh_panels(self):
+        suite = self._mini_suite()
+        base, cand = self._ready(suite, 8), self._ready(suite, 9)
+        for entry in cand["entries"]:
+            Path(entry["base_dir"], "revision").write_text("new")
+        a, left = self._records(suite, base)
+        b, right = self._records(suite, cand)
+        for tid, row in left.items():
+            old, new = row["completions"][0], right[tid]["completions"][0]
+            summary = dict(K=json.loads(old["summary"]), L=json.loads(new["summary"]))
+            old["summary"] = "```json\n" + json.dumps(summary) + "\n```"
+            row["authors"] += right[tid]["authors"]
+            row["arm"] = "K"
+            right[tid] = dict(json.loads(json.dumps(row)), arm="L")
+        x = ser.grade_submission(suite, a, reviews=left)
+        y = ser.grade_submission(suite, b, reviews=right)
+        self.assertEqual(ser.compare_runs(x, y)["decision"], "PROMOTE")
+        self.assertEqual(ser.compare_runs(y, x)["decision"], "REJECT")
+        for change in ("self", "same_side", "mixed"):
+            bad = json.loads(json.dumps(right))
+            r = bad["task_code#t1"]
+            if change == "self":
+                r["authors"].append(r["completions"][0]["childThreadId"])
+            elif change == "same_side":
+                r["arm"] = "K"
+            else:
+                r["completions"][0]["summary"] += " "
+                different = ser.grade_submission(suite, b, reviews=bad)
+                self.assertEqual(ser.compare_runs(x, different)["decision"], "REJECT")
+                continue
+            with self.subTest(change=change), self.assertRaises(ser.EvalError):
+                ser.grade_submission(suite, b, reviews=bad)
+
+    def test_checker_inputs_pinned_and_paths_portable(self):
+        for external in (False, True):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(external=external):
+                root = Path(tmp)
+                suite = self._mini_suite()
+                task = suite["tasks"][0]
+                tools = root / "helpers" if external else root
+                tools.mkdir(exist_ok=True)
+                path = root / "suite.json"
+                checker = tools / "check.py"
+                checker.write_text("import sys;assert open(sys.argv[1]).read()=='print(1)'")
+                gc = dict(inputs=["check.py"], vars={"src": "${base_dir}/cli.py"}, gates=[
+                    dict(id="check", type="command_pass", command=["${python}", "${contract_dir}/check.py", "${src}"])])
+                if external:
+                    (tools / "gate.json").write_text(json.dumps(gc))
+                    task["gate_contract"] = "helpers/gate.json"
+                else:
+                    task["gate_contract"] = gc
+                sub, receipts = self._records(suite, self._ready(suite), path)
+
+                def grade():
+                    return ser.grade_submission(suite, sub, reviews=receipts, suite_path=path)
+                run = grade()
+                self.assertEqual(run["metrics"]["passed_trials"], 2)
+                gates_only = ser.grade_submission(suite, sub, suite_path=path)
+                self.assertEqual(gates_only["metrics"]["passed_trials"], 2)
+                self.assertEqual(run["trials"][0]["vars"]["src"], "${base_dir}/cli.py")
+                relocated = root / "neutral"
+                import shutil
+                shutil.copytree(sub["entries"][0]["base_dir"], relocated)
+                sub["entries"][0]["base_dir"] = str(relocated)
+                self.assertEqual(grade()["metrics"]["passed_trials"], 2)
+                checker.write_text("pass")
+                with self.assertRaisesRegex(ser.EvalError, "contract"):
+                    grade()
+                del gc["inputs"]
+                task["gate_contract"] = gc
+                with self.assertRaisesRegex(ser.EvalError, "Undeclared"):
+                    grade()
+
+    def test_interrupted_gate_is_not_a_comparison(self):
+        suite = self._mini_suite()
+        suite["tasks"][0]["gate_contract"] = dict(gates=[
+            dict(id="unit", type="command_pass", command=["${python}", "run.py"], timeout_s=1)])
+        def run(code):
+            sub = self._ready(suite)
+            Path(sub["entries"][0]["base_dir"], "run.py").write_text(code)
+            return self._grade(suite, sub)
+        ok = run("print(42)")
+        timeout = run("import time; time.sleep(4)")
+        self.assertEqual(timeout["metrics"]["passed_trials"], 1)
+        for a, b in ((ok, timeout), (timeout, ok)):
+            self.assertEqual(ser.compare_runs(a, b)["decision"], "HOLD")
+
+    def test_gate_writes_only_to_copy(self):
+        suite = self._mini_suite()
+        suite["tasks"][0]["gate_contract"] = dict(gates=[
+            dict(id="unit", type="command_pass", command=["${python}", "-m", "unittest"], stderr_regex="Ran 1 test")])
+        sub = self._ready(suite)
+        root = Path(sub["entries"][0]["base_dir"])
+        (root / "test_one.py").write_text("import unittest\nfrom pathlib import Path\nclass T(unittest.TestCase):\n"
+                                         "    def test_write(self): Path('scratch').write_text('log')\n")
+        sub, records = self._records(suite, sub)
+        for _ in range(2):
+            run = ser.grade_submission(suite, sub, reviews=records)
+            self.assertEqual(run["metrics"]["passed_trials"], 2)
+            self.assertFalse((root/"scratch").exists() or (root/"__pycache__").exists())
+
+    def test_mcp_authors_are_valid_but_not_delegated_critics(self):
+        from uuid import uuid4
+        suite, sub, reviews = self._passing_review()
+        row = reviews["task_code#t1"]
+        for thread in ("mcp:" + str(uuid4()), "mcp:launch:" + "a" * 64):
+            with self.subTest(thread=thread):
+                row["authors"] = [thread]
+                graded = ser.grade_submission(suite, sub, reviews=reviews)
+                self.assertEqual(graded["metrics"]["passed_trials"], 2)
+                job = row["completions"][0]
+                row["completions"] = [dict(job, childThreadId=thread)]
+                with self.assertRaisesRegex(ser.EvalError, "authored"):
+                    ser.grade_submission(suite, sub, reviews=reviews)
+                row["authors"] = [str(uuid4())]
+                with self.assertRaisesRegex(ser.EvalError, "first-turn"):
+                    ser.grade_submission(suite, sub, reviews=reviews)
+                row["completions"] = [job]
+
+    def test_bad_id_and_unsubstantiated_blocker(self):
+        suite, sub, reviews = self._passing_review()
+        row = reviews["task_code#t1"]
+        job = row["completions"][0]
+        original = row["authors"]
+        for author in ("model-x", job["childThreadId"].replace("thread:", "node:")):
+            row["authors"] = [author]
+            with self.assertRaisesRegex(ser.EvalError, "thread ID"):
+                ser.grade_submission(suite, sub, reviews=reviews)
+        row["authors"] = original
+        for issue in ("I prefer blue", dict(id="B1", spec_ref="spec", evidence=" ")):
+            card = json.loads(job["summary"])
+            job["summary"] = json.dumps(dict(card, blocking_issues=[issue]))
+            with self.assertRaisesRegex(ser.EvalError, "evidence"):
+                ser.grade_submission(suite, sub, reviews=reviews)
+
+    def test_explicit_deterministic_only_and_failed_cli(self):
+        suite = self._mini_suite()
+        suite["scoring"]["deterministic_only"] = True
+        sub, _ = self._records(suite, self._ready(suite))
+        good = ser.grade_submission(suite, sub)
+        Path(sub["entries"][0]["base_dir"], "cli.py").unlink()
+        bad = ser.grade_submission(suite, sub)
+        self.assertEqual(ser.compare_runs(bad, good)["decision"], "PROMOTE")
+        with tempfile.TemporaryDirectory() as tmp:
+            sp, ep = Path(tmp)/"suite.json", Path(tmp)/"sub.json"
+            sp.write_text(json.dumps(suite))
+            ep.write_text(json.dumps(sub))
+            result = _run_cli("skill_eval_runner.py", "grade", str(sp), "--submission", str(ep))
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["metrics"]["passed_trials"], 1)
+        suite["scoring"]["require_zero_gate_blockers"] = False
+        with self.assertRaisesRegex(ser.EvalError, "unsupported"):
+            ser.grade_submission(suite, sub)
 
     def _mini_suite(self) -> dict:
         return {
@@ -1106,7 +1327,7 @@ class SkillEvalRunnerTests(unittest.TestCase):
     def test_suite_digest_pins_external_gates_inline_gates_and_scoring(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             suite = self._mini_suite()
-            sub = self._template(suite, "base")
+            sub = self._ready(suite)
             task = suite["tasks"][0]
             external = Path(tmp) / "gate.json"
             original = task["gate_contract"]
@@ -1119,6 +1340,7 @@ class SkillEvalRunnerTests(unittest.TestCase):
             stable = self._grade(reordered, sub, suite_path=suite_path)
             self.assertEqual(baseline["suite_digest"], stable["suite_digest"])
             sub["entries"][1]["critic_scorecard"]["criteria_scores"]["grounding"] = 10
+            Path(sub["entries"][1]["base_dir"], "report.md").write_text("https://example.org/verified")
             better = self._grade(suite, sub, suite_path=suite_path)
             self.assertEqual(ser.compare_runs(baseline, better)["decision"], "PROMOTE")
             for change in ("external", "inline", "scoring"):
@@ -1137,13 +1359,14 @@ class SkillEvalRunnerTests(unittest.TestCase):
 
     def test_compare_never_adopts_candidate_scoring_or_promotion_policy(self) -> None:
         suite = self._mini_suite()
-        sub = self._template(suite, "base")
+        sub = self._ready(suite)
         baseline = self._grade(suite, sub)
-        sub["entries"][1]["critic_scorecard"]["criteria_scores"]["grounding"] = 0.2
+        Path(sub["entries"][1]["base_dir"], "report.md").write_text("https://example.org/spec")
+        sub["entries"][1]["critic_scorecard"]["criteria_scores"]["grounding"] = 9.2
         candidate = self._grade(suite, sub)
         self.assertEqual(ser.compare_runs(baseline, candidate)["decision"], "HOLD")
         override = {"min_mean_score_delta": 0.05}
-        self.assertEqual(ser.compare_runs(baseline, candidate, policy_overrides=override)["decision"], "PROMOTE")
+        self.assertEqual(ser.compare_runs(baseline, candidate, policy_overrides=override)["decision"], "HOLD")
         for change in ("policy", "threshold"):
             changed = json.loads(json.dumps(candidate))
             if change == "policy":
@@ -1156,11 +1379,12 @@ class SkillEvalRunnerTests(unittest.TestCase):
 
     def test_compare_matches_panel_members_and_score_modes_not_order(self) -> None:
         suite = self._mini_suite()
-        sub = self._template(suite, "base")
+        sub = self._ready(suite)
         entry = sub["entries"][0]
         card = entry.pop("critic_scorecard")
         entry["critic_scorecards"] = [dict(card, judge="a"), dict(card, judge="b")]
         baseline = self._grade(suite, sub)
+        Path(entry["base_dir"], "cli.py").write_text("print(2)")
         high = {"criteria_scores": {"correctness": 10, "robustness": 10}}
         for change in ("reorder", "drop", "replace", "overall"):
             with self.subTest(change=change):
@@ -1227,7 +1451,7 @@ class SkillEvalRunnerTests(unittest.TestCase):
                         "critic_scorecard": {
                             "judge": "opus-xhigh-blind",
                             "criteria_scores": {"correctness": 7.0, "robustness": 6.5},
-                            "blocking_issues": ["Swallowed exception"],
+                            "blocking_issues": [{"id": "silent", "spec_ref": "Report errors", "evidence": "cli.py swallows exceptions"}],
                             "nits": [],
                         },
                     },
@@ -1300,7 +1524,8 @@ class SkillEvalRunnerTests(unittest.TestCase):
             # 3. REJECT: candidate vs regressed candidate with 1 new critic blocker
             cand_reg_sub = json.loads(json.dumps(cand_sub))
             cand_reg_sub["variant"] = "candidate_regressed"
-            cand_reg_sub["entries"][0]["critic_scorecard"]["blocking_issues"] = ["New race condition"]
+            cand_reg_sub["entries"][0]["critic_scorecard"]["blocking_issues"] = [
+                {"id": "race", "spec_ref": "Atomic update", "evidence": "Concurrent writes lost a row"}]
             cand_reg_run = self._grade(suite, cand_reg_sub)
             cmp_reject = ser.compare_runs(cand_run, cand_reg_run)
             self.assertEqual(cmp_reject["decision"], "REJECT")

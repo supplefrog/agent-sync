@@ -58,9 +58,24 @@ def snapshot(root: Path) -> str:
 
 
 def _id(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[!-~]+", value):
-        raise EvidenceError("Expected a nonempty thread ID without whitespace")
+    if not isinstance(value, str) or not re.fullmatch(
+        r"(?:(?:thread|mcp):[!-~]+|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})", value, re.I
+    ):
+        raise EvidenceError("Expected a thread ID, not a model, task or node ID")
     return value.casefold()
+
+
+def _scorecard(summary, arm):
+    if not isinstance(summary, str):
+        raise EvidenceError("Missing scorecard")
+    fenced = re.fullmatch(r"\s*```(?:json)?[ \t]*\r?\n(.*?)\r?\n```\s*", summary, re.S)
+    card = load_json(fenced[1] if fenced else summary)
+    if arm is not None:
+        if (arm not in ("K", "L") or not isinstance(card, dict) or set(card) != {"K", "L"}
+                or not all(isinstance(c, dict) for c in card.values())):
+            raise EvidenceError("Expected exactly two blind scorecards K and L")
+        card = card[arm]
+    return card
 
 
 def read_panel(receipt, task_id, trial_id, digest, contract, used):
@@ -86,7 +101,7 @@ def read_panel(receipt, task_id, trial_id, digest, contract, used):
                 or job.get("latestTerminalStatus") != "completed" or job.get("hasPendingChildRuns") is not False):
             raise EvidenceError("Expected a settled first-turn delegated reviewer")
         try:
-            card = load_json(job.get("summary"))
+            card = _scorecard(job.get("summary"), receipt.get("arm"))
         except (TypeError, ValueError) as exc:
             raise EvidenceError("Reviewer must return a JSON scorecard") from exc
         if (not isinstance(card, dict) or card.get("trial_id") != trial_id or card.get("task_id") != task_id
@@ -96,5 +111,45 @@ def read_panel(receipt, task_id, trial_id, digest, contract, used):
             raise EvidenceError("Review is for a different evaluation contract")
         if not isinstance(card.get("judge"), str) or not card["judge"].strip() or "blocking_issues" not in card:
             raise EvidenceError("Missing judge label or blocking verdict")
+        issues = card["blocking_issues"]
+        if not isinstance(issues, list) or any(
+            not isinstance(issue, dict) or any(not isinstance(issue.get(k), str) or not issue[k].strip()
+                                               for k in ("id", "spec_ref", "evidence")) for issue in issues
+        ):
+            raise EvidenceError("Blockers require id, spec_ref and evidence")
+        if len({issue["id"] for issue in issues}) != len(issues):
+            raise EvidenceError("Duplicate blocker ID")
         cards.append(card)
     return cards
+
+
+def _panels(run):
+    for trial in run["trials"]:
+        receipt = trial.get("review") or {}
+        for job in receipt.get("completions", []):
+            yield _id(job["childThreadId"]), (trial["trial_id"], receipt.get("arm"), job["summary"],
+                                              sorted(_id(a) for a in receipt["authors"]))
+
+
+def authors(receipts):
+    return {_id(author) for row in receipts if isinstance(row, dict) and isinstance(row.get("authors"), list)
+            for author in row["authors"]}
+
+
+def pairing_error(left, right):
+    if left == right:
+        return None
+    a, b = dict(_panels(left)), dict(_panels(right))
+    contributors = authors(t.get("review") for run in (left, right) for t in run["trials"])
+    if contributors.intersection(a) or contributors.intersection(b):
+        return "A reviewer contributed to a compared variant"
+    for key in a.keys() | b.keys():
+        tid, arm, summary, team = a.get(key, b.get(key))
+        if arm is None:
+            if key in a and key in b:
+                return "Solo reviewer thread reused across variants"
+            continue
+        # Both arms must come from one exact completion for this trial and author union.
+        if key not in a or b.get(key) != (tid, "L" if arm == "K" else "K", summary, team):
+            return "Unmatched blind pair: require opposite arms, one completion and both author lists"
+    return None

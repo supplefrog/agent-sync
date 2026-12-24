@@ -27,10 +27,11 @@ if str(_SCRIPT_DIR) not in sys.path:
 
 import verify_gate  # noqa: E402
 import review_evidence as evidence  # noqa: E402
+import evaluation_workspace as workspace  # noqa: E402
 
 SUITE_SCHEMA = "eval-suite/v1"
 SUBMISSION_SCHEMA = "eval-submission/v1"
-RUN_SCHEMA = "eval-run/v2"
+RUN_SCHEMA = "eval-run/v3"
 COMPARISON_SCHEMA = "eval-comparison/v1"
 
 WILSON_Z_95 = 1.959963984540054
@@ -130,10 +131,24 @@ def validate_suite(suite: dict[str, Any], *, suite_dir: Path | None = None) -> N
         raise EvalError("Suite must contain a non-empty 'tasks' list")
 
     scoring = _merge_scoring_config(suite)
+    if (not isinstance(scoring.get("deterministic_only", False), bool)
+            or (scoring.get("deterministic_only") and scoring.get("require_critic"))):
+        raise EvalError("deterministic_only is boolean and incompatible with require_critic")
+    if not isinstance(scoring["promotion_policy"], dict):
+        raise EvalError("promotion_policy must be an object")
+    if (scoring["require_zero_gate_blockers"] is not True or scoring["require_zero_critic_blockers"] is not True
+            or scoring["promotion_policy"]["max_new_blockers"] != 0):
+        raise EvalError("Relaxed blocker policies are unsupported; use warning severity or nits")
     if not isinstance(scoring.get("require_critic", False), bool):
         raise EvalError("scoring.require_critic must be a boolean")
     if not isinstance(scoring.get("require_full_coverage", False), bool):
         raise EvalError("scoring.require_full_coverage must be a boolean")
+    policy = scoring["promotion_policy"]
+    if any(not verify_gate._is_real_number(policy[k]) or policy[k] < 0
+           for k in ("min_mean_score_delta", "max_task_score_regression")):
+        raise EvalError("Invalid score thresholds")
+    if policy["min_pass_rate_delta"] != 0:
+        raise EvalError("Raw pass-rate promotion is unsupported; set min_mean_score_delta")
     if scoring["scale_min"] >= scoring["scale_max"]:
         raise EvalError("scoring.scale_min must be < scoring.scale_max")
 
@@ -302,6 +317,7 @@ def _manifest(suite, suite_dir):
         "suite": suite,
         "scoring": scoring,
         "external_contracts": {tid: gc for tid, (gc, path) in contracts.items() if path is not None},
+        "inputs": {tid: workspace.inputs(gc, path, suite_dir) for tid, (gc, path) in contracts.items()},
     }
     suite_digest = hashlib.sha256(_canonical_json(manifest).encode("utf-8")).hexdigest()
     return contracts, suite_digest, manifest
@@ -323,6 +339,7 @@ def _review_result(receipt, tid, trial_id, digest, binding, rubric, scoring, req
         "critic_status": "scored" if scores else "not_provided",
         "score": _round_score(math.fsum(s for s, _, _ in scores) / len(scores), scoring) if scores else None,
         "critic_blocker_count": sum(b for _, b, _ in scores),
+        "critic_blockers": sorted({i["id"] for card in cards for i in card["blocking_issues"]}),
         "nit_count": sum(n for _, _, n in scores),
     }
 
@@ -419,25 +436,27 @@ def grade_submission(
         raise EvalError("Empty review export")
     if not isinstance(reviews, dict) or reviews.keys() - trial_ids:
         raise EvalError("Review records must be keyed by submission trial ID")
+    if scoring.get("deterministic_only") and (require_critic or reviews):
+        raise EvalError("Deterministic-only suites cannot include critic scores")
     if (require_critic or reviews or scoring.get("require_critic")) and reviews.keys() != trial_ids:
         raise EvalError("Independent review required for every trial")
     require_critic = require_critic or bool(scoring.get("require_critic"))
-    seen: set[str] = set()
+    seen = evidence.authors(reviews.values())
     contracts, suite_digest, manifest = _manifest(suite, suite_dir)
     snapshots = {}
     results = {}
     for tid, trial_id, entry, overrides in trials:
         digest = None
-        variables = {}
-        if reviews:
+        gc, _ = contracts[tid]
+        variables = workspace.logical_vars(gc, overrides)
+        if reviews or scoring.get("deterministic_only") or manifest["inputs"][tid]:
             if not isinstance(entry.get("base_dir"), str) or not entry["base_dir"].strip():
                 raise EvalError("Reviewed trial needs an artifact directory")
             root = sub_dir / entry["base_dir"]
             digest = evidence.snapshot(root)
             snapshots[trial_id] = (root, digest)
-            gc, cpath = contracts[tid]
-            variables = verify_gate.resolve_variables(gc, str(root.resolve()), cpath, overrides)
-        results[trial_id] = _review_result(reviews.get(trial_id), tid, trial_id, digest, _binding(suite_digest, variables),
+        results[trial_id] = _review_result(reviews.get(trial_id), tid, trial_id, digest if reviews else None,
+                                           _binding(suite_digest, variables),
                                            task_map[tid]["rubric"], scoring, require_critic, seen)
 
     graded_trials: list[dict[str, Any]] = []
@@ -465,25 +484,20 @@ def grade_submission(
                 "results": [failure],
                 "duration_s": 0.0,
             }
+        elif trial_id in snapshots:
+            root, digest = snapshots[trial_id]
+            gate_verdict = workspace.run(gate_contract, cpath, suite_dir, manifest["inputs"][tid],
+                                         root, digest, var_overrides)
         else:
-            bpath = Path(str(raw_base))
-            if not bpath.is_absolute():
-                bpath = (sub_dir / bpath).resolve()
-            gate_verdict = verify_gate.run_contract(
-                gate_contract,
-                base_dir=bpath,
-                contract_path=cpath,
-                var_overrides=var_overrides,
-            )
+            gate_verdict = verify_gate.run_contract(dict(gate_contract, fail_fast=False), base_dir=sub_dir / raw_base,
+                                                     contract_path=cpath, var_overrides=var_overrides)
 
-        variables = verify_gate.resolve_variables(
-            gate_contract, gate_verdict.get("base_dir", ""), cpath, var_overrides
-        )
+        variables = workspace.logical_vars(gate_contract, var_overrides)
         gate_passed = bool(gate_verdict["passed"])
         gate_blockers = int(gate_verdict["summary"]["blocking_failures"])
         gate_warnings = int(gate_verdict["summary"]["warnings"])
 
-        digest = snapshots[trial_id][1] if reviews else None
+        digest = snapshots[trial_id][1] if reviews or scoring.get("deterministic_only") else None
         receipt = reviews.get(trial_id)
         result = results[trial_id]
         trial_rec = {
@@ -503,6 +517,9 @@ def grade_submission(
         trial_rec["passed"] = _trial_passed(trial_rec, scoring)
         graded_trials.append(trial_rec)
 
+    for tid, (gc, path) in contracts.items():
+        if workspace.inputs(gc, path, suite_dir) != manifest["inputs"][tid]:
+            raise EvalError("Checker inputs changed during grading")
     for root, digest in snapshots.values():
         if evidence.snapshot(root) != digest:
             raise EvalError("Reviewed artifacts changed during grading; freeze the outputs and re-review")
@@ -577,7 +594,7 @@ def _trial_coverage(
     if (not isinstance(task_ids, list) or not all(isinstance(t, str) and t for t in task_ids)
             or len(set(task_ids)) != len(task_ids)):
         raise EvalError(f"{label} requires a valid suite task list; regrade this run")
-    seen: set[str] = set()
+    seen = evidence.authors(t.get("review") for t in trials if isinstance(t, dict))
     manifest = run.get("manifest")
     if (not isinstance(manifest, dict)
             or hashlib.sha256(_canonical_json(manifest).encode()).hexdigest() != run["suite_digest"]):
@@ -604,6 +621,13 @@ def _trial_coverage(
                 or not all(isinstance(r, dict) and type(r.get("passed")) is bool
                            and r.get("severity") in ("blocking", "warning") for r in results)):
             raise EvalError(f"{label} invalid gate_verdict for trial {trial_id!r}")
+        if tid not in rubrics:
+            raise EvalError(f"{label} unknown task in trial {trial_id!r}")
+        task = next(t for t in suite["tasks"] if t["id"] == tid)
+        contract = manifest["external_contracts"].get(tid, task["gate_contract"])
+        expected = [(g["id"], g["type"], g.get("severity", "blocking")) for g in contract["gates"]]
+        if [(r.get("id"), r.get("type"), r["severity"]) for r in results] != expected:
+            raise EvalError(f"{label} incomplete or altered gates in trial {trial_id!r}")
         blockers = sum(not r["passed"] and r["severity"] == "blocking" for r in results)
         if (verdict.get("passed") is not trial.get("gate_passed")
                 or trial.get("gate_passed") is not (blockers == 0)
@@ -630,7 +654,12 @@ def _trial_coverage(
             or trial.get("passed") is not _trial_passed(trial, run["scoring"])
         ):
             raise EvalError(f"{label} inconsistent trial {trial_id!r}")
-        result = _review_result(trial.get("review"), tid, trial_id, trial.get("artifact_sha256"),
+        digest = trial.get("artifact_sha256")
+        if run["scoring"].get("deterministic_only"):
+            if trial.get("review") or not isinstance(digest, str) or len(digest) != 64:
+                raise EvalError("Invalid deterministic trial")
+            digest = None
+        result = _review_result(trial.get("review"), tid, trial_id, digest,
                                 _binding(run["suite_digest"], variables), rubrics[tid], run["scoring"],
                                 run["require_critic"], seen)
         if any(trial.get(k) != v for k, v in result.items()):
@@ -649,7 +678,7 @@ def compare_runs(
     *,
     policy_overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compare baseline and candidate eval-run/v2 records with deterministic decision."""
+    """Compare baseline and candidate eval-run/v3 records with deterministic decision."""
     for label, run in (("baseline", baseline), ("candidate", candidate)):
         if not isinstance(run, dict) or run.get("schema") != RUN_SCHEMA:
             raise EvalError(f"{label} is not a valid {RUN_SCHEMA} artifact")
@@ -671,7 +700,10 @@ def compare_runs(
 
     policy = dict(baseline["scoring"]["promotion_policy"])
     if policy_overrides:
-        policy.update(policy_overrides)
+        if set(policy_overrides) != {"min_mean_score_delta"} or not verify_gate._is_real_number(
+                policy_overrides["min_mean_score_delta"]):
+            raise EvalError("Only the minimum score gain can be tightened")
+        policy["min_mean_score_delta"] = max(policy["min_mean_score_delta"], policy_overrides["min_mean_score_delta"])
 
     base_coverage = _trial_coverage(baseline, "baseline")
     cand_coverage = _trial_coverage(candidate, "candidate")
@@ -693,15 +725,29 @@ def compare_runs(
     c_tasks = candidate.get("task_summary", {})
     all_task_ids = sorted(set(b_tasks.keys()) | set(c_tasks.keys()))
     missing_in_candidate = sorted(set(b_tasks.keys()) - set(c_tasks.keys()))
+    min_score_delta = float(policy["min_mean_score_delta"])
+
+    originals = {t["trial_id"]: t for t in baseline["trials"]}
+    effects = {}
+    for trial in candidate["trials"]:
+        previous = originals.get(trial["trial_id"])
+        if previous and previous["score"] is not None and trial["score"] is not None:
+            # A re-score of identical bytes measures disagreement, not a change.
+            delta = (trial["score"] - previous["score"]
+                     if trial["artifact_sha256"] != previous["artifact_sha256"] else 0)
+            effects.setdefault(trial["task_id"], []).append(delta)
+    attributable = round(math.fsum(d for group in effects.values() for d in group) / len(candidate["trials"]), 6)
 
     per_task: dict[str, Any] = {}
     regressed_tasks: list[str] = []
     improved_tasks: list[str] = []
-    new_task_blockers: list[str] = []
     task_score_regressions: list[str] = []
 
     max_task_reg = float(policy["max_task_score_regression"])
 
+    interrupted = {t["task_id"] for run in (baseline, candidate) for t in run["trials"]
+                   for r in t["gate_verdict"]["results"] if r["type"] == "command_pass"
+                   and r["severity"] == "blocking" and not r["passed"] and "exit_code" not in r["metrics"]}
     for tid in all_task_ids:
         bt = b_tasks.get(tid)
         ct = c_tasks.get(tid)
@@ -718,18 +764,14 @@ def compare_runs(
         pr_d = round(float(ct["pass_rate"]) - float(bt["pass_rate"]), 6)
         gpr_d = round(float(ct["gate_pass_rate"]) - float(bt["gate_pass_rate"]), 6)
         blk_d = int(ct["blocker_count"]) - int(bt["blocker_count"])
-        sc_d = (
-            round(float(ct["mean_score"]) - float(bt["mean_score"]), 6)
-            if (bt.get("mean_score") is not None and ct.get("mean_score") is not None)
-            else None
-        )
+        group = effects.get(tid)
+        sc_d = round(math.fsum(group) / len(group), 6) if group else None
 
         is_regressed = False
-        if pr_d < 0 or gpr_d < 0:
+        if gpr_d < 0 and tid not in interrupted:
             is_regressed = True
-        if bt["blocker_count"] == 0 and ct["blocker_count"] > 0:
+        if tid not in interrupted and bt["blocker_count"] == 0 and ct["blocker_count"] > 0:
             is_regressed = True
-            new_task_blockers.append(tid)
         if sc_d is not None and sc_d < -max_task_reg:
             is_regressed = True
             task_score_regressions.append(f"{tid} ({sc_d:+.3f})")
@@ -737,8 +779,7 @@ def compare_runs(
         is_improved = (
             not is_regressed
             and (
-                pr_d > 0
-                or gpr_d > 0
+                gpr_d > 0
                 or blk_d < 0
                 or (sc_d is not None and sc_d >= float(policy["min_mean_score_delta"]))
             )
@@ -756,7 +797,8 @@ def compare_runs(
             "pass_rate_delta": pr_d,
             "baseline_score": bt.get("mean_score"),
             "candidate_score": ct.get("mean_score"),
-            "score_delta": sc_d,
+            "attributable_score_delta": sc_d,
+            "score_delta": round(ct["mean_score"] - bt["mean_score"], 6) if group else None,
             "baseline_blockers": bt["blocker_count"],
             "candidate_blockers": ct["blocker_count"],
             "blocker_delta": blk_d,
@@ -764,14 +806,9 @@ def compare_runs(
 
     # Deterministic REJECT / PROMOTE / HOLD decision
     reject_reasons: list[str] = []
-    def reviewers(run):
-        return {job["childThreadId"].casefold() for trial in run["trials"]
-                for job in (trial["review"] or {}).get("completions", [])}
-
-    if baseline != candidate and reviewers(baseline) & reviewers(candidate):
-        reject_reasons.append("Reviewer thread reused across variants")
-    if candidate["metrics"]["critic_blocker_count"]:
-        reject_reasons.append("Candidate has unresolved review blockers")
+    pair_error = evidence.pairing_error(baseline, candidate)
+    if pair_error:
+        reject_reasons.append(pair_error)
     if baseline["require_critic"] != candidate["require_critic"]:
         reject_reasons.append("Mismatched review requirements")
     if any(_canonical_json(r["scoring"]) != _canonical_json(r["manifest"]["scoring"])
@@ -793,24 +830,29 @@ def compare_runs(
             k for k in base_coverage.keys() | cand_coverage.keys() if base_coverage.get(k) != cand_coverage.get(k)
         )
         reject_reasons.append(f"Unmatched task/trial, vars or critic scoring mode/panel coverage: {changed}")
-    if blocker_delta > int(policy["max_new_blockers"]):
-        reject_reasons.append(
-            f"Total blockers increased ({bm['blocker_count']} -> {cm['blocker_count']}, delta={blocker_delta:+d})"
-        )
-    if new_task_blockers:
-        reject_reasons.append(f"New blockers introduced on previously clean task(s): {new_task_blockers}")
-    if pass_rate_delta < 0:
-        reject_reasons.append(
-            f"Overall pass_rate regressed ({bm['pass_rate']:.4f} -> {cm['pass_rate']:.4f}, delta={pass_rate_delta:+.4f})"
-        )
-    if gate_pass_rate_delta < 0:
-        reject_reasons.append(
-            f"Deterministic gate_pass_rate regressed ({bm['gate_pass_rate']:.4f} -> {cm['gate_pass_rate']:.4f})"
-        )
-    if mean_score_delta is not None and mean_score_delta < 0:
-        reject_reasons.append(
-            f"Mean critic score regressed ({b_score:.4f} -> {c_score:.4f}, delta={mean_score_delta:+.4f})"
-        )
+    def failures(trial):
+        failed = {("gate", r["id"]) for r in trial["gate_verdict"]["results"]
+                  if r["severity"] == "blocking" and not r["passed"]
+                  and (r["type"] != "command_pass" or "exit_code" in r["metrics"])}
+        return failed | {("critic", key) for key in trial["critic_blockers"]}
+
+    unchanged = True
+    inconclusive = False
+    for trial in candidate["trials"]:
+        key = trial["trial_id"]
+        if key not in originals:
+            continue
+        previous = originals[key]
+        if previous.get("artifact_sha256") != trial.get("artifact_sha256"):
+            unchanged = False
+        elif failures(previous) != failures(trial):
+            inconclusive = True
+        new = failures(trial) - failures(previous)
+        if new:
+            reject_reasons.append(f"New blocking failures in {key}: {sorted(new)}")
+    floor = baseline["scoring"]["promotion_policy"]["min_mean_score_delta"]
+    if attributable < 0 and -attributable >= floor:
+        reject_reasons.append(f"Mean score regressed by {-attributable:.4f} from changed work")
     if task_score_regressions:
         reject_reasons.append(
             f"Task score regression exceeded max {max_task_reg}: {', '.join(task_score_regressions)}"
@@ -825,35 +867,24 @@ def compare_runs(
         decision = "REJECT"
         reasons = reject_reasons
     else:
-        min_tasks = int(policy["min_evaluated_tasks"])
-        min_score_delta = float(policy["min_mean_score_delta"])
-        min_pr_delta = float(policy["min_pass_rate_delta"])
-
-        if cm["evaluated_tasks"] < min_tasks:
-            hold_reasons.append(
-                f"Evaluated tasks ({cm['evaluated_tasks']}) below minimum ({min_tasks})"
-            )
-        else:
-            if pass_rate_delta > 0 and pass_rate_delta >= min_pr_delta:
-                promote_reasons.append(
-                    f"Pass rate improved ({bm['pass_rate']:.4f} -> {cm['pass_rate']:.4f}, delta={pass_rate_delta:+.4f})"
-                )
-            if gate_pass_rate_delta > 0:
-                promote_reasons.append(
-                    f"Hard-gate pass rate improved ({bm['gate_pass_rate']:.4f} -> {cm['gate_pass_rate']:.4f})"
-                )
-            if blocker_delta < 0 and cm["blocker_count"] == 0:
-                promote_reasons.append(
-                    f"Eliminated all blocking failures ({bm['blocker_count']} -> 0)"
-                )
-            if mean_score_delta is not None and mean_score_delta > 0 and mean_score_delta >= min_score_delta:
-                promote_reasons.append(
-                    f"Mean score gain ({mean_score_delta:+.4f}) meets/exceeds promotion bar (>= +{min_score_delta})"
-                )
-
-        if promote_reasons and any(not t["critic_panel"] for t in candidate["trials"]):
+        if interrupted:
+            hold_reasons.append(f"Command timed out or failed to launch: {sorted(interrupted)}")
+        elif cm["evaluated_tasks"] < int(policy["min_evaluated_tasks"]):
+            hold_reasons.append("Too few evaluated tasks")
+        elif cm["passed_trials"] != cm["total_trials"] or cm["blocker_count"]:
+            hold_reasons.append("Candidate still has failing trials or unresolved blockers")
+        elif not candidate["scoring"].get("deterministic_only") and any(
+                not t["critic_panel"] for t in candidate["trials"]):
             hold_reasons.append("Independent review required for promotion")
-            promote_reasons.clear()
+        elif unchanged:
+            hold_reasons.append("Identical artifacts do not demonstrate an improvement")
+        elif inconclusive:
+            hold_reasons.append("Unchanged trial outputs received different judgments; adjudicate before promotion")
+        elif blocker_delta < 0:
+            promote_reasons.append(f"Eliminated all {bm['blocker_count']} blocking failures")
+        elif mean_score_delta is not None and min(mean_score_delta, attributable) > 0 and min(
+                mean_score_delta, attributable) >= min_score_delta:
+            promote_reasons.append(f"Mean score gain {mean_score_delta:+.4f} meets bar {min_score_delta}")
         if promote_reasons:
             decision = "PROMOTE"
             reasons = promote_reasons
@@ -863,7 +894,7 @@ def compare_runs(
                 hold_reasons.append(
                     f"No regressions, but gain is inside saturation/noise band "
                     f"(pass_rate_delta={pass_rate_delta:+.4f}, mean_score_delta={mean_score_delta}, "
-                    f"blocker_delta={blocker_delta:+d}; promotion bar: pass_rate > 0 or score >= +{min_score_delta})"
+                    f"blocker_delta={blocker_delta:+d}; promotion bar: clear blockers or score >= +{min_score_delta})"
                 )
             reasons = hold_reasons
 
@@ -895,6 +926,7 @@ def compare_runs(
             "pass_rate_delta": pass_rate_delta,
             "gate_pass_rate_delta": gate_pass_rate_delta,
             "mean_score_delta": mean_score_delta,
+            "attributable_score_delta": attributable,
             "blocker_delta": blocker_delta,
             "improved_tasks": improved_tasks,
             "regressed_tasks": regressed_tasks,
@@ -954,12 +986,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_grade.add_argument("--require-critic", action="store_true", help="Require complete criterion scores for every critic card and trial")
     p_grade.add_argument("--require-full-coverage", action="store_true",
                          help="Require all suite tasks (also configurable via scoring.require_full_coverage)")
-    p_grade.add_argument("--out", help="Write eval-run/v2 JSON to file")
+    p_grade.add_argument("--out", help="Write eval-run/v3 JSON to file")
 
-    p_cmp = sub.add_parser("compare", help="Compare baseline vs candidate eval-run/v2 records")
-    p_cmp.add_argument("baseline_run", help="Path to baseline eval-run/v2 JSON")
-    p_cmp.add_argument("candidate_run", help="Path to candidate eval-run/v2 JSON")
-    p_cmp.add_argument("--min-score-delta", type=float, help="Override promotion min_mean_score_delta")
+    p_cmp = sub.add_parser("compare", help="Compare baseline vs candidate eval-run/v3 records")
+    p_cmp.add_argument("baseline_run", help="Path to baseline eval-run/v3 JSON")
+    p_cmp.add_argument("candidate_run", help="Path to candidate eval-run/v3 JSON")
+    p_cmp.add_argument("--min-score-delta", type=float, help="Raise the required score gain (cannot lower the suite floor)")
     p_cmp.add_argument("--out", help="Write comparison JSON to file")
     p_cmp.add_argument("--fail-on-reject", action="store_true", help="Exit 1 if decision is REJECT")
     p_cmp.add_argument("--require-promote", action="store_true", help="Exit 1 unless decision is PROMOTE")
@@ -991,8 +1023,7 @@ def main(argv: list[str] | None = None) -> int:
                 raw = evidence.load_json(args.vars)
                 if not isinstance(raw, dict) or raw.keys() & verify_gate.BUILTIN_VARS:
                     raise EvalError("Invalid --vars")
-                variables = verify_gate.resolve_variables(gc, str(args.base_dir.resolve()), cpath,
-                                                          {k: str(v) for k, v in raw.items()})
+                variables = workspace.logical_vars(gc, {k: str(v) for k, v in raw.items()})
                 _write_or_print(dict(artifact_sha256=digest, contract_sha256=_binding(suite_digest, variables)), None)
             else:
                 print(digest)
@@ -1040,7 +1071,7 @@ def main(argv: list[str] | None = None) -> int:
             if run["metrics"]["missing_task_ids"]:
                 print(f"Partial run; cannot promote. Missing tasks: {run['metrics']['missing_task_ids']}", file=sys.stderr)
             _write_or_print(run, args.out)
-            return int(bool(reviews) and run["metrics"]["passed_trials"] != len(run["trials"]))
+            return int(run["metrics"]["passed_trials"] != len(run["trials"]))
 
         if args.cmd == "compare":
             base = evidence.load_json(Path(args.baseline_run).read_text(encoding="utf-8"))

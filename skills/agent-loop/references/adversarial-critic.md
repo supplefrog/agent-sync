@@ -38,7 +38,7 @@ praise effort and not to invent out-of-spec polish requests.
 4. Separate findings strictly into `blocking_issues` (must include exact file/line/crop/repro)
    and `nits` (non-blocking observations that MUST NOT affect pass/fail).
 
-## Required Output (JSON Scorecard + Concise Findings)
+## Required Output (JSON scorecard)
 For formal evaluations return only a JSON object (no fences); copy the supplied task, trial and verified snapshot identifiers:
 
 ```json
@@ -72,9 +72,12 @@ For formal evaluations return only a JSON object (no fences); copy the supplied 
 
 ### Formal evaluations (coordinator only)
 
-1. Freeze each trial’s files in its own `base_dir` (no links, logs or review records). Run `python -B skill_eval_runner.py snapshot DIR --suite SUITE --task-id TASK` from `scripts/` (include `--vars JSON` for overrides). Give each new reviewer the task/trial IDs, suite, artifacts and both digests to recompute. Collect raw JSON as the final answer.
-2. Keep reviews **outside** the builder submission. For each trial save `{"trial-id":{"authors":["all-contributing-thread-IDs"],"completions":[...]}}` in one coordinator-owned map. List every author separately by thread ID, not node or model ID. Never reuse a reviewer thread across trials or variants. Copy each completed T3 delegate result’s structured content directly (childThreadId, childRunId, latestTerminalRunId, status, latestTerminalStatus, hasPendingChildRuns, summary). Confirm it was a fresh read-only review, not another implementation. Do not accept a builder's export: offline checks verify consistency, not authenticity.
-3. Run `python -B skill_eval_runner.py grade SUITE --submission SUB --reviews MAP --require-critic --require-full-coverage`. Check the verdict, not just exit status. Inline cards and old scored runs require regrading. Gate-only runs cannot promote.
+1. Freeze each trial’s inputs in a link-free `base_dir`. Reviewers run tests on disposable copies. From `scripts/` run `python -B skill_eval_runner.py snapshot DIR --suite SUITE --task-id TASK` (add `--vars JSON` for overrides). Give reviewers the suite, task/trial IDs, artifact and both digests to recompute.
+2. Independently collect completed T3 delegate records in a coordinator-owned map outside the submission: `{"trial-id":{"authors":["thread-id"],"completions":[...]}}`. Use actual contributor thread IDs (UUID, `thread:…` or `mcp:…`), not node/model IDs. Copy childThreadId, childRunId, latestTerminalRunId, status, latestTerminalStatus, hasPendingChildRuns and summary verbatim. Check first-turn isolation and read-only activity yourself. Offline validation checks consistency, not authenticity.
+3. For blind A/B, randomize labels per trial. Hide paths, variant names and author identities; score each against the same spec before comparing. Use stable defect IDs across arms. Request one response `{"K":card,"L":card}` per fresh critic. Use identical completions for both trials, setting `arm` to the respective label in each receipt. No contributors to either arm may judge. Never reuse a solo review.
+4. Run `python -B skill_eval_runner.py grade SUITE --submission SUB --reviews MAP --require-critic --require-full-coverage`. Check the verdict. Benchmark decisions are not release approval.
+
+Declare external files in gate contracts as `"inputs":["check.py","refs/input.sha256"]`, relative to the contract (inline: suite). Use `${contract_dir}/check.py` and argv lists. Only declared files and the artifact are staged; include transitive imports. Tools, interpreter and environment remain trusted, not sandboxed. Use `scoring.deterministic_only:true` only for objective gate-only benchmarks, never to waive required review. Regrade old runs. PROMOTE requires clean passing trials and a real gain; unresolved improvements and noise HOLD. New failures or mismatched evidence REJECT. Use warnings/nits, not relaxed blocker settings.
 
 ## 3. Domain-Specific Adversarial Playbooks
 
@@ -111,4 +114,4 @@ Never trust model memory on fast-moving specs, versions, APIs, or benchmarks:
 
 ## 4. Stop condition
 
-Require passing gates and a fresh independent reviewer with no blockers on the exact candidate. Ignore nits. A benchmark HOLD is not approval.
+After the blind pass, check neutral reproductions for every previous blocker. Require passing gates, the agreed quality bar and independent clearance on the actual deliverable. Cosmetic edits outside the reviewed scope need no new review. Ignore nits.

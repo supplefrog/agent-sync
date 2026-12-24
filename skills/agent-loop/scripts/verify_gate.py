@@ -386,12 +386,15 @@ def _interpolate_str(value: str, variables: dict[str, str]) -> str:
 def resolve_variables(
     contract: dict[str, Any], base_dir: str, contract_path: Path | str | None,
     var_overrides: dict[str, str] | None,
+    *, logical: bool = False,
 ) -> dict[str, str]:
     variables: dict[str, str] = {
         "base_dir": base_dir,
         "contract_dir": str(Path(contract_path).resolve().parent if contract_path else Path.cwd()),
         "python": sys.executable,
     }
+    if logical:
+        variables = {name: "${" + name + "}" for name in variables}
     raw_vars = contract.get("vars", {})
     if not isinstance(raw_vars, dict):
         raise ContractError("Contract 'vars' must be an object")
