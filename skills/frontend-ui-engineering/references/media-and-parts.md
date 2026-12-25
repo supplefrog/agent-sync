@@ -1,16 +1,17 @@
 # Media, Mixed-Media Cohesion, and External Components
 
-Load only when integrating raster photography, AI-generated imagery, mixed-media layers, external component libraries, or running a blank-slate lookbook.
+Load only when integrating raster photography, AI-generated imagery, mixed-media layers, external component libraries, or running a lookbook.
 
-## 0. Blank-Slate Lookbook
+## 0. Lookbook (Blank-Slate, Redesign & Major Upgrade)
 
-Use when a live user wants something good but has no look in mind. The user-facing lead runs this; builders receive only the chosen direction.
+Use when a live user wants something new, a clean-slate redesign, or a major visual upgrade with no specific look chosen yet. The user-facing lead runs this; builders receive only the chosen direction.
 
 1. **First reply: one inline sheet, three directions, one recommendation.** State the assumed user and core task in one line. Keep the name, content, and features identical. Vary what the user does first, the layout, and the visual medium, not just the palette. Show each opening screen with a short label and its signature interaction.
 2. **Use the cheapest medium that shows the difference.** Static HTML frames for apps, dashboards, and extensions, where real text and density decide. Generated concept plates when material, light, or 3D carries the idea.
 3. **Ask one question:** which one, or which parts to combine? "You choose" means build the recommendation. If all three miss, ask which felt closest and make one more sheet at most.
 4. **Then show a playable slice:** the opening view plus its signature interaction at real size. Build the rest once the direction holds.
 5. **Limit what a plate decides.** It owns mood, composition, light, and palette. The brief owns facts, copy, and features; garbled text, impossible geometry, and invented data are never requirements. Give the critic the chosen plate, and keep rejected ones away from the builder.
+6. **Existing site redesigns & major upgrades:** Capture the actual rendered current UI first (real screenshots or live DOM, never synthetic wireframes) and put it beside the three directions on the same sheet. For a **clean-slate redesign**, keep real product copy, routes, and core features intact while freely rethinking architecture, layout, and visual medium. For a **major upgrade**, preserve working workflows and real controls while showing three distinct craft/polish leaps directly on the real app's data and structure.
 
 ## 1. Medium Selection & Mixed-Media Cohesion
 
