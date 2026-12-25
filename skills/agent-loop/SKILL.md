@@ -10,7 +10,7 @@ description: >-
 
 # Autonomous Quality Loop (Cheap Persistence)
 
-Use when fidelity, architecture, or realism actually matters—skip for simple one-step edits. Respect `AGENTS.md`'s role split: let routed specialists own execution, design ideation, performance audits, and self-tooling while the orchestrator guards user intent, hands tasks over cleanly, trims irrelevant complexity/bloat, and enforces bounded rounds.
+Use when fidelity, architecture, or realism actually matters—skip for simple one-step edits. Respect `AGENTS.md`'s role split: let routed specialists own execution, design ideation, performance audits, bloat cuts, and self-tooling while the orchestrator guards user intent, hands tasks over cleanly, and enforces bounded rounds.
 
 ## 1. Outcome-First Delegation & Fast Inner Loops
 - **[Test the brief](references/delegation-brief.md):** Give specialists the current goal, inputs/output and observable bar, plus sourced constraints, not a recipe. Recheck constraints when scope changes. Could a better solution fail an inherited test? Could the rejected result still pass? Test both cases before trusting the gate.
