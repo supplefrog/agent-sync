@@ -9,6 +9,7 @@ Prevents lazy agent accumulation over time:
   5. Capabilities ledger freshness & auto-generated ROUTING.md / CAPABILITIES.md parity
   6. Zero tracked junk (.bak/.tmp/.pyc/oversized blobs) and valid Python syntax across all scripts
   7. Model-default parity (AGENTS.md <-> harness-defaults.json) & model-agnostic skills guard (no hardcoded model routing/slugs in skills)
+  8. No em dashes in always-loaded prose (AGENTS.md, overrides, skill descriptions) or the public-writing skills
 
 Usage:
     python -B tools/lint_agent_sync.py [--repo <path>] [--strict] [--install-hook]
@@ -82,6 +83,11 @@ SKILL_MODEL_NAME_PATTERN = re.compile(
     r"|Astra|Neon|Opus|Sonnet|Haiku|Fable"
     r")\b"
 )
+
+# Agents copy the punctuation they read, so always-loaded prose and the public-writing skills must not contain em dashes
+EM_DASH = "\u2014"
+EM_DASH_FREE_SKILLS = frozenset({"humanizer", "github-follow-up"})
+INLINE_CODE_PATTERN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 
 
 def _invalid_json_constant(token: str) -> None:
@@ -230,6 +236,19 @@ def _check_markdown_links(
                     )
 
 
+def _check_em_dashes(text: str, rel: str, blockers: list[dict[str, str]], *, where: str = "") -> None:
+    """Block literal em dashes outside fenced code and inline code spans (`where` labels a sub-field, not a line)."""
+    for idx, line in enumerate(_strip_fenced_code(text).splitlines(), 1):
+        if EM_DASH in INLINE_CODE_PATTERN.sub("", line):
+            _add(
+                blockers,
+                "em-dash",
+                rel if where else f"{rel}:{idx}",
+                f"literal em dash (U+2014) in {where or 'prose'}",
+                "use a comma, period, parentheses, or colon (or put a required literal in a code span)",
+            )
+
+
 def lint_repo(repo_root: Path | str) -> dict[str, Any]:
     repo = Path(repo_root).resolve()
     blockers: list[dict[str, str]] = []
@@ -259,6 +278,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
         elif b_len > int(BUDGETS["agents_md_max_bytes"] * 0.90):
             _add(warnings, "budget", "AGENTS.md", f"approaching budget ({b_len}/{BUDGETS['agents_md_max_bytes']} B)", "keep AGENTS.md concise")
         _check_markdown_links(agents_md, repo, blockers)
+        _check_em_dashes(raw, "AGENTS.md", blockers)
 
     ov_dir = repo / "overrides"
     override_bytes: dict[str, int] = {}
@@ -276,6 +296,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                     f"override exceeds budget ({b_len} B / {n_lines} lines; max {BUDGETS['override_max_bytes']} B / {BUDGETS['override_max_lines']} lines)",
                     "trim harness override or move reusable logic into a skill",
                 )
+            _check_em_dashes(raw, rel, blockers)
     stats["max_override_bytes"] = max(override_bytes.values(), default=0)
 
     # 2 & 3. Skills frontmatter, size budgets, sprawl warnings, anti-playbook-accumulation, orphan refs, links
@@ -320,6 +341,10 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                 )
             elif len(sk_desc) > BUDGETS["skill_desc_warn_chars"]:
                 _add(warnings, "budget", f"{srel}/SKILL.md", f"frontmatter description is verbose ({len(sk_desc)} chars)", "consider tightening under 450 chars")
+
+            # Fully scanned skills already cover their own frontmatter below
+            if sdir.name not in EM_DASH_FREE_SKILLS:
+                _check_em_dashes(sk_desc, f"{srel}/SKILL.md", blockers, where="frontmatter description")
 
             b_len = len(raw.encode("utf-8"))
             n_lines = len(raw.splitlines())
@@ -397,6 +422,8 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             for md in all_md:
                 stats["md_checked"] += 1
                 _check_markdown_links(md, repo, blockers)
+                if sdir.name in EM_DASH_FREE_SKILLS:
+                    _check_em_dashes(md.read_text(encoding="utf-8", errors="ignore"), md.relative_to(repo).as_posix(), blockers)
 
     # Total always-loaded system-prompt footprint across harnesses (merge overlays by skill name to match setup-links.ps1)
     harness_desc_totals: dict[str, int] = {"base": sum(desc_bytes_by_root["skills"].values())}

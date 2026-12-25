@@ -430,6 +430,76 @@ class LintAgentSyncTests(unittest.TestCase):
             self.assertEqual(len(routing_blockers), 2, f"Expected 2 skill-model-routing blockers, got: {routing_blockers}")
             self.assertTrue(all(b["path"].startswith("skills/demo-skill/SKILL.md:") for b in routing_blockers))
 
+    def _make_em_dash_repo(self, root: Path) -> None:
+        _make_clean_repo(root)
+        for name in ("humanizer", "github-follow-up"):
+            refs = root / "skills" / name / "references"
+            refs.mkdir(parents=True)
+            (refs.parent / "SKILL.md").write_text(
+                f"---\nname: {name}\ndescription: Demo writing skill.\n---\n\n"
+                "# Writing\n\nSee [guide](references/guide.md).\n",
+                encoding="utf-8",
+            )
+            (refs / "guide.md").write_text("# Guide\n\nPlain prose.\n", encoding="utf-8")
+
+    def test_blocks_em_dash_in_each_guarded_location(self) -> None:
+        demo = "skills/demo-skill/SKILL.md"
+        human = "skills/humanizer/SKILL.md"
+        follow = "skills/github-follow-up/SKILL.md"
+        # (file, text to replace, replacement, expected blocker path)
+        cases = [
+            ("AGENTS.md", "Keep it lean.", "Keep it \u2014 lean.", "AGENTS.md:3"),
+            ("overrides/codex.md", "Verify builds.", "Verify\u2014builds.", "overrides/codex.md:3"),
+            (demo, "Concise demo", "Concise \u2014 demo", demo),
+            (demo, "description: Concise demo", "description: >-\n  Concise\n  \u2014 demo", demo),
+            (human, "Demo writing", "Demo \u2014 writing", f"{human}:3"),
+            (human, "# Writing", "# Writing \u2014 well", f"{human}:6"),
+            (follow, "# Writing", "# Writing \u2014 well", f"{follow}:6"),
+            ("skills/humanizer/references/guide.md", "Plain", "Plain \u2014", "skills/humanizer/references/guide.md:3"),
+            ("skills/github-follow-up/references/guide.md", "Plain", "Plain \u2014", "skills/github-follow-up/references/guide.md:3"),
+            # A code span or closed fence must not excuse an em dash in the prose around it
+            ("AGENTS.md", "Keep it lean.", "Keep `a` \u2014 `b` lean.", "AGENTS.md:3"),
+            ("AGENTS.md", "Keep it lean.", "```\nx\n```\nKeep \u2014 lean.", "AGENTS.md:6"),
+        ]
+        for rel, old, new, expected in cases:
+            with self.subTest(file=rel, new=new), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                self._make_em_dash_repo(root)
+                self.assertEqual(las.lint_repo(root)["blockers"], [])
+                target = root / rel
+                before = target.read_text(encoding="utf-8")
+                self.assertIn(old, before)
+                target.write_text(before.replace(old, new), encoding="utf-8")
+                rep = las.lint_repo(root)
+                self.assertFalse(rep["passed"])
+                self.assertEqual([(b["check"], b["path"]) for b in rep["blockers"]], [("em-dash", expected)])
+
+    def test_accepts_plain_punctuation_and_em_dash_inside_code(self) -> None:
+        valid = (
+            "\nPlain: commas, periods (parentheses), hyphen-ated, 1\u20132 ranges.\n"
+            "Ban `\u2014` and ``a ` \u2014 b`` in prose.\n\n"
+            "```text\nbefore \u2014 after\n```\n\n~~~\nquoted \u2014 text\n~~~\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._make_em_dash_repo(root)
+            for rel in (
+                "AGENTS.md",
+                "overrides/codex.md",
+                "skills/humanizer/SKILL.md",
+                "skills/humanizer/references/guide.md",
+                "skills/github-follow-up/SKILL.md",
+                "skills/github-follow-up/references/guide.md",
+            ):
+                with (root / rel).open("a", encoding="utf-8") as fh:
+                    fh.write(valid)
+            demo = root / "skills" / "demo-skill" / "SKILL.md"
+            demo.write_text(
+                demo.read_text(encoding="utf-8").replace("Concise demo", "Strips `\u2014`, concise: demo"),
+                encoding="utf-8",
+            )
+            self.assertEqual(las.lint_repo(root)["blockers"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
