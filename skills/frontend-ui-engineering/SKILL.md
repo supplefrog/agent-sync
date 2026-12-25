@@ -1,20 +1,21 @@
 ---
 name: frontend-ui-engineering
-description: Use for frontend design, implementation, and rendered UI review, including expressive sites, flagship interactive apps, tactile instruments, WebGL2/physics showcases, multi-concept explorations, operational workbenches, interactive visual tuning previews, and bounded UI repairs.
+description: Use for frontend design, implementation, and rendered UI review, including expressive sites, flagship interactive apps, tactile instruments, WebGL2/physics showcases, multi-concept explorations, operational workbenches, browser-extension popups and overlays, open-ended "build me something cool" asks, visual tuning previews, and bounded UI repairs.
 license: MIT
 ---
 
-<!-- Upstream: Addy Osmani frontend-ui-engineering baseline (MIT); v12 unifies v11 psychology-first GPU/physics craft with the executable 7-panel GPU probe, reference-faithful anti-filler discipline, and stateless blind-critic convergence loop. -->
+<!-- Upstream: Addy Osmani frontend-ui-engineering baseline (MIT). -->
 
 # Frontend UI Engineering
 
 Push visual fidelity, real-time interactivity, and everyday app user experience to the outer edge of browser craft. Route by surface job first and load **only** the reference file the job requires.
 
-**Alignment check for every mode.** On the first rendered pass, inspect each affected row at actual size with populated controls, including optional actions and long labels. Compare resting, hover, focus, and expanded states at wide and narrow widths. Measure shared centerlines, baselines, edge spacing, and any clipping in the browser. Check the visible glyphs as well as their boxes, especially native selects, chevrons, and slider thumbs. Fix visible drift before handoff and recheck the same views directly.
+**Alignment check for every mode.** On the first rendered pass, inspect each affected row at actual size with populated controls, optional actions, and long labels, across resting, hover, focus, and expanded states at wide and narrow widths. Measure centerlines, baselines, edge spacing, and clipping in the browser, including visible glyphs (native selects, chevrons, slider thumbs). Fix drift before handoff and recheck the same views.
 
 ## 1. Mode Router
 
-- **Mode A: Flagship Apps, Tactile Instruments, Expressive Sites & New Identities.** Follow **§2–§4 directly**. **Do not read** `engineering-craft.md`. Load [physical-craft.md](references/physical-craft.md) whenever building WebGL2 shaders, 3D/optical/acoustic simulations, verlet/spring physics, machined hardware, animated Canvas worlds, or interactive Web Audio/DSP; load [media-and-parts.md](references/media-and-parts.md) *only* for external photos, generated raster assets, or third-party UI libraries.
+- **Blank slate first (live user, no reference or stated look):** Follow [media-and-parts.md §0](references/media-and-parts.md): reply with one inline sheet of three rendered directions before any app code. Skip when a reference, existing product, chosen direction, or "just build it" settles the look.
+- **Mode A: Flagship Apps, Tactile Instruments, Expressive Sites & New Identities.** Follow **§2–§4 directly**. **Do not read** `engineering-craft.md`. Load [physical-craft.md](references/physical-craft.md) whenever building WebGL2 shaders, 3D/optical/acoustic simulations, verlet/spring physics, machined hardware, animated Canvas worlds, or interactive Web Audio/DSP; load [media-and-parts.md](references/media-and-parts.md) *only* for external photos, generated raster assets, or third-party UI libraries. For scroll-told launches or 3D scroll worlds, also load the one matching `motion-3d-playbooks` reference.
 - **Mode B: Operational Workbenches, Dashboards & Tuning Labs.** Read [engineering-craft.md](references/engineering-craft.md) **before coding** (plus [physical-craft.md §5](references/physical-craft.md) *only* for static Canvas/3D render-quality controls). Keep operational density and tool completeness first; borrow §2.2–§2.3 only where interactive craft elevates the workspace.
 - **Mode C: Embedded Host Surfaces & Bounded Repairs.** Read [engineering-craft.md](references/engineering-craft.md) **only** before coding. Strictly preserve incumbent typography, tokens, spacing, and layout; missing `DESIGN.md` never authorizes redesigning.
 
@@ -40,15 +41,13 @@ Before writing code on any open-ended app, showcase, or identity brief, explicit
 
 Never certify interactive work from static code reading, a single screenshot, or self-grading alone:
 
-1. **Run the executable 7-panel hardware-GPU probe (`scripts/ui_live_probe.cjs`), plus `scripts/ui_audio_probe.cjs` whenever shipping sound/foley/DSP:**
+1. **Run the visual probe, plus the audio probe whenever shipping sound:**
    ```powershell
-   node "<skill>/scripts/ui_live_probe.cjs"  <index.html|http://localhost:PORT> <out_dir> --strict [--require-interactive]
+   node "<skill>/scripts/ui_live_probe.cjs"  <index.html|http://localhost:PORT> <out_dir> --strict [--require-interactive] [--surface popup|sidepanel|workbench] [--extension <unpacked_dir>]
    node "<skill>/scripts/ui_audio_probe.cjs" <index.html|http://localhost:PORT> <out_dir> --strict
    ```
-   The visual probe emits one labeled darkroom `sheet.png` + `crop.png` + `telemetry.json` across open, hover, drag, primary action, deep state, `1:1` craft crop, and `390×844` mobile, gating errors, broken images, stubs, overflow, FPS, and real pixel deltas. The audio probe taps live Web Audio into stereo `audition.wav` + spectrogram `audio_sheet.png` + `audio_telemetry.json`, gating runtime errors, silence, clipping, DC offset, and click/pop faults while surfacing stereo width, spectral balance, and round-robin variance without banning intentional synthesis choices (e.g., pure sines).
-2. **Fresh-context blind critique → bounded Pass 2/3 escalation (per `AGENTS.md` & `agent-loop`):** Single-pass builders systematically over-rate Pass 1 and miss flat materials, dead drag/deep states, generic dry audio, and `1:1` artifacts. Hand `sheet.png`, `crop.png`, `telemetry.json`, any `audition.wav` + `audio_sheet.png`, and any user reference to a **fresh-context `xhigh` blind critic** (per `AGENTS.md`; use a critic whose harness inspects raw `.wav` audio when auditing sound, and reserve 3-family `council` for multi-concept ideation, deadlocks, or flagship milestone reviews). Fix Blocking defects in clean fresh builder rounds (ignoring nits):
+   The visual probe writes labeled state, scroll, and theme sheets, a `1:1` crop, `motion.mp4`, `motion_strip.png`, and `telemetry.json`. It gates errors, broken images, stubs, overflow, invisible text, and controls clipping their own labels; `--require-interactive` also rejects dead interaction and low canvas FPS. The audio probe writes `audition.wav` and a spectrogram sheet, gating errors, silence, clipping, DC offset, and clicks.
+2. **Fresh-context blind critique → bounded Pass 2/3 escalation (per `AGENTS.md` & `agent-loop`):** Hand every probe output and any user reference or chosen plate to a **fresh-context `xhigh` blind critic** (reserve 3-family `council` for multi-concept ideation, deadlocks, or flagship milestones). Use a critic that can play `.mp4` and `.wav` for motion and sound, and have it name the files it played; without playback, use `motion_strip.png`. Fix Blocking defects in clean fresh builder rounds (ignoring nits):
    - Kill `1:1` visual & audio flaws (raymarch step aliasing, grazing Fresnel speckle, clipped controls, dragged overlaps, invented filler, dry microwave-beep foley on physical objects, robotic identical repeats, harsh clicks).
-   - Deepen tactile light, material & acoustic response (subsurface LED scatter, chromatic caustics, anisotropic grain, cast cable shadows, exciter→resonator physical foley, warm `WaveShaper` saturation, `ConvolverNode` room/chassis IR).
+   - Deepen tactile light, material, and acoustic response using [physical-craft.md](references/physical-craft.md) recipes.
    - Replace any passive or duplicate state with a dramatic, functional transformation tied directly to user manipulation.
-
-Git cadence, role split, inline previews, and image generation (`ChatGPT Images`): per `AGENTS.md`.
