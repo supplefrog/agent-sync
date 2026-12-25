@@ -100,11 +100,6 @@ def _invalid_json_constant(token: str) -> None:
     raise ValueError(f"invalid JSON constant: {token}")
 
 
-def _third_party_skill(path: Path, skills_root: Path) -> bool:
-    parts = path.relative_to(skills_root).parts
-    return len(parts) > 1 and parts[0].startswith("gsd-")
-
-
 def _example_strings(text: str):
     """Validate first, then decode every key/value token at any depth with its source line."""
     decoder = json.JSONDecoder(parse_constant=_invalid_json_constant)
@@ -334,9 +329,6 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
         if not sroot.is_dir():
             continue
         for sdir in sorted(p for p in sroot.iterdir() if p.is_dir() and not p.name.startswith(".")):
-            # Skip gitignored local third-party skills like skills/gsd-*
-            if sdir.name.startswith("gsd-"):
-                continue
             stats["skills_checked"] += 1
             srel = sdir.relative_to(repo).as_posix()
             sk_md = sdir / "SKILL.md"
@@ -498,14 +490,9 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
     for sroot_name in ("skills", "skills-codex", "skills-antigravity"):
         sroot = repo / sroot_name
         if sroot.is_dir():
-            scan_examples.extend(
-                p for p in sorted(sroot.rglob("*.example.json"))
-                if not _third_party_skill(p, sroot)
-            )
+            scan_examples.extend(sorted(sroot.rglob("*.example.json")))
             for md in sorted(sroot.rglob("*.md")):
                 if md.name in ("CAPABILITIES.md", "ROUTING.md"):
-                    continue
-                if _third_party_skill(md, sroot):
                     continue
                 scan_mds.append(md)
 
@@ -619,9 +606,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
     py_roots = [repo / d for d in ("tools", "tests", "skills", "skills-codex", "skills-antigravity") if (repo / d).is_dir()]
     for root in py_roots:
         for pyf in sorted(root.rglob("*.py")):
-            if "__pycache__" in pyf.parts or (
-                root.name in ("skills", "skills-codex", "skills-antigravity") and _third_party_skill(pyf, root)
-            ):
+            if "__pycache__" in pyf.parts:
                 continue
             stats["py_checked"] += 1
             try:

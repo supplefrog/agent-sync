@@ -107,14 +107,11 @@ class LintAgentSyncTests(unittest.TestCase):
                 [f"skills/demo-skill/references/gate-contract.example.json:{i}" for i in range(2, 6)],
             )
 
-    def test_example_json_decodes_nested_keys_values_and_skips_third_party_skills(self) -> None:
+    def test_example_json_decodes_nested_keys_and_values(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _make_clean_repo(root)
             example = root / "skills/demo-skill/references/nested.example.json"
-            ignored = root / "skills/gsd-third-party/bad.example.json"
-            ignored.parent.mkdir()
-            ignored.write_text('{"bay04": invalid}', encoding="utf-8")
             example.write_text(r'{"ok": ["escaped \"quote\"", "safe\/path"]}', encoding="utf-8")
             self.assertTrue(las.lint_repo(root)["passed"])
             example.write_text(
@@ -125,30 +122,29 @@ class LintAgentSyncTests(unittest.TestCase):
             self.assertEqual(len(leaks), 3)
             self.assertTrue(all(b["path"].endswith("nested.example.json:1") for b in leaks))
 
-    def test_only_top_level_gsd_skill_directories_are_exempt(self) -> None:
+    def test_every_skill_root_is_checked_uniformly(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _make_clean_repo(root)
-            nested = "skills/demo-skill/references/gsd-data"
-            for directory in (nested, "skills/gsd-third-party/references"):
-                folder = root / directory
-                folder.mkdir(parents=True)
-                (folder / "demo.example.json").write_text('{"key":"bay04"}', encoding="utf-8")
-                (folder / "demo.md").write_text("bay04", encoding="utf-8")
-            leaks = {b["path"] for b in las.lint_repo(root)["blockers"] if b["check"] == "project-leak"}
-            self.assertEqual(leaks, {f"{nested}/demo.example.json:1", f"{nested}/demo.md:1"})
-
-    def test_python_syntax_exempts_only_top_level_third_party_skills(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            _make_clean_repo(root)
-            exempt = [f"{name}/gsd-third-party" for name in ("skills", "skills-codex", "skills-antigravity")]
-            checked = ["skills/demo-skill/gsd-data", "tools/gsd-extra", "tests/gsd-"]
-            for folder in exempt + checked:
+            skills = [f"{name}/vendor-skill" for name in ("skills", "skills-codex", "skills-antigravity")]
+            nested = [f"{folder}/data" for folder in skills]
+            for folder in skills + nested + ["tools/extra", "tests/extra"]:
                 (root / folder).mkdir(parents=True)
                 (root / folder / "bad.py").write_text("def broken(:", encoding="utf-8")
-            errors = {b["path"] for b in las.lint_repo(root)["blockers"] if b["check"] == "py-syntax"}
-            self.assertEqual(errors, {f"{folder}/bad.py:1" for folder in checked})
+                (root / folder / "demo.example.json").write_text('{"key":"bay04"}', encoding="utf-8")
+                (root / folder / "demo.md").write_text("bay04", encoding="utf-8")
+            found: dict[str, set[str]] = {}
+            for b in las.lint_repo(root)["blockers"]:
+                found.setdefault(b["check"], set()).add(b["path"])
+            self.assertEqual(found["skill-schema"], set(skills))
+            self.assertEqual(
+                found["project-leak"],
+                {f"{folder}/{name}:1" for folder in skills + nested for name in ("demo.example.json", "demo.md")},
+            )
+            self.assertEqual(
+                found["py-syntax"],
+                {f"{folder}/bad.py:1" for folder in skills + nested + ["tools/extra", "tests/extra"]},
+            )
 
     def test_invalid_json_example_is_blocking(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -504,13 +500,12 @@ class LintAgentSyncTests(unittest.TestCase):
                     [("code-fence", f"skills/demo-skill/references/guide.md:{line}")],
                 )
 
-    def test_em_dash_guard_skips_only_generated_and_third_party_docs(self) -> None:
+    def test_em_dash_guard_skips_only_generated_docs(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             self._make_em_dash_repo(root)
             # Same filename outside agent-loop/references is authored, so it stays guarded
             for rel in (
-                "skills/gsd-vendor/SKILL.md",
                 "skills/agent-loop/references/ROUTING.md",
                 "skills/demo-skill/references/ROUTING.md",
             ):

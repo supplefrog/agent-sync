@@ -22,9 +22,6 @@ __pycache__/
 *.sqlite-shm
 *.sqlite-wal
 
-# Local third-party skills are available to agents but are not republished
-skills/gsd-*/
-
 # OS/editor
 .DS_Store
 Thumbs.db
