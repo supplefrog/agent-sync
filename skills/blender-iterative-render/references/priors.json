@@ -56,37 +56,6 @@
     "concrete_tile_m": [1.50, 4.00],
     "corrugated_pitch_m": [0.06, 0.12]
   },
-  "materials": {
-    "aged_asphalt": {
-      "albedo_linear": [0.04, 0.16],
-      "dry_roughness": [0.68, 0.92]
-    },
-    "weathered_concrete": {
-      "albedo_linear": [0.16, 0.42],
-      "dry_roughness": [0.65, 0.90]
-    },
-    "weathered_brick": {
-      "albedo_linear": [0.10, 0.35],
-      "dry_roughness": [0.70, 0.92]
-    },
-    "industrial_yellow_paint": {
-      "albedo_linear": [0.25, 0.58],
-      "dry_roughness": [0.32, 0.70]
-    },
-    "rusty_steel": {
-      "albedo_linear": [0.05, 0.22],
-      "dry_roughness": [0.55, 0.90]
-    },
-    "galvanized_steel": {
-      "albedo_linear": [0.22, 0.55],
-      "dry_roughness": [0.25, 0.60]
-    },
-    "weathered_wood": {
-      "albedo_linear": [0.08, 0.32],
-      "dry_roughness": [0.65, 0.92]
-    },
-    "dielectric_max_luma": 0.82
-  },
   "wetness": {
     "min_coat_weight": 0.05,
     "min_substrate_roughness": 0.25,

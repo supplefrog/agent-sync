@@ -100,18 +100,6 @@ def load_approved_manifest(manifest_path: str | Path) -> dict[str, Path]:
     return approved
 
 
-def decode_audio(path: str | Path, sr: int = SR_DEFAULT, mono: bool = False) -> np.ndarray:
-    """Decode any ffmpeg-readable audio file to float64 @ `sr` Hz."""
-    ch = 1 if mono else 2
-    cmd = [
-        "ffmpeg", "-hide_banner", "-loglevel", "error",
-        "-i", str(path), "-ar", str(sr), "-ac", str(ch), "-f", "f32le", "pipe:1",
-    ]
-    raw = subprocess.check_output(cmd)
-    arr = np.frombuffer(raw, dtype="<f4").astype(np.float64)
-    return arr if mono else arr.reshape(-1, 2)
-
-
 def write_wav(path: str | Path, data: np.ndarray, sr: int = SR_DEFAULT, bits: int = 16) -> Path:
     """Write stereo or mono float64 [-1, 1] array to exact 16-bit or 24-bit PCM WAV."""
     out = Path(path)

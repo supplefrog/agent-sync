@@ -5,9 +5,6 @@ license: MIT
 metadata:
   version: "3.2.0"
   author: "Hermes Agent; derived from Siqi Chen's Humanizer"
-  hermes:
-    tags: [writing, engineering-comms, voice, editing]
-    related_skills: [github-follow-up]
 ---
 
 # Natural public writing

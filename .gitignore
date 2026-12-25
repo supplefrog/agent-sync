@@ -1,31 +1,19 @@
 # Generated evaluation runs
 .evals/
-evals/reports/raw/
 render/
 
 # Python
 __pycache__/
 *.pyc
 .pytest_cache/
-.pytest-cache/
 
-# Local staging and secrets
-.staging/
+# Local secrets
 .env
 *.local
-.hermes/
-.kanban-*.json
 .worktrees/
-
-# Local context-integrity validation state
-*.sqlite
-*.sqlite-shm
-*.sqlite-wal
 
 # OS/editor
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
-
-.agent-signal-path-*.lock

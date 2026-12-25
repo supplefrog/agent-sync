@@ -1810,10 +1810,6 @@ def cmd_ab_clip(args: argparse.Namespace) -> int:
     return int(blender_render_ops.cmd_ab_clip(sys.modules[__name__], args))
 
 
-def _dir_size_bytes(path: Path) -> int:
-    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
-
-
 def _is_env_path(path: Path) -> bool:
     return any(part.lower().endswith(("env", "venv")) or part == "site-packages" for part in path.parts)
 

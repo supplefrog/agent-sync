@@ -87,29 +87,6 @@ def _put(node: Any, key: int | str, val: Any) -> None:
         sock.default_value = val
 
 
-def drop_unused_nodes(node_tree: Any) -> int:
-    """Remove all nodes unreachable from active Material/World outputs; returns removed count."""
-    seen: set[Any] = set()
-
-    def _visit(node: Any) -> None:
-        if node in seen:
-            return
-        seen.add(node)
-        for inp in node.inputs:
-            for lk in inp.links:
-                _visit(lk.from_node)
-
-    for n in node_tree.nodes:
-        if n.type in ("OUTPUT_MATERIAL", "OUTPUT_WORLD"):
-            _visit(n)
-    removed = 0
-    for n in list(node_tree.nodes):
-        if n not in seen:
-            node_tree.nodes.remove(n)
-            removed += 1
-    return removed
-
-
 class ShaderGraph:
     """Minimal readable DSL for building clean 10-25 node Cycles/EEVEE Principled PBR shaders."""
 

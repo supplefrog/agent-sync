@@ -49,11 +49,6 @@ def probe_video_bounds(media):
     return video_start or 0.0, video_end, width, height, is_mpegts, fmt_start
 
 
-def probe_duration(media):
-    _, video_end, src_w, src_h, _, _ = probe_video_bounds(media)
-    return video_end, src_w, src_h
-
-
 def _extract_tile(media, timestamp, tile_path, tile_width, timeout, *, is_mpegts=False, fmt_start=0.0):
     if is_mpegts:
         last_res = None

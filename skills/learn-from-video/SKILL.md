@@ -6,8 +6,6 @@ compatibility: "Multi-capability: native video+audio models answer short clips d
 metadata:
   author: supplefrog
   version: "2.6.2"
-  hermes:
-    tags: [video, lectures, learning, research, transcripts]
 ---
 
 # Learn from video
