@@ -28,7 +28,7 @@ Not pre-installed so the workspace stays clean; install/invoke only when `r.jina
   # Or install persistently when used repeatedly:
   npm install -g defuddle
   ```
-- **`scrapling`** (adaptive Python fetcher/parser for stubborn public pages/forums; **public pages only — never use to solve or bypass CAPTCHAs, Turnstile, or anti-bot challenges**):
+- **`scrapling`** (adaptive Python fetcher/parser for stubborn public pages/forums; **public pages only; never use to solve or bypass CAPTCHAs, Turnstile, or anti-bot challenges**):
   ```powershell
   # Ephemeral run or dedicated uv tool/venv (keeps system Python clean):
   uv tool install "scrapling[fetchers]"

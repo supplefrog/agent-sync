@@ -21,7 +21,7 @@ python "$BP" <command> --help
 
 Set the intended read, delivery camera, and approved invariants. Let the artist choose the modeling/shading recipe; gate **observable outcomes** in three crisp stages:
 
-1. **Stage 0 — Lock Reference-Calibrated 3D Space & Choreography in Clay (before any shading):**
+1. **Stage 0: Lock Reference-Calibrated 3D Space & Choreography in Clay (before any shading).**
    - Measure 3D metric space directly from the reference plate (never eyeball 2D→3D perspective or enforce arbitrary hardcoded room-size presets). Calibrate global monocular depth scale against 1–2 known physical heights (`--anchor "u,v_top,v_bot,height_m[:label]"` or `--eye-height <m>`) to emit `plan_from_ref.png` (1m VP-aligned top-down CAD plan), `blocking_preview.blend`, and `ref_scale_spec.json`:
      ```powershell
      python -B "<skill>/scripts/ref2layout/ref2layout.py" --image <ref.png> --out <ref_dir> --anchor "u,v_top,v_bot,height_m:label" --blend
@@ -30,8 +30,8 @@ Set the intended read, delivery camera, and approved invariants. Let the artist 
    - Pass `choreography_check.py` (~5–15 s read-only SHA-256-locked check: 50% ghost blend, bilateral structural-edge overlay, scale-invariant inverse-depth rank correlation + Top-3 mismatch objects, horizon/sky deltas, and an elevated 3/4 orbit view) **before** lookdev.
    - Separate **fixed world-space architecture** from **camera-dependent screen choreography**: changing focal length (lower FOV / longer lens) requires budgeting camera dolly + subject travel against the reference anchor plane while keeping distant skyline angular height decoupled.
    - For original hero concepts with no photo reference, choose authentic real-world references for each physical decision (unseen angles, reflections, joinery, load paths) or generate one concept plate at delivery aspect; always build full 3D geometry rather than projecting a 2D card.
-2. **Stage 1 — Free Craft (Asset-First PBR) + Reference-Relative Pixel Sensors:**
-   - Reuse CC0 Poly Haven models/HDRIs/`--format pbr`, ambientCG PBR packs, Blender [demo files](https://www.blender.org/download/demo-files/), and licensed scans ([asset shelf](references/asset-shelf.md)) before building from scratch—especially for hair, faces, and hero details; verify licensing and camera-view fit, switch to a better source if a custom approach repeatedly misses, and pack with `bpy.ops.file.pack_all()`.
+2. **Stage 1: Free Craft (Asset-First PBR) + Reference-Relative Pixel Sensors.**
+   - Reuse CC0 Poly Haven models/HDRIs/`--format pbr`, ambientCG PBR packs, Blender [demo files](https://www.blender.org/download/demo-files/), and licensed scans ([asset shelf](references/asset-shelf.md)) before building from scratch, especially for hair, faces, and hero details; verify licensing and camera-view fit, switch to a better source if a custom approach repeatedly misses, and pack with `bpy.ops.file.pack_all()`.
      ```powershell
      python "$BP" assets search --source polyhaven --type model|hdri|texture --query "<terms>" --limit 8
      python "$BP" assets fetch  --source polyhaven --id <id> --format auto|pbr --res 1k --out assets
@@ -42,12 +42,12 @@ Set the intended read, delivery camera, and approved invariants. Let the artist 
    - **Real gravity, zero-float physics & weighted motion (no push-out hacks or floaty splines):** Drape garments as a single zero-thickness sheet with native Blender `CLOTH` + gravity (`-9.81 m/s²`) animated smoothly from **A-pose → target pose**, applying outward-only `Solidify` after settling. Drive soft-tissue/clay/prop contacts with substepped `SDF <= 0` physics (thick hoop stiffness for firm rings, OpenVDB `Points to Volume → Smooth → Volume to Mesh` for clay) and gate zero float/overlap via `blender_contact_audit.py --strict`. Ban constant-velocity/linear sliding: author asymmetric accel/decel with anticipation, contact pinning/friction, secondary inertia, and settle, verified via `motion-proof` ([motion and contact](references/motion-and-contact.md)).
    - **Zero invented text by default:** Never add stencils, warning signs, bay/lot numbers, or logos on objects unless clearly visible in the reference or explicitly requested in the user brief (strip unrelated text from stock assets; pass `--allow-text` only when signage is requested).
    - Gate shortcuts on **actual pixels**, not code inspection: render fast previews (`16–24 spp` Cycles OptiX denoised, AgX), run `blender_ref_diff.py` (Top-5 localized gaps + **radiometry audit** for shadow `B/R`, black floor, clipped sun discs, mercury puddles + **auto 1:1 `hero_crops.png`**), and lock universal physics + **anti-cheese shader, lighting, signage, and scene-agnostic 3×3 crispness** (`blender_craft_audit.py --ref <ref.png> [--champion-render <champ.png>] --strict`). Protect diffuse highlights while letting bare emitters and sunlit wet pinpoints clip naturally with subtle optical halation; keep subtle grain channel-independent (`corr(R,G) < 0.45`).
-3. **Stage 2 — Stateless Multi-Round Blind Critique (`xhigh`) Until Converged:**
+3. **Stage 2: Stateless Multi-Round Blind Critique (`xhigh`) Until Converged.**
    - Never let a builder self-grade consequential stills or shots. Run fresh-context blind critique (`xhigh`) inspecting `ref` + `hero` + `hero_crops.png` + `alt` without builder history (reserve 3-family `council` for competing ideas, multi-dimensional milestone reviews, or deadlocks; see [shot direction](references/shot-direction.md)). Fix located Blocking defects in clean fresh builder rounds until all gates and blind checks clear (ignoring nits).
 
 ## 2. On-Demand Diagnostics & Optional Utilities
 
-Pick only the tool that answers your current question—these are independent CLI utilities, not a mandatory sequence:
+Pick only the tool that answers your current question; these are independent CLI utilities, not a mandatory sequence:
 
 | Question | Command and limits |
 |---|---|

@@ -22,7 +22,7 @@ skills/<skill-name>/
 - Keep `SKILL.md` compact (<5 KB target, strictly under `tools/lint_agent_sync.py` budgets). Put rare detail in linked `references/` docs; never leave orphaned files, versioned dump docs (`*_v2.md`), or project/scratch path leaks.
 
 ## 2. Right-Sized Verification Ladder
-Match verification to skill variance—do not run heavy multi-arm loops where deterministic checks suffice:
+Match verification to skill variance; do not run heavy multi-arm loops where deterministic checks suffice:
 - **Deterministic / tool / workflow skills (default):**
   1. Validate structure and repo budgets via `python -B tools/lint_agent_sync.py --strict` (or [scripts/quick_validate.py](scripts/quick_validate.py) for standalone skills).
   2. Write fast unit and negative-control tests proving scripts and gates catch real failures.

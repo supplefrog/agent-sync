@@ -10,7 +10,7 @@ relevant checks. Give council the updated implementation; do not defer known
 fixes until reviews return. If the user wants to discard the implementation
 and explore new ideas, skip fixes to code being replaced.
 
-Bring in three delegates—when the user invokes `council`, or when escalating a
+Bring in three delegates when the user invokes `council`, or when escalating a
 genuine deadlock or high-stakes multi-family architecture fork (keep routine
 reviews on a single fresh-context `xhigh` blind critic per `AGENTS.md`). Use one strong model from each of three
 different model families at `xhigh` reasoning effort. Two models may share a
@@ -61,5 +61,5 @@ If there is no PR, put the same results in the final reply only.
 Fix agreed blocking defects (or adopt genuine step-function insights) and
 request a fresh review until no blocking defects remain. Follow `AGENTS.md`'s
 nit-immunity rule strictly: whenever a council runs for review or a second
-opinion, ignore non-blocking nits—nits never trigger another round, widen
+opinion, ignore non-blocking nits: they never trigger another round, widen
 scope, or drag the thread into micro-polish death loops.

@@ -1,13 +1,13 @@
 # Domain-Agnostic Adversarial Critic Protocol (`agent-loop`)
 
-A copy-ready verification protocol for **fresh-context blind critics** (`xhigh` reasoning). Its job is to try to **break** a deliverable with concrete evidence before shipping—never to rubber-stamp a builder's summary and never to stall shipping over stylistic nits.
+A copy-ready verification protocol for **fresh-context blind critics** (`xhigh` reasoning). Its job is to try to **break** a deliverable with concrete evidence before shipping, never to rubber-stamp a builder's summary and never to stall shipping over stylistic nits.
 
 Before dispatch, use the [brief audit](delegation-brief.md) to test the assignment itself. After delivery, audit the artifacts below.
 
 ## 1. Non-Negotiable Isolation Rules
 
 1. **Fresh non-author:** The coordinator verifies a new, read-only reviewer thread against **all** contributors. No builder transcript, grades, hypotheses, model names or version labels. Any edit makes the reviewer an author; freeze the revised output and dispatch a new critic.
-2. **Inspect actual artifacts, never claims:** Pass the real rendered images/videos, live DOM/screenshot probes, runnable code/tests, or primary-source citations—plus the raw `verify_gate.py` JSON verdict.
+2. **Inspect actual artifacts, never claims:** Pass the real rendered images/videos, live DOM/screenshot probes, runnable code/tests, or primary-source citations, plus the raw `verify_gate.py` JSON verdict.
 3. **Anonymize visual/comparative pairs:** Strip filenames, EXIF/PNG text chunks, and timestamps into neutral labels (`K_*` vs `L_*`, `A` vs `B`) and keep the mapping key outside the critic's prompt.
 4. **Binding spec authority:** Every blocking defect MUST cite either (a) a quoted requirement from the spec, (b) an objective runtime/math/physics failure with reproduction evidence, or (c) a measurable regression vs. the concrete reference bar.
 5. **Strict Blocking vs. Non-Blocking Nits split:**
@@ -20,9 +20,9 @@ Before dispatch, use the [brief audit](delegation-brief.md) to test the assignme
 
 Paste into a fresh-context `xhigh` reviewer per `AGENTS.md` routing:
 
-```markdown
+````markdown
 You are a fresh-context adversarial critic auditing a deliverable. You have ZERO
-prior builder context. Your job is to find real, objective failure modes—not to
+prior builder context. Your job is to find real, objective failure modes, not to
 praise effort and not to invent out-of-spec polish requests.
 
 ## Binding Authority
@@ -62,11 +62,11 @@ For formal evaluations return only a JSON object (no fences); copy the supplied 
     }
   ],
   "nits": [
-    "<optional non-blocking style note — ignored by gate>"
+    "<optional non-blocking style note, ignored by gate>"
   ]
 }
 ```
-```
+````
 
 ---
 
@@ -90,10 +90,10 @@ Attack the implementation as a hostile caller and fault injector:
 
 ### B. Frontend & UI
 Never certify a UI from static HTML/CSS/JS reading alone:
-- **Live Rendered Inspection:** Open the built page in a real browser (T3 Preview `preview_*` or headless/live Chrome CDP) and inspect actual rendered screenshots—never judge layout from source code.
+- **Live Rendered Inspection:** Open the built page in a real browser (T3 Preview `preview_*` or headless/live Chrome CDP) and inspect actual rendered screenshots; never judge layout from source code.
 - **Multi-Viewport Layout Invariants:** Capture and inspect desktop (`1280px`), mobile (`390px`), and narrow (`320px`) viewports. Assert `document.documentElement.scrollWidth <= window.innerWidth` (zero horizontal overflow), zero clipped/overlapping text, and reachable controls.
 - **Runtime & Network Cleanliness:** Assert `0` uncaught JS exceptions, `0` `console.error` messages, `0` failed local asset fetches (404s), and zero `TODO` / `Lorem ipsum` / hardcoded fake readouts.
-- **Real State Transitions:** Click primary actions, test keyboard/focus navigation, verify undo/reset, and reload the page when persistence is specified—confirm visible DOM changes match the spec.
+- **Real State Transitions:** Click primary actions, test keyboard/focus navigation, verify undo/reset, and reload the page when persistence is specified. Confirm visible DOM changes match the spec.
 
 ### C. 3D & Visual Lookdev / Motion
 Never judge 3D work from a single downscaled hero beauty shot:
@@ -106,7 +106,7 @@ Never judge 3D work from a single downscaled hero beauty shot:
 
 ### D. Research & Empirical Technical Claims
 Never trust model memory on fast-moving specs, versions, APIs, or benchmarks:
-- **Primary-Source Quote Check:** Every consequential claim must trace to a canonical primary source (official spec/RFC, repository source + commit SHA, release note, or reproducible local command output) with an explicit ISO verification date—reject secondary blog paraphrases and unverified training-cutoff recall.
+- **Primary-Source Quote Check:** Every consequential claim must trace to a canonical primary source (official spec/RFC, repository source + commit SHA, release note, or reproducible local command output) with an explicit ISO verification date. Reject secondary blog paraphrases and unverified training-cutoff recall.
 - **Executable Proof:** For performance, compatibility, or model-capability claims, require a reproducible 5-minute empirical probe logged via `scripts/capability_probe.py` with raw metrics and artifact paths.
 - **Failure-Boundary & Negative-Evidence Check:** Confirm the report states what was *not* tested, exact hardware/OS/version scope, and where the winning option breaks down. Undisclosed assumptions or hedged placeholders (`TBD`, `[citation needed]`) are **Blocking**.
 

@@ -432,8 +432,9 @@ class LintAgentSyncTests(unittest.TestCase):
 
     def _make_em_dash_repo(self, root: Path) -> None:
         _make_clean_repo(root)
-        for name in ("humanizer", "github-follow-up"):
-            refs = root / "skills" / name / "references"
+        for rel in ("skills/humanizer", "skills-codex/codex-only", "skills-antigravity/neon-only"):
+            name = Path(rel).name
+            refs = root / rel / "references"
             refs.mkdir(parents=True)
             (refs.parent / "SKILL.md").write_text(
                 f"---\nname: {name}\ndescription: Demo writing skill.\n---\n\n"
@@ -444,22 +445,29 @@ class LintAgentSyncTests(unittest.TestCase):
 
     def test_blocks_em_dash_in_each_guarded_location(self) -> None:
         demo = "skills/demo-skill/SKILL.md"
+        guide = "skills/demo-skill/references/guide.md"
         human = "skills/humanizer/SKILL.md"
-        follow = "skills/github-follow-up/SKILL.md"
         # (file, text to replace, replacement, expected blocker path)
         cases = [
             ("AGENTS.md", "Keep it lean.", "Keep it \u2014 lean.", "AGENTS.md:3"),
             ("overrides/codex.md", "Verify builds.", "Verify\u2014builds.", "overrides/codex.md:3"),
-            (demo, "Concise demo", "Concise \u2014 demo", demo),
-            (demo, "description: Concise demo", "description: >-\n  Concise\n  \u2014 demo", demo),
+            (demo, "Concise demo", "Concise \u2014 demo", f"{demo}:3"),
+            (demo, "description: Concise demo", "description: >-\n  Concise\n  \u2014 demo", f"{demo}:5"),
+            (demo, "# Demo Skill", "# Demo \u2014 Skill", f"{demo}:6"),
+            (guide, "Clean", "Clean \u2014", f"{guide}:3"),
             (human, "Demo writing", "Demo \u2014 writing", f"{human}:3"),
-            (human, "# Writing", "# Writing \u2014 well", f"{human}:6"),
-            (follow, "# Writing", "# Writing \u2014 well", f"{follow}:6"),
-            ("skills/humanizer/references/guide.md", "Plain", "Plain \u2014", "skills/humanizer/references/guide.md:3"),
-            ("skills/github-follow-up/references/guide.md", "Plain", "Plain \u2014", "skills/github-follow-up/references/guide.md:3"),
+            ("skills-codex/codex-only/SKILL.md", "# Writing", "# Writing \u2014 well", "skills-codex/codex-only/SKILL.md:6"),
+            (
+                "skills-antigravity/neon-only/references/guide.md",
+                "Plain",
+                "Plain \u2014",
+                "skills-antigravity/neon-only/references/guide.md:3",
+            ),
             # A code span or closed fence must not excuse an em dash in the prose around it
             ("AGENTS.md", "Keep it lean.", "Keep `a` \u2014 `b` lean.", "AGENTS.md:3"),
             ("AGENTS.md", "Keep it lean.", "```\nx\n```\nKeep \u2014 lean.", "AGENTS.md:6"),
+            (guide, "Clean", "```not a fence```\nClean \u2014", f"{guide}:4"),
+            (guide, "Clean", "````\n```json\nx\n```\n````\nClean \u2014", f"{guide}:8"),
         ]
         for rel, old, new, expected in cases:
             with self.subTest(file=rel, new=new), tempfile.TemporaryDirectory() as td:
@@ -474,11 +482,52 @@ class LintAgentSyncTests(unittest.TestCase):
                 self.assertFalse(rep["passed"])
                 self.assertEqual([(b["check"], b["path"]) for b in rep["blockers"]], [("em-dash", expected)])
 
+    def test_unclosed_fence_cannot_hide_em_dash(self) -> None:
+        # (replacement for the guide's prose, line of the fence that is missing its closer)
+        cases = [
+            ("```\nx\n\nClean \u2014 prose", 3),
+            ("~~~text\nx\n```\nClean \u2014 prose", 3),
+            ("````\nx\n```\nClean \u2014 prose", 3),
+            ("```\nx\nClean \u2014 prose\n```text\ny\n```", 3),
+            ("```\nx\nClean \u2014 prose\n```\ny\n```", 8),
+        ]
+        for new, line in cases:
+            with self.subTest(new=new), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                self._make_em_dash_repo(root)
+                target = root / "skills/demo-skill/references/guide.md"
+                target.write_text(f"# Guide\n\n{new}\n", encoding="utf-8")
+                rep = las.lint_repo(root)
+                self.assertFalse(rep["passed"])
+                self.assertEqual(
+                    [(b["check"], b["path"]) for b in rep["blockers"]],
+                    [("code-fence", f"skills/demo-skill/references/guide.md:{line}")],
+                )
+
+    def test_em_dash_guard_skips_only_generated_and_third_party_docs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._make_em_dash_repo(root)
+            # Same filename outside agent-loop/references is authored, so it stays guarded
+            for rel in (
+                "skills/gsd-vendor/SKILL.md",
+                "skills/agent-loop/references/ROUTING.md",
+                "skills/demo-skill/references/ROUTING.md",
+            ):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text("Generated \u2014 text\n", encoding="utf-8")
+            (root / "skills/agent-loop/SKILL.md").write_text(
+                "---\nname: agent-loop\ndescription: Demo loop skill.\n---\n\nSee ROUTING.md.\n", encoding="utf-8"
+            )
+            found = [b["path"] for b in las.lint_repo(root)["blockers"] if b["check"] == "em-dash"]
+            self.assertEqual(found, ["skills/demo-skill/references/ROUTING.md:1"])
+
     def test_accepts_plain_punctuation_and_em_dash_inside_code(self) -> None:
         valid = (
             "\nPlain: commas, periods (parentheses), hyphen-ated, 1\u20132 ranges.\n"
             "Ban `\u2014` and ``a ` \u2014 b`` in prose.\n\n"
-            "```text\nbefore \u2014 after\n```\n\n~~~\nquoted \u2014 text\n~~~\n"
+            "```text\nbefore \u2014 after\n```\n\n~~~\nquoted \u2014 text\n~~~\n\n"
+            "````markdown\nouter \u2014 a\n```json\n{}\n```\nouter \u2014 b\n````\n"
         )
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -488,8 +537,9 @@ class LintAgentSyncTests(unittest.TestCase):
                 "overrides/codex.md",
                 "skills/humanizer/SKILL.md",
                 "skills/humanizer/references/guide.md",
-                "skills/github-follow-up/SKILL.md",
-                "skills/github-follow-up/references/guide.md",
+                "skills/demo-skill/references/guide.md",
+                "skills-codex/codex-only/SKILL.md",
+                "skills-antigravity/neon-only/references/guide.md",
             ):
                 with (root / rel).open("a", encoding="utf-8") as fh:
                     fh.write(valid)

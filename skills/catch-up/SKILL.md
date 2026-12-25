@@ -19,7 +19,7 @@ Never merge or close someone else's PR, touch uncommitted user edits without ver
 
 - **Cross-thread context first:** Before deciding anything, scan recent **settled** (`settled: true`, `limit: 50`) and **unsettled** top-level threads plus `t3_thread_search` for related topics/repos/PRs, and read **both** opening goals (`afterPosition: -1`) and full final turns (`maxCharsPerItem: 2500+`).
 - **Respect hard blind spots:** T3 tools **cannot see unsent composer drafts** in threads, whether the user has read a deliverable, or off-device actions (phone/manual steps). Never treat assistant completion or thread age as closure.
-- **No trust-me 1-liners:** Every Drop/settle recommendation — and every settled thread — must include a verifiable **Receipt** (*where, what, when, how*): original goal, exact repo/branch/worktree/commit SHA/`origin` state or PR/issue link, verbatim `link` + date of any superseding/absorbed thread, what was settled or left untouched, and any blind spots (e.g., invisible UI drafts).
+- **No trust-me 1-liners:** Every Drop/settle recommendation, and every settled thread, must include a verifiable **Receipt** (*where, what, when, how*): original goal, exact repo/branch/worktree/commit SHA/`origin` state or PR/issue link, verbatim `link` + date of any superseding/absorbed thread, what was settled or left untouched, and any blind spots (e.g., invisible UI drafts).
 
 ## Single-Thread Catch-Up (`catch up` / `catch me up`)
 
@@ -48,6 +48,6 @@ Use this as a **dot-connecting radar**, not an aggressive auto-dropper:
 1. Fetch unsettled (`settled: false`) and recent settled (`settled: true`, `limit: 50`) top-level threads (`allProjects: true`, `includeSubagents: false`), skipping subagents, this thread, and pinned threads (unless asked). Read opening goals + full final turns for unsettled threads.
 2. Report verbatim `link`s grouped into:
    - **Clusters / Overlap to Consolidate:** Related threads that can be bridged or absorbed into one thread (name which threads connect and why).
-   - **Verified Superseded / Drop Candidates:** Positive proof only, with a compact **where / what / when / how** receipt for each — plus a reminder that **unsent UI drafts are invisible**, so never settle unconfirmed threads.
-   - **Active / Blocked** vs **Waiting on You** (unread takeaways, open decisions, or off-device checklists — stating concretely what's pending, never pitching them as Done).
+   - **Verified Superseded / Drop Candidates:** Positive proof only, with a compact **where / what / when / how** receipt for each, plus a reminder that **unsent UI drafts are invisible**, so never settle unconfirmed threads.
+   - **Active / Blocked** vs **Waiting on You** (unread takeaways, open decisions, or off-device checklists, stating concretely what's pending, never pitching them as Done).
 3. Wait for the user to pick which threads to settle or consolidate. Mention `archive-t3-codex-threads` only if asked to archive settled threads.

@@ -5,7 +5,7 @@ description: Drive the user's already-open local Chrome (signed-in tabs, extensi
 
 # Chrome DevTools CLI (Local Chrome)
 
-Use the local `chrome-devtools` CLI (`C:\Users\E\.local\bin\chrome-devtools.cmd`) to interact directly with the user's already-open Chrome—from any model/harness without MCP schema overhead.
+Use the local `chrome-devtools` CLI (`C:\Users\E\.local\bin\chrome-devtools.cmd`) to interact directly with the user's already-open Chrome from any model/harness without MCP schema overhead.
 
 ## When to Use vs. T3 Preview
 - **Default to T3 Preview (`preview_*`)** for ordinary web work, public pages, and local dev servers.
@@ -18,12 +18,12 @@ Prerequisite: remote debugging enabled in Chrome (`chrome://inspect/#remote-debu
    ```powershell
    chrome-devtools status
    ```
-2. If not running—or if `args=` does **not** include `--autoConnect`—start it explicitly first:
+2. If not running (or if `args=` does **not** include `--autoConnect`), start it explicitly first:
    ```powershell
    chrome-devtools start --autoConnect --categoryExtensions --no-usage-statistics
    ```
    > **Important:** Do **not** run `chrome-devtools list_pages` while the daemon is stopped; implicit startup omits `--autoConnect` and launches a separate isolated headless Chrome instead of attaching to the user's open Chrome.
-3. Keep the daemon running across commands, turns, and future sessions so Chrome's remote-debugging approval prompt fires at most once per browser session. On Windows, `chrome-devtools.ps1` launches `start` via a user-level Scheduled Task (`ChromeDevToolsMcpDaemon`) so the daemon lives outside agent shell Job Objects and survives shell exit. Never call `chrome-devtools stop` at the end of a task—only stop it if explicitly requested or when changing startup flags.
+3. Keep the daemon running across commands, turns, and future sessions so Chrome's remote-debugging approval prompt fires at most once per browser session. On Windows, `chrome-devtools.ps1` launches `start` via a user-level Scheduled Task (`ChromeDevToolsMcpDaemon`) so the daemon lives outside agent shell Job Objects and survives shell exit. Never call `chrome-devtools stop` at the end of a task; only stop it if explicitly requested or when changing startup flags.
 
 ## Command Rules
 - Required parameters are **positional** (no flag name); optional parameters are `--flag value`.

@@ -1,16 +1,16 @@
 # Modular Blender Pipeline Architecture & Patch Parity
 
-Treat multi-pass Blender pipelines like clean production codebases—never let a single build script grow into an unmaintainable monolith.
+Treat multi-pass Blender pipelines like clean production codebases: never let a single build script grow into an unmaintainable monolith.
 
 ## 1. Single-Owner-Per-Property Rule
 - Split scene construction into small single-responsibility modules (e.g., `work/modules/{bl_utils,wall,rig,lighting_shader,fluids,debris,environment,export_audit}.py`) under a thin CLI orchestrator (`work/build.py`, ~150–200 lines).
-- **Exactly one module owns each shader socket, mesh attribute, light curve, and object visibility flag.** Never let Module B silently overwrite Roughness, Coat, or light energy set earlier by Module A—that guarantees `-FullBuild` vs `-Patch` divergence.
+- **Exactly one module owns each shader socket, mesh attribute, light curve, and object visibility flag.** Never let Module B silently overwrite Roughness, Coat, or light energy set earlier by Module A, because that guarantees `-FullBuild` vs `-Patch` divergence.
 - Extract shared curves and helper routines (e.g. `eval_light_and_exposure_curves()`, `configure_deep_fill()`) into a single source of truth called by BOTH full build and fast patch paths.
 
 ## 2. Five Patch-Parity Rules + Automated Parity Test
 Whenever a project offers a fast `--patch <subsystem>` mode:
 1. **Validate patch names** against an explicit allowlist and fail non-zero on typos. Declare module dependencies (e.g., `mirror` includes `periphery`) and deduplicate so combined patches run once in canonical full-build order.
-2. **Run the exact same stage function** as full build—never copy-paste F-curve tables or shader tweaks into a separate `if "patch"` block.
+2. **Run the exact same stage function** as full build; never copy-paste F-curve tables or shader tweaks into a separate `if "patch"` block.
 3. **Key shared geometry caches to per-stage hashes (never one monolithic file hash):** Hash ONLY the functions/params that actually feed a stage (e.g., hash wall-kernel source separately from motion/exit/debris helpers so tweaking exit motion never invalidates a 600 MB wall cache). Store multi-frame cached geometry as keyframe-only raw float32 `.npy` (loaded via `np.load(..., mmap_mode="r")` in ~2 ms) plus `.meta.json` (`key_frames`, `build_id`, `stage_hash`, `bvh_scope`). Write caches **only after** staging `.blend` saves cleanly, and assert `cache.build_id == provenance.build_id` in patch mode.
 4. **Dirty-frame motion patching (`--patch motion`):** Cache evaluated motion trajectories (`work/.cache/motion.npz`), diff new vs cached to isolate dirty frame range `D` (widened ±2 frames), rewrite rig/transform F-curves, and run collision/BVH checks ONLY on `D` (frames outside `D` remain bit-identical to the verified full cache). Full clean-from-`ORIG` build + full-range BVH remains required only for final milestone promotion.
 5. **Purge orphans before re-appending external assets** (`bpy.ops.outliner.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=True)`) so `.001` collisions never hijack material lookups.

@@ -48,14 +48,14 @@ For material claims, capture the exact supporting passage, code path, test, or o
 
 - **documented:** owner or specification states it;
 - **implemented:** current source or shipped artifact contains the mechanism;
-- **verified:** observed in a live or reproducible check (include the setup and result needed to reproduce it—e.g., version, command, and observed output for a runtime check);
+- **verified:** observed in a live or reproducible check (include the setup and result needed to reproduce it, e.g., version, command, and observed output for a runtime check);
 - **inferred:** conclusion or estimate drawn from the evidence.
 
 Prefer two independent sources for high-impact claims when no single canonical artifact is decisive.
 
 ### 4. Compare mechanisms
 
-Normalize candidates against the user's outcome rather than marketing categories. Compare mechanism, compatibility, operating cost, security surface, maintenance, reversibility, and evidence quality—treating popularity only as a lead or maintenance signal.
+Normalize candidates against the user's outcome rather than marketing categories. Compare mechanism, compatibility, operating cost, security surface, maintenance, reversibility, and evidence quality, treating popularity only as a lead or maintenance signal.
 
 ### 5. Synthesize for action
 

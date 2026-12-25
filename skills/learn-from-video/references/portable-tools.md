@@ -10,7 +10,7 @@ Use only the command you need. Replace `S` with this skill’s `scripts` directo
 | Fast visual inspection of a short window (`<=180s`) | `frame_sheet.py` | Single FFmpeg pass; prints displayed `source WxH` for immediate `--crop`/`--pair` coords; `--every-frame` gives exact decoded PTS. |
 | Whole-recording visual orientation (`>180s`) | `scout_video.py` | Sparse timestamped contact sheet across long recordings (approximate seek times). |
 | Clean archival figures or settled slide returns | `capture_frames.py` | Full-resolution PNGs without burned-in timestamps + `--scene-threshold` dedup (`slide_timeline`). **Always target the source video, never audio-only packets.** |
-| Unspoken visual discovery across long archives | Local **VideoSeek** (optional) | Loopback `http://127.0.0.1:8765/api/v1` or `18765` (`text_search` / `image_search`, 1–2 fps FG-CLIP2). Visual locator only—never proof of coverage or sub-second timing. |
+| Unspoken visual discovery across long archives | Local **VideoSeek** (optional) | Loopback `http://127.0.0.1:8765/api/v1` or `18765` (`text_search` / `image_search`, 1–2 fps FG-CLIP2). Visual locator only, never proof of coverage or sub-second timing. |
 
 ## 1. Search and read captions (`clean_vtt.py`)
 
@@ -21,7 +21,7 @@ python S/clean_vtt.py captions.json3 --find "pressure drop" "pressure loss" --co
 python S/clean_vtt.py captions.vtt --start 1800 --end 2160 --format compact --duration 3600
 ```
 
-- `--format compact` preserves all cleaned words and speaker changes under 30-second anchors and marks true silent gaps (`>=30s` between cue ends and starts)—plus leading/trailing gaps within the selected `--start`/`--end` window when bounded or `--duration` is passed—so silent demos and off-mic Q&As stand out immediately. Omit `--format compact` when exact per-cue timestamps are needed.
+- `--format compact` preserves all cleaned words and speaker changes under 30-second anchors and marks true silent gaps (`>=30s` between cue ends and starts), plus leading/trailing gaps within the selected `--start`/`--end` window when bounded or `--duration` is passed, so silent demos and off-mic Q&As stand out immediately. Omit `--format compact` when exact per-cue timestamps are needed.
 - If a visual event is unspoken, query an already-running local **VideoSeek** index (`text_search` / `image_search` on `127.0.0.1:8765/api/v1` or `18765`; see the `sequence-director` skill for Windows launch flags) or run `scout_video.py`:
 
 ```text
@@ -59,7 +59,7 @@ python S/slice_clip.py SOURCE.mp4 --start 1800 --duration 90 --output W/clip.mp4
 ```
 
 - Pass `source_origin_seconds` from clip receipts as `--source-origin` when running clip-local sheets or captions so timestamps stay in original source time.
-- **External / untrusted media validation only:** `slice_clip.py` already encodes, probes, and hashes its own packets—do not run a redundant `source_ready.py` pass on freshly sliced packets. Use `source_ready.py` for full output-decode validation on externally downloaded or untrusted bounded clips (`--require-audio` for video+audio; `--audio-only` for audio packets):
+- **External / untrusted media validation only:** `slice_clip.py` already encodes, probes, and hashes its own packets, so do not run a redundant `source_ready.py` pass on freshly sliced packets. Use `source_ready.py` for full output-decode validation on externally downloaded or untrusted bounded clips (`--require-audio` for video+audio; `--audio-only` for audio packets):
 
 ```text
 python S/source_ready.py W/ext-clip.mp4 --duration 90 --min-height 480 --require-audio --receipt W/ready.json

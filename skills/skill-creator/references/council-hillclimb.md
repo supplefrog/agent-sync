@@ -27,13 +27,13 @@ Separate generation, judging, editing, and diff review so no single model grades
 
 - **Promote Challenger -> Champion only if:**
   1. Zero regressions on frozen hard assertions.
-  2. Blind council consensus improves on **holdout** (or improves **train** with zero holdout regression) on the primary target model(s)—never promote a challenger via a combined multi-model mean if the primary model regresses on holdout or loses frozen hard assertions.
+  2. Blind council consensus improves on **holdout** (or improves **train** with zero holdout regression) on the primary target model(s); never promote a challenger via a combined multi-model mean if the primary model regresses on holdout or loses frozen hard assertions.
   3. On a tie within judge noise, the **shorter skill wins**.
 - **Periodic ablation rounds:** Every 2–3 iterations (or whenever the skill grows), test a **deletion candidate** that removes the weakest rule or paragraph; accept the cut whenever holdout performance holds.
 - **Stop when:**
-  - Frozen hard assertions are saturated (near 100%) and holdout score deltas fall within judge run-to-run variance (~±0.2 points)—stop rather than chasing a literal 10.0 on subjective tasks.
+  - Frozen hard assertions are saturated (near 100%) and holdout score deltas fall within judge run-to-run variance (~±0.2 points); stop rather than chasing a literal 10.0 on subjective tasks.
   - Holdout fails to improve for 2 consecutive iterations.
-  - Remaining differences are subjective taste—present the final Champion vs. Baseline comparison concisely (or inline via `html_preview` + `html_render` for visual outputs).
+  - Remaining differences are subjective taste; present the final Champion vs. Baseline comparison concisely (or inline via `html_preview` + `html_render` for visual outputs).
   - `with_skill` stops meaningfully beating `without_skill` (retire or move the rule out of a skill).
 
 ## 4. Portable Trigger Hillclimbing (Windows / Multi-Model)

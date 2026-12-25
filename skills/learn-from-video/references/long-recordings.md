@@ -1,6 +1,6 @@
 # Long recordings (full-coverage lessons >20 min or >24 MiB)
 
-Use this workflow for complete lessons or coursebooks when a recording exceeds ~20 minutes or exceeds your harness attachment cap (e.g., `24 MiB` on Antigravity). For a narrow single-topic question on a long recording, skip this full pipeline—locate the passage via [portable-tools.md](portable-tools.md) and inspect only that window. Replace `S` with this skill’s `scripts` directory and `W` with fresh scratch space outside checked-out repos; delete `W` after delivery.
+Use this workflow for complete lessons or coursebooks when a recording exceeds ~20 minutes or exceeds your harness attachment cap (e.g., `24 MiB` on Antigravity). For a narrow single-topic question on a long recording, skip this full pipeline: locate the passage via [portable-tools.md](portable-tools.md) and inspect only that window. Replace `S` with this skill’s `scripts` directory and `W` with fresh scratch space outside checked-out repos; delete `W` after delivery.
 
 ## 1. Map full `[0, duration]` without dropping quiet Q&As
 
@@ -28,9 +28,9 @@ python S/slice_clip.py SOURCE.mp4 --batch-manifest W/timeline.json --output-dir 
 
 ## 3. Coordinate chapters by time window (no manual coverage ledgers)
 
-Never cram hours of raw media into one context window, and never partition chapters by slide ranges—slide anchoring silently drops no-slide verbal explanations and post-slide Q&As.
+Never cram hours of raw media into one context window, and never partition chapters by slide ranges: slide anchoring silently drops no-slide verbal explanations and post-slide Q&As.
 
-1. **Assign continuous `[start, end]` time windows** (`~15–30 min` each) to parallel chapter workers (or process sequentially in fresh contexts) so every second—including opening/closing tails, digressions, and Q&As—has an explicit owner.
+1. **Assign continuous `[start, end]` time windows** (`~15–30 min` each) to parallel chapter workers (or process sequentially in fresh contexts) so every second (including opening/closing tails, digressions, and Q&As) has an explicit owner.
 2. **Issue a brief Pre-Map Concept-Ownership & Style Contract** before dispatch: owned concepts per chapter, shared notation/terminology, `[N]` citation convention, and epistemic callout format (`> **Correction:**` / `> [!CORRECTION]`).
 3. **Skip manual prose coverage ledgers:** They burn tokens and fail when the model audits itself. Instead, require workers to return clean chapter prose with dense inline source ranges (`<=10 min` per coherent passage) and explicitly teach Q&As and no-slide explanations.
 4. **Non-native workers on high-motion or uncaptioned spans:** Delegate only those bounded packets to a video-native model for timed transcript + timed observations, then synthesize in the chapter writer.
@@ -44,5 +44,5 @@ python S/lint_lesson.py W/lesson.md --coverage W/timeline.json --strict
 python S/lint_lesson.py W/ch01.md W/ch02.md --coverage "Day 1=W/day1.json" --coverage "Day 2=W/day2.json" --strict
 ```
 
-- `lint_lesson.py --coverage` merges cited source ranges per recording (crediting only endpoints of overbroad `>10 min` umbrella spans, padding standalone point stamps by default `±30s`, and flagging gaps `>=120s`), subtracts verified silent-and-frozen `skipped_spans`, and reports the longest uncovered head, interior, and tail gaps with neighboring manuscript lines. Timestamp coverage verifies temporal distribution—not semantic completeness.
+- `lint_lesson.py --coverage` merges cited source ranges per recording (crediting only endpoints of overbroad `>10 min` umbrella spans, padding standalone point stamps by default `±30s`, and flagging gaps `>=120s`), subtracts verified silent-and-frozen `skipped_spans`, and reports the longest uncovered head, interior, and tail gaps with neighboring manuscript lines. Timestamp coverage verifies temporal distribution, not semantic completeness.
 - Re-open only the flagged `coverage_gap` windows: either teach the missing content or record verified non-instructional skips (breaks, dead air, hold music) in an external JSON file passed via `--allow-gaps W/gaps.json` (`[{"start": "00:45:00", "end": "00:52:00", "reason": "coffee break with hold music", "audio_verified": true}]`; include `"source": "Day 1"` when using multiple `--coverage` specs, and set `"audio_verified": true` when a verified break overlaps non-silent audio like music or room chatter so `--strict` passes). Keep gap-disposition files out of learner prose.

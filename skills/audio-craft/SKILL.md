@@ -10,7 +10,7 @@ Build realistic, artifact-free soundscapes, foley, physical impacts, biological 
 
 ## 1. Empirical Source Rule (Procedural vs. Hybrid)
 
-Match the source to real acoustic physics instead of forcing procedural hacks past their physical ceiling—and never ban intentional creative primitives:
+Match the source to real acoustic physics instead of forcing procedural hacks past their physical ceiling, and never ban intentional creative primitives:
 
 | Sound Class | Best Route | Why / Trap to Avoid |
 |---|---|---|

@@ -9,7 +9,7 @@ Prevents lazy agent accumulation over time:
   5. Capabilities ledger freshness & auto-generated ROUTING.md / CAPABILITIES.md parity
   6. Zero tracked junk (.bak/.tmp/.pyc/oversized blobs) and valid Python syntax across all scripts
   7. Model-default parity (AGENTS.md <-> harness-defaults.json) & model-agnostic skills guard (no hardcoded model routing/slugs in skills)
-  8. No em dashes in always-loaded prose (AGENTS.md, overrides, skill descriptions) or the public-writing skills
+  8. No em dashes in authored prose (AGENTS.md, overrides, every authored skill doc) and no unclosed code fences that could hide them
 
 Usage:
     python -B tools/lint_agent_sync.py [--repo <path>] [--strict] [--install-hook]
@@ -84,9 +84,15 @@ SKILL_MODEL_NAME_PATTERN = re.compile(
     r")\b"
 )
 
-# Agents copy the punctuation they read, so always-loaded prose and the public-writing skills must not contain em dashes
+# Agents copy the punctuation they read, so no authored rule or skill doc may contain em dashes in prose
 EM_DASH = "\u2014"
-EM_DASH_FREE_SKILLS = frozenset({"humanizer", "github-follow-up"})
+# Rendered from capabilities-ledger.json and parity-checked against it, so they are not authored prose
+GENERATED_MDS = frozenset({
+    "skills/agent-loop/references/CAPABILITIES.md",
+    "skills/agent-loop/references/ROUTING.md",
+})
+# A backtick fence's info string cannot contain backticks (otherwise the line is an inline code span)
+FENCE_PATTERN = re.compile(r"\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 INLINE_CODE_PATTERN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 
 
@@ -111,25 +117,38 @@ def _example_strings(text: str):
             yield number, value
 
 
-def _strip_fenced_code(text: str) -> str:
-    """Replace fenced code blocks (``` or ~~~) with empty lines so line numbers stay accurate."""
+def _scan_fences(text: str) -> tuple[str, list[int]]:
+    """Blank fenced code blocks (line numbers stay accurate) and list the opener lines of unclosed fences.
+
+    As in CommonMark, a closer repeats the opener's character at least as many times and has no info string.
+    A same-or-longer fence *with* an info string inside an open block means the outer closer is missing
+    (or the outer fence needs more characters), so the outer opener is reported instead of guessing.
+    """
     out: list[str] = []
-    in_fence = False
-    fence_char = ""
-    for line in text.splitlines():
-        s = line.lstrip()
-        if not in_fence:
-            if s.startswith("```") or s.startswith("~~~"):
-                in_fence = True
-                fence_char = s[:3]
-                out.append("")
-                continue
-            out.append(line)
-        else:
-            if s.startswith(fence_char):
-                in_fence = False
-            out.append("")
-    return "\n".join(out)
+    unclosed: list[int] = []
+    fence = ""
+    opened_at = 0
+    for idx, line in enumerate(text.splitlines(), 1):
+        m = FENCE_PATTERN.match(line)
+        if not fence:
+            if m:
+                fence, opened_at = m.group(1), idx
+            out.append("" if m else line)
+            continue
+        out.append("")
+        if m and m.group(1).startswith(fence):
+            if m.group(2).strip():
+                unclosed.append(opened_at)
+                fence, opened_at = m.group(1), idx
+            else:
+                fence = ""
+    if fence:
+        unclosed.append(opened_at)
+    return "\n".join(out), unclosed
+
+
+def _strip_fenced_code(text: str) -> str:
+    return _scan_fences(text)[0]
 
 
 def _strip_yaml_inline_comment(val: str) -> str:
@@ -236,15 +255,24 @@ def _check_markdown_links(
                     )
 
 
-def _check_em_dashes(text: str, rel: str, blockers: list[dict[str, str]], *, where: str = "") -> None:
-    """Block literal em dashes outside fenced code and inline code spans (`where` labels a sub-field, not a line)."""
-    for idx, line in enumerate(_strip_fenced_code(text).splitlines(), 1):
+def _check_em_dashes(text: str, rel: str, blockers: list[dict[str, str]]) -> None:
+    """Block literal em dashes outside code, plus any unclosed fence that would exempt prose from the check."""
+    clean, unclosed = _scan_fences(text)
+    for idx in unclosed:
+        _add(
+            blockers,
+            "code-fence",
+            f"{rel}:{idx}",
+            "unclosed code fence hides the text after it from prose checks",
+            "close the fence, or give an outer fence more characters than the fences nested in it",
+        )
+    for idx, line in enumerate(clean.splitlines(), 1):
         if EM_DASH in INLINE_CODE_PATTERN.sub("", line):
             _add(
                 blockers,
                 "em-dash",
-                rel if where else f"{rel}:{idx}",
-                f"literal em dash (U+2014) in {where or 'prose'}",
+                f"{rel}:{idx}",
+                "literal em dash (U+2014) in prose",
                 "use a comma, period, parentheses, or colon (or put a required literal in a code span)",
             )
 
@@ -342,10 +370,6 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             elif len(sk_desc) > BUDGETS["skill_desc_warn_chars"]:
                 _add(warnings, "budget", f"{srel}/SKILL.md", f"frontmatter description is verbose ({len(sk_desc)} chars)", "consider tightening under 450 chars")
 
-            # Fully scanned skills already cover their own frontmatter below
-            if sdir.name not in EM_DASH_FREE_SKILLS:
-                _check_em_dashes(sk_desc, f"{srel}/SKILL.md", blockers, where="frontmatter description")
-
             b_len = len(raw.encode("utf-8"))
             n_lines = len(raw.splitlines())
             if b_len > BUDGETS["skill_md_max_bytes"] or n_lines > BUDGETS["skill_md_max_lines"]:
@@ -422,8 +446,10 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             for md in all_md:
                 stats["md_checked"] += 1
                 _check_markdown_links(md, repo, blockers)
-                if sdir.name in EM_DASH_FREE_SKILLS:
-                    _check_em_dashes(md.read_text(encoding="utf-8", errors="ignore"), md.relative_to(repo).as_posix(), blockers)
+                md_rel = md.relative_to(repo).as_posix()
+                if md_rel not in GENERATED_MDS:
+                    # The raw text includes SKILL.md frontmatter, so descriptions are covered too
+                    _check_em_dashes(md.read_text(encoding="utf-8", errors="ignore"), md_rel, blockers)
 
     # Total always-loaded system-prompt footprint across harnesses (merge overlays by skill name to match setup-links.ps1)
     harness_desc_totals: dict[str, int] = {"base": sum(desc_bytes_by_root["skills"].values())}

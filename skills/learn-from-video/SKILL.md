@@ -12,13 +12,13 @@ metadata:
 
 # Learn from video
 
-**Fast exit for native video+audio models:** If answering an ordinary question (not authoring a saved lesson) on a single clip within your runtime’s attachment/duration limits (e.g., `<=24 MiB` on Antigravity, `<=15–20 min`), watch directly and stop here—skip the scripts and reference guides. For a narrow single-topic question on a longer recording (`>20 min`), locate the passage via `clean_vtt.py --find --context`, VideoSeek, or `scout_video.py` and inspect only that bounded window. Inspect a cropped `frame_sheet.py` only if a tiny label or sub-second transition is illegible.
+**Fast exit for native video+audio models:** If answering an ordinary question (not authoring a saved lesson) on a single clip within your runtime’s attachment/duration limits (e.g., `<=24 MiB` on Antigravity, `<=15–20 min`), watch directly and stop here; skip the scripts and reference guides. For a narrow single-topic question on a longer recording (`>20 min`), locate the passage via `clean_vtt.py --find --context`, VideoSeek, or `scout_video.py` and inspect only that bounded window. Inspect a cropped `frame_sheet.py` only if a tiny label or sub-second transition is illegible.
 
 Load only the guide your task needs:
-- [Saved lessons & offline reader](references/output-contract.md) — standalone Markdown, editorial/cross-channel checks, Unicode/MathML equations, `lint_lesson.py --coverage --strict`, and HTML rendering.
-- [Long recordings (full-coverage lessons >20 min or >24 MiB)](references/long-recordings.md) — byte-capped chunking (`<=23 MB` / ~21.9 MiB), static-slide `.m4a` middle tier, continuous time-window chapters, Pre-Map ownership contract, and deterministic gap checks.
-- [Local media tools & non-native inspection](references/portable-tools.md) — caption search/compact reading, `frame_sheet.py`, `capture_frames.py`, `scout_video.py`, and optional local VideoSeek.
-- [Collection triage](references/source-triage.md) — study selection across multiple sources, multi-source synthesis, and `learnharness-mcp` handoff.
+- [Saved lessons & offline reader](references/output-contract.md): standalone Markdown, editorial/cross-channel checks, Unicode/MathML equations, `lint_lesson.py --coverage --strict`, and HTML rendering.
+- [Long recordings (full-coverage lessons >20 min or >24 MiB)](references/long-recordings.md): byte-capped chunking (`<=23 MB` / ~21.9 MiB), static-slide `.m4a` middle tier, continuous time-window chapters, Pre-Map ownership contract, and deterministic gap checks.
+- [Local media tools & non-native inspection](references/portable-tools.md): caption search/compact reading, `frame_sheet.py`, `capture_frames.py`, `scout_video.py`, and optional local VideoSeek.
+- [Collection triage](references/source-triage.md): study selection across multiple sources, multi-source synthesis, and `learnharness-mcp` handoff.
 
 ## Input-modality routing
 
@@ -35,5 +35,5 @@ Check the reader’s input types first. Never open video or audio in a text or s
 ## Core invariants
 
 - **Anchor evidence to original source time:** Verify numbers, labels, units, and final states against the screen; separate observation, correction, and inference.
-- **Full-recording completeness is mechanical, not self-reported:** Partition multi-hour recordings by continuous `[start, end]` time windows—never slide ranges—so no-slide explanations, audience Q&As, and opening/closing tails always have an owner. Verify coverage with `lint_lesson.py --coverage ... --strict` before finishing.
+- **Full-recording completeness is mechanical, not self-reported:** Partition multi-hour recordings by continuous `[start, end]` time windows (never slide ranges) so no-slide explanations, audience Q&As, and opening/closing tails always have an owner. Verify coverage with `lint_lesson.py --coverage ... --strict` before finishing.
 - **Saved lessons obey the output contract:** Use Unicode or Presentation `<math>` MathML (never raw `$...$` LaTeX), keep pipeline/script/path details out of learner prose, and pass `lint_lesson.py` before delivering Markdown or rendering HTML.

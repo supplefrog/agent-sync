@@ -15,7 +15,7 @@ Use this contract when authoring standalone Markdown lessons, coursebooks, or se
 ## Author a Markdown file
 
 - **Structure:** Use a single `#` title (0–1 per file in multi-file coursebooks, at least 1 across the set), distinct headings, and a blank line before every list.
-- **Dense source timestamps:** Anchor every coherent passage (`<=10 min`), Q&A, no-slide explanation, and session tail with original source time ranges in inline code—e.g., `` `14:22–18:40` `` or `` `Day 1 01:40:15–01:45:40` ``. Identify the recording when covering multiple videos. Avoid overbroad umbrella ranges (`>10 min`); `--coverage` credits only their endpoints.
+- **Dense source timestamps:** Anchor every coherent passage (`<=10 min`), Q&A, no-slide explanation, and session tail with original source time ranges in inline code, e.g., `` `14:22–18:40` `` or `` `Day 1 01:40:15–01:45:40` ``. Identify the recording when covering multiple videos. Avoid overbroad umbrella ranges (`>10 min`); `--coverage` credits only their endpoints.
 - **Epistemic callouts & citations:** Place corrections, design limits, and updates beside the claim using `> **Correction:**`, `> **Design limit:**`, `> **Modern update:**` (or `> [!CORRECTION]`, `> [!LIMIT]`, `> [!UPDATE]`). Match every inline citation `[1]` to a numbered entry (`- [1] [Title](https://example.org/)`) under `## Sources` or `## References`, renumbered consistently across chapters.
 - **Zero pipeline leakage:** Keep local file paths (`C:\...`, `/Users/...`), clip-local offsets (`at 01:20 in the clip`), frame/packet counts (`extracted 12 frames`), and script names (`slice_clip.py`, `frame_sheet.py`, etc.) out of learner prose.
 - **Figures:** Prefer matching PDF originals; capture the recording (`capture_frames.py`) for live annotations, cursor context, or states absent from slides. Verify labels, scales, axes, and legends at reading size. Preserve original bytes/credits; label added teaching diagrams clearly and link them as local `.svg` files (never paste raw inline `<svg>`). Keep figures inside the lesson directory with alt text and an italic caption explaining *what to notice*:
@@ -26,7 +26,7 @@ Use this contract when authoring standalone Markdown lessons, coursebooks, or se
 *The curves separate only after the intervention. Source at `04:20`.*
 ```
 
-- **Equations & retrieval checks:** Use Unicode or Presentation MathML (`<math>`) for equations—never raw `$...$` or `$$...$$` LaTeX, active HTML, or literal strikethrough. Place answers in collapsible disclosures (2–3 quick checks for short clips; deeper application problems for full lectures):
+- **Equations & retrieval checks:** Use Unicode or Presentation MathML (`<math>`) for equations, never raw `$...$` or `$$...$$` LaTeX, active HTML, or literal strikethrough. Place answers in collapsible disclosures (2–3 quick checks for short clips; deeper application problems for full lectures):
 
 ```markdown
 <details markdown="1"><summary>Check your answer</summary>
