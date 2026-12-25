@@ -17,8 +17,7 @@ Universal operating principles and routing across hosts.
 - **Workspace Hygiene:** Adopt useful helpers/artifacts cleanly and remove dead scratch files, build leftovers, helper threads, orphaned worktrees, and temp clones.
 
 ## Skills & Overrides (`C:\Users\E\Documents\Projects\agent-sync`)
-- Install reusable skills in `skills/<name>/SKILL.md` (lean, only needed scripts/refs; not `~/.codex/skills`, `~/.gemini/config/skills`, or per-project dirs unless project-specific); use `skills-codex/` or `skills-antigravity/` only for harness-exclusive skills.
-- Keep universal rules in `AGENTS.md`, harness-specific rules in `overrides/<harness>.md` (gate Gemini-only rules in `overrides/antigravity.md`), and shared MCPs in `mcps.json` (mirror to T3 Code via `t3_mcp_server_update` and `~/.pi/agent/mcp.json` with `exposure: "codemode"`). Re-run `.\setup-links.ps1` only after editing those files (`README.md`).
+- Install reusable skills only in `skills/<name>/SKILL.md` (lean, no harness-dir installs; `skills-codex/` or `skills-antigravity/` only when harness-exclusive). Universal rules live in `AGENTS.md`, harness rules in `overrides/<harness>.md`, shared MCPs in `mcps.json` (mirror to T3 via `t3_mcp_server_update`). Re-run `.\setup-links.ps1` after editing those files (`README.md`).
 
 ## Model Routing & Verification
 - **Role split (apply consistently across delegation, DAGs, hillclimb, `council`, and swarms):**
@@ -32,5 +31,5 @@ Universal operating principles and routing across hosts.
 - **Images & texture sheets:** Default to **ChatGPT Images 2.6** in the signed-in T3 side browser (`preview_*`) for raster images, animated GIFs, 3D-consistent multi-view refs, and scene-matched orthographic PBR texture plates.
 
 ## Interactive Visual Controls
-- **Show, Don't Tell (Visual-First):** Pretend the user can't read: render UI/art/layout variants, design recs, or visual tradeoffs **inline first** (`html_preview` + `html_render`) in unified multi-option sheets/mockups instead of prose; for existing-app upgrades, always compare against the **actual rendered UI** (real screenshots or live DOM + real patches, never synthetic wireframes); keep text to a crisp label or choice prompt.
-- Render visual comparisons (unified multi-option sheets/views without unrequested controls) and compact task-fit param controls inline (`html_preview` + `html_render`), wiring only real pipeline params (sliders, toggles, split wipe, zoom, reset, copyable params); external HTML viewer only when full-screen expansion is needed and unavailable inline; use **interactive curves** (RGB/luma, hue-vs-sat/lum) **only for actual color/tone grading**, never bolted onto plain or Blender comparisons.
+- **Show, Don't Tell (Visual-First):** Pretend the user can't read: render UI/art/layout variants, visual tradeoffs, and compact task-fit controls **inline first** (`html_preview` + `html_render`) in unified multi-option sheets/mockups instead of prose (external HTML viewer only when full-screen expansion is needed and unavailable inline); keep text to a crisp label or choice prompt.
+- For existing-app upgrades, always compare against the **actual rendered UI** (real screenshots or live DOM + real patches, never synthetic wireframes). Wire only real pipeline params (sliders, toggles, split wipe, zoom, reset, copyable params; no unrequested controls); use **interactive curves** (RGB/luma, hue-vs-sat/lum) **only for actual color/tone grading**, never on plain or Blender comparisons.

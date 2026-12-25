@@ -1616,7 +1616,7 @@ class SkillEvalRunnerTests(unittest.TestCase):
 
 
 class CapabilityProbeTests(unittest.TestCase):
-    def test_live_ledger_valid_and_capabilities_md_in_sync(self) -> None:
+    def test_live_ledger_valid_and_routing_md_in_sync(self) -> None:
         ledger = cp.load_ledger(REFS_DIR / "capabilities-ledger.json")
         self.assertGreaterEqual(len(ledger["probes"]), 5)
 
@@ -1625,8 +1625,6 @@ class CapabilityProbeTests(unittest.TestCase):
             "render-md",
             "--ledger",
             str(REFS_DIR / "capabilities-ledger.json"),
-            "--out",
-            str(REFS_DIR / "CAPABILITIES.md"),
             "--render-routing",
             str(REFS_DIR / "ROUTING.md"),
             "--check",

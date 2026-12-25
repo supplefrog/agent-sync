@@ -28,6 +28,6 @@ Get `persistent`-mode tenacity at linear token cost, and never accumulate 30 tur
 
 ## 3. Self-Improving Hygiene (Compound Without Bloat)
 - **Promote primitives, not prose:** After a winning run, only promote general `<150`-line helpers or structured checks (`priors.json`, executable gates, critic checks) that help future scenes; never dump project-specific prose into `SKILL.md`.
-- **Supersede stale entries immediately:** Whenever a newer empirical proof beats an older entry in `references/capabilities-ledger.json`, archive the old probe and re-render `ROUTING.md` / `CAPABILITIES.md` via `scripts/capability_probe.py` so outdated advice never poisons future runs.
+- **Supersede stale entries immediately:** Whenever a newer empirical proof beats an older entry in `references/capabilities-ledger.json`, delete the superseded probe (Git keeps history) and re-render `ROUTING.md` via `scripts/capability_probe.py` so outdated advice never poisons future runs.
 - **Rewrites:** Compare against the reference and prior best result. Preserve proven quality, not a particular stack or preset.
 - Optional formal A/B skill evals live in `scripts/skill_eval_runner.py` (`references/shortcut-traps.suite.json`).

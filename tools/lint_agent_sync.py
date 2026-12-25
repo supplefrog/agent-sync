@@ -6,7 +6,7 @@ Prevents lazy agent accumulation over time:
   2. Skill frontmatter validity, description cap, SKILL.md size budget, and non-blocking sprawl warnings
   3. Anti-playbook-accumulation (reference count/size caps, zero orphans, zero broken links, no versioned dump docs)
   4. Anti-project-leak guard (no scratch paths or project-specific overfits in reusable skills/rules)
-  5. Capabilities ledger freshness & auto-generated ROUTING.md / CAPABILITIES.md parity
+  5. Capabilities ledger freshness & auto-generated ROUTING.md parity
   6. Zero tracked junk (.bak/.tmp/.pyc/oversized blobs) and valid Python syntax across all scripts
   7. Model-default parity (AGENTS.md <-> harness-defaults.json) & model-agnostic skills guard (no hardcoded model routing/slugs in skills)
   8. No em dashes in authored prose (AGENTS.md, overrides, every authored skill doc) and no unclosed code fences that could hide them
@@ -86,9 +86,8 @@ SKILL_MODEL_NAME_PATTERN = re.compile(
 
 # Agents copy the punctuation they read, so no authored rule or skill doc may contain em dashes in prose
 EM_DASH = "\u2014"
-# Rendered from capabilities-ledger.json and parity-checked against it, so they are not authored prose
+# Rendered from capabilities-ledger.json and parity-checked against it, so it is not authored prose
 GENERATED_MDS = frozenset({
-    "skills/agent-loop/references/CAPABILITIES.md",
     "skills/agent-loop/references/ROUTING.md",
 })
 # A backtick fence's info string cannot contain backticks (otherwise the line is an inline code span)
@@ -395,7 +394,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             ref_dir = sdir / "references"
             if ref_dir.is_dir():
                 ref_mds = sorted(ref_dir.glob("*.md"))
-                authored_refs = [p for p in ref_mds if p.name not in ("CAPABILITIES.md", "ROUTING.md")]
+                authored_refs = [p for p in ref_mds if p.name != "ROUTING.md"]
                 if len(authored_refs) > BUDGETS["skill_max_ref_files"]:
                     _add(
                         blockers,
@@ -414,7 +413,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                             f"versioned/dump playbook filename '{rf.name}'",
                             "merge lessons into the canonical reference doc instead of accumulating versioned files",
                         )
-                    if rf.name not in ("CAPABILITIES.md", "ROUTING.md"):
+                    if rf.name != "ROUTING.md":
                         rb = rf.stat().st_size
                         if rb > BUDGETS["ref_md_max_bytes"]:
                             _add(
@@ -492,7 +491,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
         if sroot.is_dir():
             scan_examples.extend(sorted(sroot.rglob("*.example.json")))
             for md in sorted(sroot.rglob("*.md")):
-                if md.name in ("CAPABILITIES.md", "ROUTING.md"):
+                if md.name == "ROUTING.md":
                     continue
                 scan_mds.append(md)
 
@@ -517,10 +516,9 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                     "generalize the rule to be scene/project-agnostic and remove private scratch paths",
                 )
 
-    # 5. Capabilities ledger freshness & deterministic ROUTING.md / CAPABILITIES.md parity
+    # 5. Capabilities ledger freshness & deterministic ROUTING.md parity
     cp_script = repo / "skills/agent-loop/scripts/capability_probe.py"
     ledger_p = repo / "skills/agent-loop/references/capabilities-ledger.json"
-    cap_md = repo / "skills/agent-loop/references/CAPABILITIES.md"
     routing_md = repo / "skills/agent-loop/references/ROUTING.md"
     if cp_script.is_file() and ledger_p.is_file():
         sys_added = False
@@ -542,19 +540,8 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                     "ledger-stale",
                     "skills/agent-loop/references/capabilities-ledger.json",
                     f"{stale_rep['stale_count']} stale active probe(s): {stale_ids}",
-                    "re-verify or archive stale probes via capability_probe.py and re-render ROUTING.md",
+                    "re-verify or remove stale probes via capability_probe.py and re-render ROUTING.md",
                 )
-            if cap_md.is_file():
-                expected_cap = cp.render_markdown(ledger).replace("\r\n", "\n")
-                actual_cap = cap_md.read_text(encoding="utf-8").replace("\r\n", "\n")
-                if actual_cap != expected_cap:
-                    _add(
-                        blockers,
-                        "ledger-drift",
-                        "skills/agent-loop/references/CAPABILITIES.md",
-                        "CAPABILITIES.md is out of sync with capabilities-ledger.json",
-                        "run capability_probe.py render-md --render-routing to regenerate",
-                    )
             if routing_md.is_file():
                 expected_rt = cp.render_routing_markdown(ledger).replace("\r\n", "\n")
                 actual_rt = routing_md.read_text(encoding="utf-8").replace("\r\n", "\n")

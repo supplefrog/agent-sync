@@ -2,7 +2,7 @@
 
 # Live Capability Routing Table (`agent-loop`)
 
-Default lean routing table. Full benchmarks live in `CAPABILITIES.md` (`capability_probe.py compare --domain <domain> --format text`).
+Default lean routing table. Full benchmarks live in `capabilities-ledger.json` (`capability_probe.py compare --domain <domain> --format text`).
 
 | Domain | Winner | 1-Line Rule | #1 Trap |
 | --- | --- | --- | --- |

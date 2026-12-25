@@ -4,7 +4,7 @@
 Breaks stale model training cutoffs by recording 5-minute empirical A/B probes
 in a structured JSON ledger (single source of truth), computing quantitative
 arm deltas, detecting stale benchmarks, and deterministically rendering
-references/CAPABILITIES.md.
+references/ROUTING.md.
 
 Pure Python stdlib.
 """
@@ -428,7 +428,7 @@ def render_routing_markdown(ledger: dict[str, Any]) -> str:
         "",
         "# Live Capability Routing Table (`agent-loop`)",
         "",
-        "Default lean routing table. Full benchmarks live in `CAPABILITIES.md` (`capability_probe.py compare --domain <domain> --format text`).",
+        "Default lean routing table. Full benchmarks live in `capabilities-ledger.json` (`capability_probe.py compare --domain <domain> --format text`).",
         "",
         "| Domain | Winner | 1-Line Rule | #1 Trap |",
         "| --- | --- | --- | --- |",
@@ -480,10 +480,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_cmp.add_argument("--tag", help="Filter probes by tag")
     p_cmp.add_argument("--format", choices=["json", "text"], default="json", help="Output format")
 
-    p_md = sub.add_parser("render-md", help="Render CAPABILITIES.md (and optional compact ROUTING.md) from capabilities-ledger.json")
+    p_md = sub.add_parser("render-md", help="Render compact ROUTING.md (and optional full markdown) from capabilities-ledger.json")
     p_md.add_argument("--ledger", default=str(DEFAULT_LEDGER_PATH), help="Path to capabilities-ledger.json")
-    p_md.add_argument("--out", default=str(DEFAULT_MD_PATH), help="Output CAPABILITIES.md path")
-    p_md.add_argument("--render-routing", help="Optional compact ROUTING.md path to render/check alongside CAPABILITIES.md")
+    p_md.add_argument("--out", default=None, help="Optional full markdown output path")
+    p_md.add_argument("--render-routing", help="Compact ROUTING.md path to render/check")
     p_md.add_argument("--check", action="store_true", help="Verify outputs match rendered ledger without writing")
 
     p_stale = sub.add_parser("stale-check", help="Check whether any active capability probes exceed TTL")
@@ -574,12 +574,16 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "render-md":
             ledger = load_ledger(args.ledger)
-            md = render_markdown(ledger)
-            out_path = Path(args.out)
-            rt_md = render_routing_markdown(ledger) if args.render_routing else None
+            out_path = Path(args.out) if args.out else None
             rt_path = Path(args.render_routing) if args.render_routing else None
+            if out_path is None and rt_path is None:
+                rt_path = DEFAULT_ROUTING_PATH
+            md = render_markdown(ledger) if out_path is not None else None
+            rt_md = render_routing_markdown(ledger) if rt_path is not None else None
             if args.check:
-                checks_to_verify = [(out_path, md)]
+                checks_to_verify: list[tuple[Path, str]] = []
+                if out_path is not None and md is not None:
+                    checks_to_verify.append((out_path, md))
                 if rt_path is not None and rt_md is not None:
                     checks_to_verify.append((rt_path, rt_md))
                 for target_p, expected_txt in checks_to_verify:
@@ -592,18 +596,19 @@ def main(argv: list[str] | None = None) -> int:
                             + "\n"
                         )
                         return 1
-                payload: dict[str, Any] = {"in_sync": True, "path": str(out_path.resolve())}
+                payload: dict[str, Any] = {"in_sync": True}
+                if out_path is not None:
+                    payload["path"] = str(out_path.resolve())
                 if rt_path is not None:
                     payload["routing_path"] = str(rt_path.resolve())
                 sys.stdout.write(json.dumps(payload, indent=2) + "\n")
                 return 0
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(md, encoding="utf-8")
-            result: dict[str, Any] = {
-                "rendered": str(out_path.resolve()),
-                "probes": len(ledger["probes"]),
-                "bytes": len(md.encode("utf-8")),
-            }
+            result: dict[str, Any] = {"probes": len(ledger["probes"])}
+            if out_path is not None and md is not None:
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_text(md, encoding="utf-8")
+                result["rendered"] = str(out_path.resolve())
+                result["bytes"] = len(md.encode("utf-8"))
             if rt_path is not None and rt_md is not None:
                 rt_path.parent.mkdir(parents=True, exist_ok=True)
                 rt_path.write_text(rt_md, encoding="utf-8")

@@ -1,6 +1,6 @@
 ---
 name: recover-chrome-remote-desktop
-description: Diagnose and restore an authorized Windows Chrome Remote Desktop host that disappeared, shows offline, or is stuck on Starting host. Use when inspecting the local chromoting service, starting it from an elevated shell when required, finishing legitimate CRD host setup, and verifying that the device is visible online.
+description: Diagnose and restore an authorized Windows Chrome Remote Desktop host that disappeared, shows offline, or is stuck on Starting host, and verify it appears online.
 ---
 
 # Recover Chrome Remote Desktop

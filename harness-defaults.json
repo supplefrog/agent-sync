@@ -60,16 +60,16 @@
   "t3": {
     "settings": {
       "defaultModelSelection": {
-        "instanceId": "antigravity",
-        "model": "gemini-4-neon"
+        "instanceId": "pi",
+        "model": "openai-codex/gpt-6.3-astra"
       },
       "textGenerationModelSelection": {
-        "instanceId": "codex",
-        "model": "gpt-5.5",
+        "instanceId": "claudeAgent",
+        "model": "claude-sonnet-5-5",
         "options": [
           {
-            "id": "reasoningEffort",
-            "value": "medium"
+            "id": "effort",
+            "value": "low"
           }
         ]
       },
@@ -81,22 +81,6 @@
       "enableDeviceSupport": true,
       "sidebarAutoSettleAfterDays": null,
       "providerInstances": {
-        "antigravity": {
-          "driver": "antigravity",
-          "displayName": "Antigravity",
-          "enabled": true,
-          "usageAccess": "allowed"
-        },
-        "pi": {
-          "driver": "pi",
-          "enabled": true,
-          "usageAccess": "allowed",
-          "config": {
-            "binaryPath": "C:\\Users\\E\\AppData\\Roaming\\fnm\\node-versions\\v24.12.0\\installation\\pi.cmd",
-            "launchArgs": "",
-            "customModels": []
-          }
-        },
         "claudeAgent": {
           "driver": "claudeAgent",
           "enabled": true,
@@ -108,10 +92,6 @@
             "launchArgs": ""
           }
         },
-        "codex": {
-          "driver": "codex",
-          "usageAccess": "allowed"
-        },
         "opencode": {
           "driver": "opencode",
           "enabled": false
@@ -119,32 +99,39 @@
         "grok": {
           "driver": "grok",
           "enabled": false
+        },
+        "antigravity": {
+          "driver": "antigravity",
+          "displayName": "Antigravity",
+          "enabled": true,
+          "usageAccess": "allowed"
+        },
+        "codex": {
+          "driver": "codex",
+          "usageAccess": "allowed"
+        },
+        "pi": {
+          "driver": "pi",
+          "enabled": true,
+          "usageAccess": "allowed",
+          "config": {
+            "binaryPath": "C:\\Users\\E\\AppData\\Roaming\\fnm\\node-versions\\v24.12.0\\installation\\pi.cmd",
+            "launchArgs": "",
+            "customModels": []
+          }
         }
       },
       "providerModelPreferences": {
-        "antigravity": {
+        "codex": {
           "hiddenModels": [
-            "gpt-oss-120b-medium",
-            "gemini-4-argon",
-            "gemini-4-hydrogen",
-            "gemini-pro-orchestrator-g1-pro",
-            "gemini-3.8-flash",
-            "gemini-pro-orchestrator-argon",
-            "gemini-pro-orchestrator",
-            "gemini-4-carbon"
-          ],
-          "modelOrder": []
-        },
-        "pi": {
-          "hiddenModels": [
-            "openai-codex/gpt-5.6-luna",
-            "openai-codex/gpt-5.6-sol",
-            "openai-codex/gpt-5.6-terra",
-            "openai-codex/gpt-6-astra",
-            "openai-codex/gpt-6-luna",
-            "openai-codex/gpt-6-sol",
-            "openai-codex/gpt-6.1-terra",
-            "openai-codex/gpt-6.2-astra"
+            "gpt-5.6-terra",
+            "gpt-5.6-luna",
+            "gpt-5.6-sol",
+            "gpt-6.1-sol",
+            "gpt-6.1-terra",
+            "gpt-6-astra",
+            "gpt-6-luna",
+            "gpt-6-sol"
           ],
           "modelOrder": []
         },
@@ -159,20 +146,42 @@
             "claude-opus-4-8",
             "claude-opus-5",
             "claude-fable-5",
-            "claude-fable-5-1"
+            "claude-fable-5-1",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
+            "claude-opus-5-5"
           ],
           "modelOrder": []
         },
-        "codex": {
+        "antigravity": {
           "hiddenModels": [
-            "gpt-5.6-terra",
-            "gpt-5.6-luna",
-            "gpt-5.6-sol",
-            "gpt-6.1-sol",
-            "gpt-6.1-terra",
-            "gpt-6-astra",
-            "gpt-6-luna",
-            "gpt-6-sol"
+            "gpt-oss-120b-medium",
+            "gemini-4-argon",
+            "gemini-4-hydrogen",
+            "gemini-pro-orchestrator-g1-pro",
+            "gemini-3.8-flash",
+            "gemini-pro-orchestrator-argon",
+            "gemini-pro-orchestrator",
+            "gemini-4-carbon",
+            "claude-sonnet-5-5",
+            "gemini-helium",
+            "claude-opus-5-5"
+          ],
+          "modelOrder": []
+        },
+        "pi": {
+          "hiddenModels": [
+            "openai-codex/gpt-5.6-luna",
+            "openai-codex/gpt-5.6-sol",
+            "openai-codex/gpt-5.6-terra",
+            "openai-codex/gpt-6-astra",
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6-sol",
+            "openai-codex/gpt-6.1-terra",
+            "openai-codex/gpt-6.2-astra",
+            "openai-codex/gpt-6.2-sol",
+            "openai-codex/gpt-6.1-sol"
           ],
           "modelOrder": []
         }
@@ -186,9 +195,24 @@
       "htmlPreviewWidth": "chat",
       "usageLimitsShowUsed": false,
       "effortDisplay": "label",
+      "loadBalancingEnabled": false,
+      "loadBalancingWeights": {},
+      "appearanceContrast": 100,
       "panelAnimationDurationMs": 0,
+      "browserDefaultViewport": {
+        "_tag": "fill"
+      },
+      "browserDefaultZoomFactor": 1,
+      "browserDefaultAppearance": "system",
+      "browserRecordingFrameRate": 30,
+      "browserRecordingShowKeyPresses": false,
+      "browserRecordingShowMousePresses": false,
+      "browserLinkTarget": "app",
       "browserSearchEngine": "duckduckgo",
+      "browserCustomSearchUrl": "",
       "browserAutoShowFloatingPreview": true,
+      "browserProfiles": [],
+      "browserDefaultProfileId": "default",
       "confirmQuit": "hold",
       "confirmThreadArchive": false,
       "confirmTerminalClose": true,
@@ -197,25 +221,80 @@
       "diffFilesCollapsed": true,
       "diffIgnoreWhitespace": true,
       "diffLayout": "stacked",
+      "environmentIdentificationMode": "artwork",
       "glassOpacity": 80,
       "fontSizeInterface": 16,
       "fontSizePrompt": 14,
       "fontSizeCode": 13,
       "fontSizeTerminal": 12,
+      "fontFamilyCode": "",
+      "fontFamilyComposer": "",
+      "fontFamilySans": "",
+      "fontFamilyTerminal": "",
+      "fontSmoothing": true,
+      "labsWarningAccepted": false,
+      "persistComposerContextStrip": false,
+      "sharedPanelWidth": false,
+      "pullRequestLinksOpenInApp": true,
+      "composerRichTextEnabled": true,
       "sendShortcut": "enter",
       "followUpBehavior": "steer",
       "sideThreadOpenTarget": "panel",
       "proactivePanelsEnabled": false,
       "showSkillsInSlashMenu": true,
+      "boringSidebarEnabled": false,
+      "boringSidebarMultilineRows": false,
+      "threadPopoutWindowsEnabled": false,
       "toolCallVisibility": "showAll",
+      "openThreadsAtLastUserMessage": false,
+      "screenReaderAnnouncements": "status",
+      "screenReaderWindowTitle": false,
+      "threadDetailsUsageEnabled": false,
+      "threadDetailsItems": {},
+      "threadDetailsOrder": [],
+      "sidebarRowLayout": {},
+      "sidebarRowLayoutSetAt": "",
       "sidebarWorkingShelfEnabled": true,
+      "sidebarThreadGroupTint": false,
       "sidebarProjectGroupingMode": "repository",
       "sidebarProjectSortOrder": "updated_at",
       "sidebarThreadSortOrder": "updated_at",
+      "timestampFormat": "locale",
+      "voiceMicrophone": "",
+      "voiceShortcutMode": "auto",
+      "readAloud": {
+        "provider": "off",
+        "environmentId": null,
+        "model": "",
+        "voice": "",
+        "speed": 1,
+        "language": "auto",
+        "skipCodeBlocks": true,
+        "backgroundPlayback": true
+      },
+      "speechLanguage": "auto",
+      "speechTranslateToEnglish": false,
+      "speechCustomWords": [],
+      "speechSilenceFiltering": true,
+      "speechStreaming": true,
       "speechRemoveFillerWords": true,
+      "speechPostProcessingPrompt": {
+        "mode": "default",
+        "customInstructions": ""
+      },
+      "speechCorrectionWord": "",
+      "language": "en",
       "snapShotEnabled": true,
       "snapShotIncludeAccessibility": true,
+      "snapShotShortcut": {
+        "kind": "both-shift-keys"
+      },
+      "snapShotPlaySound": true,
+      "snapShotSound": "soft-pop",
+      "snapShotFlash": true,
+      "snapShotAnimations": true,
       "wordWrap": true,
+      "broadcastMode": false,
       "mathRenderingEnabled": false
     },
     "desktop_settings": {
