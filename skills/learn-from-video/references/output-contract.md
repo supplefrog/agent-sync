@@ -2,7 +2,7 @@
 
 Use this contract when authoring standalone Markdown lessons, coursebooks, or self-contained offline HTML readers. Substitute the skill’s `scripts` directory for `S` and your output directory for `W`.
 
-*(Reconstructing an operational **AI LABS** channel workflow rather than writing a teaching lesson? Use [ai-labs-workflow-extraction.md](ai-labs-workflow-extraction.md) instead.)*
+*(Extracting an operational workflow or automation from a video rather than writing a teaching lesson? Use [workflow-extraction.md](workflow-extraction.md) instead.)*
 
 ## Editorial & cross-channel quality bar
 
