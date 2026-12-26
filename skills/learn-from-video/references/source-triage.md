@@ -1,29 +1,37 @@
-# Triage a learning collection
+# Choose and combine sources
 
-Use before deep extraction when the learner supplies several videos, papers, articles, books or slide decks, or wants help deciding what to study. This is a learning-selection layer, not a new crawler, knowledge database or scheduled research service.
+- **Choosing** what to study from several videos, papers, articles, books or slide decks: work through the whole guide.
+- **Synthesizing** sources the user already selected: go straight to [Join claims](#join-claims-not-summaries). Skip the inventory, study order and learning loop. Report an access or quality problem only if it affects the result.
 
-## Start from the learning decision
+This selects and combines learning material; it is not a crawler, knowledge database or scheduled research service.
 
-Establish what the learner wants to understand or do, current prerequisites, and relevant time constraints. Infer a reasonable starting point from the request; ask only for information that changes the selection. Separate discovery, understanding, practice and application instead of treating every goal as a summary request.
+## Choosing: start from the learning decision
 
-## Screen before studying everything
+Establish what the learner wants to understand or do, their prerequisites and their time limits. Infer a reasonable starting point and ask only for information that changes the selection. Discovery, understanding, practice and application are different goals; not every request is for a summary.
 
-Create stable source IDs and record locator, type, author/date where available, accessibility, prerequisites, central contribution, overlap, apparent evidence quality and expected study effort. Mark assessment basis: metadata only, sampled, or fully reviewed. Missing access is unknown, not low quality; popularity is not credibility.
+## Choosing: screen before studying everything
 
-Choose useful roles rather than an opaque score: foundational explanation, worked example, primary evidence, application, alternative interpretation, or redundant/outdated material. Return a short study order with reasons and explicit defer/skip decisions. A source count is not an obligation to fully extract every item before making this triage recommendation. When triaging a large local video archive, an optional already-running local VideoSeek loopback index (`text_search` / `image_search`) can help locate which recordings show a specific concept, chart, or slide during screening, but visual appearance search is not full-source coverage.
+- **Record each source** under a stable ID: locator, type, author and date where available, access, prerequisites, central contribution, overlap, apparent evidence quality and study effort.
+- **State the basis:** metadata only, sampled, or fully reviewed. Missing access is unknown, not low quality. Popularity is not credibility.
+- **Assign roles, not an opaque score:** foundational explanation, worked example, primary evidence, application, alternative interpretation, or redundant/outdated.
+- **Return a short study order** with reasons and explicit defer or skip decisions. You do not have to extract every source first.
+
+For a large local video archive, an already-running VideoSeek index can show which recordings contain a concept, chart or slide (see [local tools](portable-tools.md)). A visual match is not full-source coverage.
 
 ## Join claims, not summaries
 
-For selected sources, map concepts and claims to exact source locators. Preserve distinctive examples, assumptions, dates and disagreements. Repeated versions of one claim are not independent corroboration; deduplicate them without erasing provenance. Do not merge incompatible definitions, populations or conditions into an apparent consensus. Use authoritative research to resolve decision-changing disputes, or show what evidence would resolve them.
-
-Build a learning sequence from prerequisites and the learner's goal, not necessarily upload order. Teach the shared model once, then add each source's unique contribution and competing account. A useful question should be answerable with inspectable source references; when evidence is missing, say so rather than filling it from an unstated model prior.
+- Map concepts and claims to exact source locators. Keep distinctive examples, assumptions, dates and disagreements.
+- Repeated versions of one claim are not independent corroboration. Deduplicate them without erasing provenance.
+- Never merge incompatible definitions, populations or conditions into an apparent consensus. Resolve decision-changing disputes with authoritative research, or show what evidence would settle them.
+- Order the sequence by prerequisites and the learner's goal, not upload order. Teach the shared model once, then add what each source contributes or disputes.
+- When evidence is missing, say so instead of filling the gap from prior knowledge.
 
 ## Close the learning loop
 
-Offer an explanation, retrieval question or small application task appropriate to the goal. Adjust the next step from observed answers and explicit learner feedback; do not infer mastery or emotional state from completion or silence. Keep subject evidence separate from observations about the learner. Correct misconceptions with an explanation and another opportunity to apply the distinction, not merely a score.
+For guided study, not a one-off synthesis. Offer an explanation, retrieval question or small application task that fits the goal, and adjust the next step from observed answers and explicit feedback. Do not infer mastery or emotion from completion or silence. Correct a misconception with an explanation and another chance to apply the distinction, not only a score. Keep subject evidence separate from observations about the learner.
 
-When an existing research/evidence or learning system is available (for example `learnharness-mcp`, which handles persistent interactive study, practice, and spaced repetition rather than raw video ingestion), keep clear ownership: `learn-from-video` handles video ingestion, timestamped evidence extraction, and trustworthy source preparation, then passes source IDs, locators, claims, contradictions and selected learning goals into the downstream system via its real interfaces. Do not invent APIs, duplicate its store, turn on collectors/schedules, or automatically publish to a personal knowledge base. Notes and learner state must remain portable rather than requiring a particular agent, app or model. Persistent personal learner records require the user's intended scope and destination.
+If a learning or research system is available (for example `learnharness-mcp` for interactive study, practice and spaced repetition), this skill still owns video ingestion, timestamped evidence and source preparation. Pass source IDs, locators, claims, contradictions and learning goals through that system's real interfaces. Do not invent APIs, duplicate its store, turn on collectors or schedules, or publish to a personal knowledge base automatically. Keep notes portable across agents, apps and models. Persistent learner records need the user's intended scope and destination.
 
 ## Delivery boundary
 
-A triage result states what to study and why, what was actually inspected, and the next smallest useful learning step. A later full lesson follows the main output contract. Do not call metadata screening complete source coverage, or a collection interface a functioning adaptive-learning system without exercising it.
+For a choice, state what to study and why, what was actually inspected, and the smallest useful next step. For a synthesis, state what was inspected in each source. A full lesson follows the [output contract](output-contract.md). Do not call metadata screening complete source coverage, or claim a working adaptive-learning system without exercising it.

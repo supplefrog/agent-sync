@@ -18,35 +18,11 @@ from media_common import (
     MEDIA_INPUT_OPTIONS,
     commit_staged_exclusive,
     format_stamp,
-    probe_media,
+    probe_video_bounds,
     protects_alias,
     run_media,
-    safe_float,
-    stream_time_bounds,
     write_json_exclusive,
 )
-
-
-def probe_video_bounds(media):
-    """Return (video_start_seconds, video_end_seconds, width, height, is_mpegts, fmt_start) on the container clock."""
-    data = probe_media(media, timeout=20)
-    video = next((s for s in data.get('streams', []) if s.get('codec_type') == 'video'), None)
-    if not video:
-        raise ValueError('No video stream found')
-    fmt = data.get('format', {})
-    fmt_name = str(fmt.get('format_name', '')).lower()
-    is_mpegts = 'mpegts' in fmt_name
-    fmt_start = safe_float(fmt.get('start_time'), 0.0)
-    video_start, video_end = stream_time_bounds(video, fmt)
-    if video_end is None or video_end <= 0:
-        raise ValueError('Could not determine finite positive duration')
-    width, height = int(video.get('width', 0)), int(video.get('height', 0))
-    # FFmpeg applies the display rotation before scaling or cropping.
-    rotation = next((item['rotation'] for item in video.get('side_data_list', []) if 'rotation' in item),
-                    (video.get('tags') or {}).get('rotate', 0))
-    if round(safe_float(rotation, 0)) % 180 == 90:
-        width, height = height, width
-    return video_start or 0.0, video_end, width, height, is_mpegts, fmt_start
 
 
 def _extract_tile(media, timestamp, tile_path, tile_width, timeout, *, is_mpegts=False, fmt_start=0.0):

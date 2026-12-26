@@ -5,13 +5,17 @@ import math
 from pathlib import Path
 import re
 import subprocess
-import sys
 import tempfile
 
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 
-from media_common import MEDIA_INPUT_OPTIONS, commit_staged_exclusive, protects_alias, run_media
-from scout_video import probe_video_bounds
+from media_common import (
+    MEDIA_INPUT_OPTIONS,
+    commit_staged_exclusive,
+    probe_video_bounds,
+    protects_alias,
+    run_media,
+)
 
 
 MAX_SECONDS = 180

@@ -9,7 +9,6 @@ Requires ffmpeg & ffprobe.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -28,6 +27,7 @@ from media_common import (
     protects_alias,
     run_media,
     safe_float,
+    sha256_file,
     stream_duration_seconds,
     stream_time_bounds,
     write_receipt_replace as write_receipt,
@@ -209,10 +209,7 @@ def slice_media(media, output, start, duration, height=720, crf=28,
                 )
             break
 
-        digest = hashlib.sha256()
-        with staged.open('rb') as f:
-            for chunk in iter(lambda: f.read(1024 * 1024), b''):
-                digest.update(chunk)
+        digest = sha256_file(staged)
         after = media.stat()
         unchanged = (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns)
         if not unchanged:
@@ -228,7 +225,7 @@ def slice_media(media, output, start, duration, height=720, crf=28,
         'source': str(media),
         'output': str(output),
         'bytes': size,
-        'sha256': digest.hexdigest(),
+        'sha256': digest,
         'requested_start_seconds': start,
         'requested_end_seconds': round(start + duration, 6),
         'source_origin_seconds': source_origin + start,
@@ -388,25 +385,17 @@ def slice_batch(media, manifest, output_dir, *, workers=4, overlap=0.0,
             result['output'] = str(target)
             if extract_kf:
                 origin = float(encoding.get('source_origin', 0.0))
-                if use_manifest_scenes:
-                    packet_scenes = [float(t) for t in manifest_scenes if kf_start <= float(t) < kf_end]
-                    kf = capture_frames(
-                        media, kf_dir, None,
-                        f'Middle-tier settled keyframes for packet {index:03d}',
-                        source_origin=origin,
-                        scene_times=packet_scenes, start=kf_start, end=kf_end,
-                        max_frames=max_frames, min_gap=min_gap,
-                        settle_seconds=settle_seconds,
-                    )
-                else:
-                    kf = capture_frames(
-                        media, kf_dir, None,
-                        f'Middle-tier settled keyframes for packet {index:03d}',
-                        source_origin=origin,
-                        scene_threshold=0.30, start=kf_start, end=kf_end,
-                        max_frames=max_frames, min_gap=min_gap,
-                        settle_seconds=settle_seconds,
-                    )
+                scenes = (
+                    {'scene_times': [float(t) for t in manifest_scenes if kf_start <= float(t) < kf_end]}
+                    if use_manifest_scenes else {'scene_threshold': 0.30}
+                )
+                kf = capture_frames(
+                    media, kf_dir, None,
+                    f'Middle-tier settled keyframes for packet {index:03d}',
+                    source_origin=origin, start=kf_start, end=kf_end,
+                    max_frames=max_frames, min_gap=min_gap,
+                    settle_seconds=settle_seconds, **scenes,
+                )
                 result['keyframes'] = {
                     'status': kf['status'],
                     'dir': str(kf_dir),

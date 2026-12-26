@@ -5,7 +5,6 @@ Requested timestamps are approximate seek positions, NOT exact PTS or proof
 that every demonstrated visual state was semantically reviewed.
 """
 import argparse
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -18,23 +17,7 @@ try:
 except ImportError:  # pragma: no cover - Pillow is optional for capture_frames
     Image = None
 
-from media_common import MEDIA_INPUT_OPTIONS, probe_media, run_media, safe_float, stream_time_bounds
-
-
-def _probe_video_meta(media):
-    """Return (video_end_seconds, is_mpegts, video_clock_offset, fmt_start) on the common container clock."""
-    data = probe_media(media, timeout=20)
-    video = next((s for s in data.get('streams', []) if s.get('codec_type') == 'video'), None)
-    if not video:
-        raise ValueError('No video stream found')
-    fmt = data.get('format', {})
-    fmt_name = str(fmt.get('format_name', '')).lower()
-    fmt_start = safe_float(fmt.get('start_time'), 0.0)
-    is_mpegts = 'mpegts' in fmt_name
-    video_start, video_end = stream_time_bounds(video, fmt)
-    if video_end is None or video_end <= 0:
-        raise ValueError('Could not determine finite positive video duration')
-    return video_end, is_mpegts, video_start or 0.0, fmt_start
+from media_common import MEDIA_INPUT_OPTIONS, probe_video_bounds, run_media, sha256_file
 
 
 def scene_seconds(media, threshold, *, start=0.0, end=None, sample_fps=None, timeout=120):
@@ -48,7 +31,7 @@ def scene_seconds(media, threshold, *, start=0.0, end=None, sample_fps=None, tim
     if sample_fps is not None and (not math.isfinite(sample_fps) or sample_fps <= 0):
         raise ValueError('sample_fps must be finite and positive')
 
-    vid_duration, is_mpegts, video_clock_offset, _fmt_start = _probe_video_meta(media)
+    video_clock_offset, vid_duration, _, _, is_mpegts, _ = probe_video_bounds(media)
     scan_end = vid_duration if end is None else min(float(end), vid_duration)
 
     # Give the first in-range frame a predecessor so a cut at `start` can be detected.
@@ -181,6 +164,18 @@ def _extract_png(media, second, target, width, remaining_bytes, timeout, *, is_m
         raise ValueError(f'No video frame decoded at {second:.3f}s')
 
 
+def _verify_png(target):
+    """Fully decode a captured image and return its video stream info."""
+    probe = run_media(['ffprobe', '-v', 'error', '-show_streams', '-of', 'json', str(target)], timeout=10, check=True)
+    streams = json.loads(probe.stdout)['streams']
+    if not streams or streams[0].get('codec_name') != 'png':
+        target.unlink(missing_ok=True)
+        raise ValueError('Capture is not a decodable PNG')
+    run_media(['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-i', str(target), '-f', 'null', '-'],
+              timeout=10, check=True)
+    return streams[0]
+
+
 def _collapse_change_bursts(raw_changes, min_gap):
     """Collapse bursts of rapid changes (<min_gap apart) to each burst's LAST (settled) timestamp.
 
@@ -250,8 +245,107 @@ def capture(media, output, times, reason, source_origin=0, width=1920,
         'semantic_coverage_verified': False,
     }
     used = 0
+    saved_signatures = []  # (frame_name, sha256, perceptual signature)
+
+    def next_target():
+        return output / f'frame-{len(receipt["frames"]) + 1:03d}.png'
+
+    def extract(second, target):
+        _extract_png(media, second, target, width, max_bytes - used, timeout,
+                     is_mpegts=is_mpegts, fmt_start=fmt_start)
+
+    def inspect(target):
+        """Verify one extracted image against the remaining storage budget and a full decode."""
+        size = target.stat().st_size
+        if size <= 0 or used + size > max_bytes:
+            target.unlink(missing_ok=True)
+            raise ValueError('Captured image exceeds batch storage bound')
+        stream = _verify_png(target)
+        return {'width': stream['width'], 'height': stream['height'], 'bytes': size, 'sha256': sha256_file(target)}
+
+    def keep(target, second, image, **extra):
+        nonlocal used
+        used += image['bytes']
+        receipt['frames'].append({
+            'file': target.name,
+            'requested_local_seconds': second,
+            'requested_source_seconds': round(source_origin + second, 6),
+            **extra,
+            'actual_source_seconds': None,
+            **image,
+            'review': 'pending',
+        })
+
+    def find_saved(target, digest):
+        """Return (matching saved frame name or None, signature) for a candidate image."""
+        sig = None if exact_dedup else _frame_signature(target)
+        for name, saved_digest, saved_sig in saved_signatures:
+            if digest == saved_digest or (not exact_dedup and _is_perceptually_same(sig, saved_sig)):
+                return name, sig
+        return None, sig
+
+    def log_state(state_start, state_end, frame, is_return):
+        receipt['slide_timeline'].append({
+            'start_local_seconds': round(state_start, 3),
+            'end_local_seconds': round(state_end, 3),
+            'start_source_seconds': round(source_origin + state_start, 3),
+            'end_source_seconds': round(source_origin + state_end, 3),
+            'frame': frame,
+            'is_return': is_return,
+        })
+
+    def record_state(target, image, second, state_start, state_end):
+        """Log a visual state, reusing an earlier image on slide returns. False when the frame limit is hit."""
+        matched, sig = find_saved(target, image['sha256'])
+        if matched is not None or len(receipt['frames']) >= max_frames:
+            target.unlink(missing_ok=True)
+        if matched is not None:
+            log_state(state_start, state_end, matched, True)
+            return True
+        if len(receipt['frames']) >= max_frames:
+            receipt['truncated'] = True
+            receipt['scanned_until_seconds'] = round(state_start, 6)
+            return False
+        saved_signatures.append((target.name, image['sha256'], sig))
+        keep(target, second, image, state_start_local_seconds=round(state_start, 6))
+        log_state(state_start, state_end, target.name, False)
+        return True
+
+    def capture_closing_slide(effective_start, window_end):
+        """Guard against a distinct closing slide that scene detection missed near window_end."""
+        timeline = receipt['slide_timeline']
+        last_floor = max(receipt['frames'][-1]['requested_local_seconds'], timeline[-1]['start_local_seconds'])
+        if window_end - last_floor <= 0.25:
+            return
+        target = next_target()
+        for back in (0.04, 0.25):
+            second = round(max(effective_start, window_end - back), 6)
+            if second <= last_floor + 0.05:
+                continue
+            try:
+                extract(second, target)
+                break
+            except (OSError, ValueError, subprocess.SubprocessError):
+                target.unlink(missing_ok=True)
+        else:
+            return
+        if used + target.stat().st_size > max_bytes:
+            target.unlink(missing_ok=True)
+            return
+        image = inspect(target)
+        matched, _sig = find_saved(target, image['sha256'])
+        if matched == timeline[-1]['frame']:
+            target.unlink(missing_ok=True)  # Unchanged closing slide.
+            return
+        previous = timeline[-1]
+        if record_state(target, image, second, second, window_end):
+            receipt['total_candidates'] += 1
+            if previous['end_local_seconds'] > round(second, 3):
+                previous['end_local_seconds'] = round(second, 3)
+                previous['end_source_seconds'] = round(source_origin + second, 3)
+
     try:
-        vid_duration, is_mpegts, video_clock_offset, fmt_start = _probe_video_meta(media)
+        video_clock_offset, vid_duration, _, _, is_mpegts, fmt_start = probe_video_bounds(media)
         if scene_mode:
             window_end = vid_duration if end is None else min(float(end), vid_duration)
             if not math.isfinite(window_end) or window_end <= start:
@@ -291,8 +385,6 @@ def capture(media, output, times, reason, source_origin=0, width=1920,
             receipt['scanned_until_seconds'] = round(window_end, 6)
             receipt['slide_timeline'] = []
 
-            saved_signatures = []  # list of (frame_name, sha256, sig)
-
             for state_start, state_end, is_opener in states:
                 # Never clamp capture_t earlier than state_start (prevents sampling the prior slide near EOF).
                 # Sample the seeded opening state directly at state_start (already on screen, not a transition cut)
@@ -304,205 +396,22 @@ def capture(media, output, times, reason, source_origin=0, width=1920,
                     capture_t = min(state_start, state_ceiling)
                 capture_t = round(max(state_start, capture_t), 6)
 
-                next_index = len(receipt['frames']) + 1
-                target = output / f'frame-{next_index:03d}.png'
-                _extract_png(media, capture_t, target, width, max_bytes - used, timeout,
-                             is_mpegts=is_mpegts, fmt_start=fmt_start)
-                size = target.stat().st_size
-                if size <= 0 or used + size > max_bytes:
-                    target.unlink(missing_ok=True)
-                    raise ValueError('Captured image exceeds batch storage bound')
-                probe = run_media(['ffprobe', '-v', 'error', '-show_streams', '-of', 'json', str(target)],
-                                  timeout=10, check=True)
-                streams = json.loads(probe.stdout)['streams']
-                if not streams or streams[0].get('codec_name') != 'png':
-                    target.unlink(missing_ok=True)
-                    raise ValueError('Capture is not a decodable PNG')
-                run_media(['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-i', str(target), '-f', 'null', '-'],
-                          timeout=10, check=True)
-                digest = hashlib.sha256(target.read_bytes()).hexdigest()
-                sig = None if exact_dedup else _frame_signature(target)
-
-                matched_file = None
-                for prev_file, prev_digest, prev_sig in saved_signatures:
-                    if digest == prev_digest or (not exact_dedup and _is_perceptually_same(sig, prev_sig)):
-                        matched_file = prev_file
-                        break
-
-                if matched_file is not None:
-                    # Slide returned to a previously captured state: drop duplicate PNG but record timeline!
-                    target.unlink(missing_ok=True)
-                    receipt['slide_timeline'].append({
-                        'start_local_seconds': round(state_start, 3),
-                        'end_local_seconds': round(state_end, 3),
-                        'start_source_seconds': round(source_origin + state_start, 3),
-                        'end_source_seconds': round(source_origin + state_end, 3),
-                        'frame': matched_file,
-                        'is_return': True,
-                    })
-                    continue
-
-                if len(receipt['frames']) >= max_frames:
-                    target.unlink(missing_ok=True)
-                    receipt['truncated'] = True
-                    receipt['scanned_until_seconds'] = round(state_start, 6)
+                target = next_target()
+                extract(capture_t, target)
+                if not record_state(target, inspect(target), capture_t, state_start, state_end):
                     break
 
-                saved_signatures.append((target.name, digest, sig))
-                used += size
-                receipt['frames'].append({
-                    'file': target.name,
-                    'requested_local_seconds': capture_t,
-                    'requested_source_seconds': round(source_origin + capture_t, 6),
-                    'state_start_local_seconds': round(state_start, 6),
-                    'actual_source_seconds': None,
-                    'width': streams[0]['width'],
-                    'height': streams[0]['height'],
-                    'bytes': size,
-                    'sha256': digest,
-                    'review': 'pending',
-                })
-                receipt['slide_timeline'].append({
-                    'start_local_seconds': round(state_start, 3),
-                    'end_local_seconds': round(state_end, 3),
-                    'start_source_seconds': round(source_origin + state_start, 3),
-                    'end_source_seconds': round(source_origin + state_end, 3),
-                    'frame': target.name,
-                    'is_return': False,
-                })
-
-            # Guard against a missed distinct closing slide near window_end (works for both direct
-            # ffmpeg_scenedetect and precomputed manifest scene_times passed from slice_batch).
-            last_floor = max(
-                receipt['frames'][-1]['requested_local_seconds'],
-                receipt['slide_timeline'][-1]['start_local_seconds'] if receipt['slide_timeline'] else 0.0,
-            ) if receipt['frames'] else 0.0
-            if (
-                not receipt['truncated']
-                and seed_start
-                and receipt['frames']
-                and (window_end - last_floor) > 0.25
-            ):
-                tail_candidates = [
-                    round(max(effective_start, window_end - 0.04), 6),
-                    round(max(effective_start, window_end - 0.25), 6),
-                ]
-                next_index = len(receipt['frames']) + 1
-                target = output / f'frame-{next_index:03d}.png'
-                tail_t = None
-                for cand_t in tail_candidates:
-                    if cand_t <= last_floor + 0.05:
-                        continue
-                    try:
-                        _extract_png(media, cand_t, target, width, max_bytes - used, timeout,
-                                     is_mpegts=is_mpegts, fmt_start=fmt_start)
-                        tail_t = cand_t
-                        break
-                    except (OSError, ValueError, subprocess.SubprocessError):
-                        target.unlink(missing_ok=True)
-                if tail_t is not None and target.is_file():
-                    size = target.stat().st_size
-                    if 0 < size <= max_bytes - used:
-                        probe = run_media(['ffprobe', '-v', 'error', '-show_streams', '-of', 'json', str(target)],
-                                          timeout=10, check=True)
-                        streams = json.loads(probe.stdout)['streams']
-                        if streams and streams[0].get('codec_name') == 'png':
-                            run_media(['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-i', str(target), '-f', 'null', '-'],
-                                      timeout=10, check=True)
-                            digest = hashlib.sha256(target.read_bytes()).hexdigest()
-                            sig = None if exact_dedup else _frame_signature(target)
-                            matched_file = None
-                            for prev_file, prev_digest, prev_sig in saved_signatures:
-                                if digest == prev_digest or (not exact_dedup and _is_perceptually_same(sig, prev_sig)):
-                                    matched_file = prev_file
-                                    break
-                            last_frame = receipt['slide_timeline'][-1]['frame'] if receipt['slide_timeline'] else None
-                            if matched_file == last_frame:
-                                # Unchanged closing slide: discard probe silently without inflating timeline.
-                                target.unlink(missing_ok=True)
-                            elif matched_file is not None:
-                                target.unlink(missing_ok=True)
-                                receipt['total_candidates'] += 1
-                                if receipt['slide_timeline'] and receipt['slide_timeline'][-1]['end_local_seconds'] > round(tail_t, 3):
-                                    receipt['slide_timeline'][-1]['end_local_seconds'] = round(tail_t, 3)
-                                    receipt['slide_timeline'][-1]['end_source_seconds'] = round(source_origin + tail_t, 3)
-                                receipt['slide_timeline'].append({
-                                    'start_local_seconds': round(tail_t, 3),
-                                    'end_local_seconds': round(window_end, 3),
-                                    'start_source_seconds': round(source_origin + tail_t, 3),
-                                    'end_source_seconds': round(source_origin + window_end, 3),
-                                    'frame': matched_file,
-                                    'is_return': True,
-                                })
-                            elif len(receipt['frames']) >= max_frames:
-                                target.unlink(missing_ok=True)
-                                receipt['truncated'] = True
-                                receipt['scanned_until_seconds'] = round(tail_t, 6)
-                            else:
-                                saved_signatures.append((target.name, digest, sig))
-                                used += size
-                                receipt['total_candidates'] += 1
-                                if receipt['slide_timeline'] and receipt['slide_timeline'][-1]['end_local_seconds'] > round(tail_t, 3):
-                                    receipt['slide_timeline'][-1]['end_local_seconds'] = round(tail_t, 3)
-                                    receipt['slide_timeline'][-1]['end_source_seconds'] = round(source_origin + tail_t, 3)
-                                receipt['frames'].append({
-                                    'file': target.name,
-                                    'requested_local_seconds': tail_t,
-                                    'requested_source_seconds': round(source_origin + tail_t, 6),
-                                    'state_start_local_seconds': round(tail_t, 6),
-                                    'actual_source_seconds': None,
-                                    'width': streams[0]['width'],
-                                    'height': streams[0]['height'],
-                                    'bytes': size,
-                                    'sha256': digest,
-                                    'review': 'pending',
-                                })
-                                receipt['slide_timeline'].append({
-                                    'start_local_seconds': round(tail_t, 3),
-                                    'end_local_seconds': round(window_end, 3),
-                                    'start_source_seconds': round(source_origin + tail_t, 3),
-                                    'end_source_seconds': round(source_origin + window_end, 3),
-                                    'frame': target.name,
-                                    'is_return': False,
-                                })
-                        else:
-                            target.unlink(missing_ok=True)
-                    else:
-                        target.unlink(missing_ok=True)
+            # Applies to direct scene detection and to precomputed scene_times passed from slice_batch.
+            if seed_start and receipt['frames'] and not receipt['truncated']:
+                capture_closing_slide(effective_start, window_end)
 
             if not receipt['frames']:
                 raise ValueError('No frames were captured from the requested scene window')
         else:
             for second in times:
-                index = len(receipt['frames']) + 1
-                target = output / f'frame-{index:03d}.png'
-                _extract_png(media, second, target, width, max_bytes - used, timeout,
-                             is_mpegts=is_mpegts, fmt_start=fmt_start)
-                size = target.stat().st_size
-                if size <= 0 or used + size > max_bytes:
-                    target.unlink(missing_ok=True)
-                    raise ValueError('Captured image exceeds batch storage bound')
-                probe = run_media(['ffprobe', '-v', 'error', '-show_streams', '-of', 'json', str(target)],
-                                  timeout=10, check=True)
-                streams = json.loads(probe.stdout)['streams']
-                if not streams or streams[0].get('codec_name') != 'png':
-                    target.unlink(missing_ok=True)
-                    raise ValueError('Capture is not a decodable PNG')
-                run_media(['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-i', str(target), '-f', 'null', '-'],
-                          timeout=10, check=True)
-                digest = hashlib.sha256(target.read_bytes()).hexdigest()
-                used += size
-                receipt['frames'].append({
-                    'file': target.name,
-                    'requested_local_seconds': second,
-                    'requested_source_seconds': source_origin + second,
-                    'actual_source_seconds': None,
-                    'width': streams[0]['width'],
-                    'height': streams[0]['height'],
-                    'bytes': size,
-                    'sha256': digest,
-                    'review': 'pending',
-                })
+                target = next_target()
+                extract(second, target)
+                keep(target, second, inspect(target))
         receipt['status'] = 'captured_candidates_not_reviewed'
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         receipt['status'] = 'blocked'

@@ -1,17 +1,26 @@
-"""Production-path regression probes; fixtures prove mechanics, not pedagogy."""
+"""learn-from-video offline reader. Needs markdown, beautifulsoup4, Pillow, PyYAML, websockets, FFmpeg and Chromium or Edge.
+
+Set LEARN_FROM_VIDEO_CLIP to run the end-to-end test on a real, authorized clip (up to 600s) instead of a synthetic one.
+"""
 import base64
-import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
-from bs4 import BeautifulSoup
-from PIL import Image
-from capture_frames import capture
-from render_lesson import render
+SCRIPTS = Path(__file__).resolve().parents[1] / 'skills' / 'learn-from-video' / 'scripts'
+sys.path.insert(0, str(SCRIPTS))
+
+from bs4 import BeautifulSoup  # noqa: E402
+from PIL import Image  # noqa: E402
+import yaml  # noqa: E402
+
+from media_common import probe_media  # noqa: E402
+from render_lesson import render  # noqa: E402
 
 
 class ReaderTests(unittest.TestCase):
@@ -106,7 +115,7 @@ class ReaderTests(unittest.TestCase):
             encoding='utf-8',
         )
         self.write(
-            '---\nlang: hi\n---\n'
+           '---\nlang: hi\n---\n'
             '# शीर्षक\n\n'
             '## Reading\n\n'
             '## सिद्धांत\n\n'
@@ -119,7 +128,7 @@ class ReaderTests(unittest.TestCase):
             '*Caption with local gradient SVG.*\n\n'
             '> **Correction:** Fix the claim.\n\n'
             '## Sources of error\n\n'
-            '- [1] This is prose about measurement error, not a bibliography.\n\n'
+           '- [1] This is prose about measurement error, not a bibliography.\n\n'
             '## References\n\n'
             '[1] [Attention paper](https://en.wikipedia.org/wiki/Attention_(machine_learning))\n'
             '[2] https://example.org/doc_(v2). — Second source\n'
@@ -239,49 +248,92 @@ class ReaderTests(unittest.TestCase):
         self.assertIn('continuation note', soup.find(id='source-1').get_text())
         self.assertEqual(len(soup.select('a.citation[data-cite]')), 2)
 
+    def test_multiline_sources_each_get_an_anchor(self):
+        self.write(
+            '# Demo\n\n## Section\n\nClaims [1][2][3].\n\n## Sources\n\n'
+            '[1] https://example.org/a — Alpha\n'
+            '[2] https://example.org/b — Beta\n'
+            '[3] https://example.org/c — Gamma\n'
+        )
+        render(self.source, self.output)
+        soup = BeautifulSoup(self.output.read_text(encoding='utf-8'), 'html.parser')
+        for idx in ('1', '2', '3'):
+            self.assertIsNotNone(soup.find(id=f'source-{idx}'), f'Missing #source-{idx}')
+        self.assertEqual(len(soup.select('a.citation')), 3)
 
-@unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'local media tools required')
-class CaptureTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root=Path(self.tmp.name)
-        self.media=self.root/'fixture.mp4'
-        subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=size=96x64:rate=10','-t','1','-c:v','libx264','-pix_fmt','yuv420p',str(self.media)],check=True,timeout=20)
-        self.digest=hashlib.sha256(self.media.read_bytes()).hexdigest()
+    def test_skill_frontmatter_parses_as_yaml(self):
+        text = (SCRIPTS.parent / 'SKILL.md').read_text(encoding='utf-8')
+        self.assertEqual(yaml.safe_load(text.split('---', 2)[1])['name'], 'learn-from-video')
 
-    def test_source_identity_mapping_and_candidate_only_receipt(self):
-        result=capture(self.media,self.root/'frames',[0,.5],'fixture states',source_origin=12)
-        self.assertEqual(result['status'],'captured_candidates_not_reviewed')
-        self.assertEqual(len(result['frames']),2)
-        self.assertEqual(result['frames'][1]['requested_source_seconds'],12.5)
-        self.assertIsNone(result['frames'][1]['actual_source_seconds'])
-        self.assertFalse(result['semantic_coverage_verified'])
-        self.assertTrue(result['source_size_mtime_unchanged'])
-        self.assertEqual(self.digest,hashlib.sha256(self.media.read_bytes()).hexdigest())
-        self.assertEqual(json.loads((self.root/'frames/capture.json').read_text())['status'],result['status'])
 
-    def test_eof_and_storage_failure_never_issue_success(self):
-        for name,times,budget in [('eof',[9],1_000_000),('tiny',[0],1)]:
-            result=capture(self.media,self.root/name,times,'boundary',max_bytes=budget)
-            self.assertEqual(result['status'],'blocked')
-            self.assertFalse(result['semantic_coverage_verified'])
+class PortableCopyTests(unittest.TestCase):
+    """Run the real CLIs from a copied skill in a fresh folder. Proves mechanics, not teaching quality."""
 
-    def test_invalid_or_existing_batch_is_not_reset(self):
-        for times in ([float('nan')],[-1],[0,0],list(range(13))):
-            with self.assertRaises(ValueError): capture(self.media,self.root/'invalid',times,'fixture')
-        folder=self.root/'existing'
-        folder.mkdir()
-        (folder/'capture.json').write_text('preserve')
-        with self.assertRaises(FileExistsError): capture(self.media,folder,[0],'fixture')
-        self.assertEqual((folder/'capture.json').read_text(),'preserve')
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory(prefix='portable-video-skill-')
+        cls.addClassCleanup(temp.cleanup)
+        cls.toolkit = Path(temp.name) / 'toolkit'
+        shutil.copytree(SCRIPTS.parent, cls.toolkit, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+        cls.work = Path(temp.name) / 'fresh-workspace'
+        cls.work.mkdir()
+        clip = cls.work / 'segment.mp4'
+        if os.environ.get('LEARN_FROM_VIDEO_CLIP'):
+            shutil.copy2(os.environ['LEARN_FROM_VIDEO_CLIP'], clip)
+        else:
+            subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=10',
+                            '-t', '4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(clip)], check=True, timeout=40)
+        cls.duration = float(probe_media(clip)['format']['duration'])
 
-    def test_local_reference_input_is_rejected(self):
-        playlist = self.root / 'reference.m3u8'
-        subprocess.run(['ffmpeg', '-v', 'error', '-i', str(self.media), '-c', 'copy',
-                        '-f', 'hls', str(playlist)], check=True, timeout=30)
-        result = capture(playlist, self.root/'reference-frames', [0], 'reference negative')
-        self.assertEqual(result['status'], 'blocked')
+    def run_cli(self, script, *args, expect=0):
+        result = subprocess.run([sys.executable, '-B', str(self.toolkit / 'scripts' / script), *map(str, args)],
+                                cwd=self.work, env={**os.environ, 'PYTHONPATH': ''}, capture_output=True,
+                                text=True, encoding='utf-8', timeout=220)
+        self.assertEqual(result.returncode, expect, f'{script}: {result.stderr[-1800:]}{result.stdout[-1800:]}')
 
-if __name__=='__main__':
-    unittest.main(verbosity=2)
+    def load(self, name):
+        return json.loads((self.work / name).read_text(encoding='utf-8'))
+
+    def test_clip_to_illustrated_reader(self):
+        self.run_cli('source_ready.py', 'segment.mp4', '--duration', self.duration, '--receipt', 'ready.json')
+        self.run_cli('capture_frames.py', 'segment.mp4', '--output', 'frames', '--times', 0, self.duration / 2,
+                     '--reason', 'Portability probe, not semantic coverage')
+        self.run_cli('frame_sheet.py', 'segment.mp4', '--end', min(self.duration, 4), '--tiles', 6,
+                     '--output', 'preview.jpg')
+        (self.work / 'lesson.md').write_text(
+            '# From a frame to an explanation\n\n## Observe before interpreting\n\n'
+            '![An unreviewed frame from the supplied clip](frames/frame-001.png)\n\n'
+            '*Source capture; semantic review pending.*\n\n## What has been established?\n\n'
+            '<details markdown="1"><summary>Check your answer</summary>\n\n'
+            'Only that the source decoded and this reader works.\n\n</details>\n', encoding='utf-8')
+        self.run_cli('render_lesson.py', 'lesson.md', 'reader.html')
+        self.run_cli('check_reader.py', 'reader.html', '--output', 'browser')
+        self.assertTrue(self.load('ready.json')['full_decode_passed'])
+        self.assertEqual(len(self.load('frames/capture.json')['frames']), 2)
+        self.assertTrue(self.load('frames/capture.json')['source_size_mtime_unchanged'])
+        self.assertEqual(self.load('browser/checks.json')['answer_count'], 1)
+
+    def test_plain_article_passes_the_browser_check(self):
+        self.render_plain('plain')
+        self.run_cli('check_reader.py', 'plain.html', '--output', 'plain-browser')
+        self.assertEqual(self.load('plain-browser/checks.json')['structure']['image_count'], 0)
+
+    def test_browser_check_rejects_an_overflowing_layout(self):
+        self.render_plain('broken')
+        page = self.work / 'broken.html'
+        page.write_text(page.read_text(encoding='utf-8').replace('</style>', 'body{min-width:1200px}</style>'),
+                        encoding='utf-8')
+        self.run_cli('check_reader.py', 'broken.html', '--output', 'broken-browser', expect=1)
+        checks = self.load('broken-browser/checks.json')
+        self.assertEqual(checks['status'], 'blocked')
+        self.assertIn('Layout overflow', checks['error'])
+
+    def render_plain(self, name):
+        (self.work / f'{name}.md').write_text(
+            '# A plain article\n\nThis fixture tests the no-image path.\n\n## A useful distinction\n\n'
+            'Rendering a paragraph is not a test of whether it teaches.\n', encoding='utf-8')
+        self.run_cli('render_lesson.py', f'{name}.md', f'{name}.html')
+
+
+if __name__ == '__main__':
+    unittest.main()

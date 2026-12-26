@@ -1,6 +1,6 @@
 # Markdown lessons and offline readers
 
-Use this contract when authoring standalone Markdown lessons, coursebooks, or self-contained offline HTML readers. Substitute the skill’s `scripts` directory for `S` and your output directory for `W`.
+For standalone Markdown lessons, coursebooks and self-contained offline HTML readers. `S` is this skill’s `scripts` directory and `W` is your output directory.
 
 ## Editorial & cross-channel quality bar
 
@@ -36,10 +36,16 @@ Explain why the answer follows and where it would change.
 
 ## Verify and render
 
-Run the deterministic linter before delivering Markdown or rendering HTML. Resolve all errors and review warnings (add `--coverage` and `--strict` for complete-recording lessons):
+Run the deterministic linter before delivering Markdown or rendering HTML. Resolve all errors and review warnings. For a complete lesson, add `--coverage` with the recording's duration and `--strict`:
 
 ```text
 python S/lint_lesson.py W/lesson.md
+python S/lint_lesson.py W/lesson.md --coverage 00:08:30 --strict
+```
+
+When you watched the recording directly, the duration is enough: no timeline or slices. Add `--allow-gaps` only for a verified break. The check flags uncovered gaps of 120s or more (lower `--min-gap` for short clips) and any lesson with no source timestamps. It is a backstop, not proof that every passage was watched or understood. If you mapped a [long recording](long-recordings.md), pass its timeline and any verified gaps instead:
+
+```text
 python S/lint_lesson.py W/lesson.md --coverage W/timeline.json --allow-gaps W/gaps.json --strict
 ```
 
@@ -51,7 +57,3 @@ python S/check_reader.py W/reader.html --output W/render-check
 ```
 
 Inspect the rendered output for readable figures, equations, and tables, and resolve any browser-check failures before delivery.
-
-## Maintenance
-
-With the above dependencies and PyYAML, run `python -m unittest discover -s S -p "test_*.py"`. After changing media scripts, run `python S/test_portability_smoke.py CLIP.mp4 --duration SECONDS --output NEW_DIR` with an authorized bounded clip for an isolated end-to-end check.

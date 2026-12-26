@@ -4,7 +4,6 @@ Exit 0 means decodable media, NOT source fidelity or lesson acceptance.
 Requires ffmpeg and ffprobe on PATH. A failed attempt replaces stale readiness.
 """
 import argparse
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -18,6 +17,8 @@ from media_common import (
     probe_media,
     protects_alias,
     run_media,
+    safe_float,
+    sha256_file,
     stream_time_bounds,
     write_receipt_replace as write_receipt,
 )
@@ -34,16 +35,7 @@ def _stream_duration_bounds(stream, kind, expected_duration):
 
 
 def _stream_start_offset(stream, format_start):
-    raw = stream.get('start_time')
-    if raw is None or raw == 'N/A':
-        return 0.0
-    try:
-        val = float(raw)
-    except (TypeError, ValueError):
-        return 0.0
-    if not math.isfinite(val):
-        return 0.0
-    return max(0.0, val - format_start)
+    return max(0.0, safe_float(stream.get('start_time'), format_start) - format_start)
 
 
 def check(media, duration, min_height=1, require_audio=False, max_bytes=DEFAULT_PACKET_MAX_BYTES,
@@ -56,12 +48,7 @@ def check(media, duration, min_height=1, require_audio=False, max_bytes=DEFAULT_
         raise ValueError('Empty media or storage budget exceeded')
     data = probe_media(media, timeout=20)
     fmt = data.get('format', {})
-    try:
-        format_start = float(fmt.get('start_time', 0.0))
-        if not math.isfinite(format_start):
-            format_start = 0.0
-    except (TypeError, ValueError):
-        format_start = 0.0
+    format_start = safe_float(fmt.get('start_time'), 0.0)
     video = next((s for s in data.get('streams', []) if s.get('codec_type') == 'video'), None)
     audio = next((s for s in data.get('streams', []) if s.get('codec_type') == 'audio'), None)
     if not audio_only and (not video or video.get('height', 0) < min_height):
@@ -113,10 +100,7 @@ def check(media, duration, min_height=1, require_audio=False, max_bytes=DEFAULT_
             if frames <= 0:
                 raise ValueError('No video frames decoded')
 
-    digest = hashlib.sha256()
-    with media.open('rb') as f:
-        for block in iter(lambda: f.read(1024 * 1024), b''):
-            digest.update(block)
+    digest = sha256_file(media)
     after = media.stat()
     if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
         raise ValueError('Source changed during validation')
@@ -132,7 +116,7 @@ def check(media, duration, min_height=1, require_audio=False, max_bytes=DEFAULT_
         'media': str(media),
         'bytes': after.st_size,
         'mtime_ns': after.st_mtime_ns,
-        'sha256': digest.hexdigest(),
+        'sha256': digest,
         'expected_duration': duration,
         'measured_stream_start_offsets': start_offsets,
         'duration_tolerance_seconds': tolerances,

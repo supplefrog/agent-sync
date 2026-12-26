@@ -240,6 +240,22 @@ def _clean_url_tail(url):
     return url
 
 
+def _splice_text(node, matches):
+    """Replace (start, end, element) matches inside a text node, keeping the text between them."""
+    if not matches:
+        return
+    text = str(node)
+    last = 0
+    for start, end, element in matches:
+        if start > last:
+            node.insert_before(NavigableString(text[last:start]))
+        node.insert_before(element)
+        last = end
+    if last < len(text):
+        node.insert_before(NavigableString(text[last:]))
+    node.extract()
+
+
 def _linkify_bare_urls(soup, container):
     for node in list(container.descendants):
         if not isinstance(node, NavigableString):
@@ -249,28 +265,15 @@ def _linkify_bare_urls(soup, container):
         text = str(node)
         if 'http://' not in text and 'https://' not in text:
             continue
-        parts = []
-        last = 0
+        matches = []
         for m in BARE_URL_RE.finditer(text):
-            raw_url = m.group(1)
-            url = _clean_url_tail(raw_url)
+            url = _clean_url_tail(m.group(1))
             if urlsplit(url).scheme.lower() not in {'http', 'https'}:
                 continue
-            if m.start() > last:
-                parts.append(NavigableString(text[last:m.start()]))
             link = soup.new_tag('a', attrs={'href': url, 'target': '_blank', 'rel': 'noopener noreferrer'})
             link.string = url
-            parts.append(link)
-            trailing = raw_url[len(url):]
-            if trailing:
-                parts.append(NavigableString(trailing))
-            last = m.end()
-        if parts:
-            if last < len(text):
-                parts.append(NavigableString(text[last:]))
-            for part in parts:
-                node.insert_before(part)
-            node.extract()
+            matches.append((m.start(), m.start() + len(url), link))
+        _splice_text(node, matches)
 
 
 def _split_paragraph_lines(p):
@@ -323,6 +326,24 @@ def _transform_citations(soup, used_ids):
     sources_map = {}
     source_container_ids = set()
 
+    def register(element, num):
+        """Give one bibliography entry its anchor and preview metadata; the first entry for a number wins."""
+        if num in sources_map:
+            return
+        _linkify_bare_urls(soup, element)
+        title, url = _extract_source_meta(element, num)
+        anchor_id = element.get('id') or f'source-{num}'
+        if not element.get('id'):
+            if anchor_id in used_ids:
+                return
+            element['id'] = anchor_id
+            used_ids.add(anchor_id)
+        element['data-source-num'] = num
+        element['data-source-title'] = title
+        if url:
+            element['data-source-url'] = url
+        sources_map[num] = {'id': anchor_id, 'title': title, 'url': url}
+
     for heading in soup.find_all(['h2', 'h3']):
         if not SOURCES_HEADING_RE.match(heading.get_text(' ', strip=True)):
             continue
@@ -343,23 +364,8 @@ def _transform_citations(soup, used_ids):
                     m = SOURCE_NUM_PREFIX_RE.match(text)
                     num = m.group(1) if m else (str(counter) if is_ordered else None)
                     counter += 1
-                    if not num or num in sources_map:
-                        continue
-                    _linkify_bare_urls(soup, li)
-                    title, url = _extract_source_meta(li, num)
-                    anchor_id = f'source-{num}'
-                    if li.get('id'):
-                        anchor_id = li['id']
-                    elif anchor_id not in used_ids:
-                        li['id'] = anchor_id
-                        used_ids.add(anchor_id)
-                    else:
-                        continue
-                    li['data-source-num'] = num
-                    li['data-source-title'] = title
-                    if url:
-                        li['data-source-url'] = url
-                    sources_map[num] = {'id': anchor_id, 'title': title, 'url': url}
+                    if num:
+                        register(li, num)
             elif getattr(sib, 'name', None) == 'p':
                 preview_lines = []
                 buf = []
@@ -403,16 +409,7 @@ def _transform_citations(soup, used_ids):
                         for node in entry_nodes:
                             li.append(node)
                         _linkify_bare_urls(soup, li)
-                        title, url = _extract_source_meta(li, num)
-                        anchor_id = f'source-{num}'
-                        if num not in sources_map and anchor_id not in used_ids:
-                            li['id'] = anchor_id
-                            used_ids.add(anchor_id)
-                            li['data-source-num'] = num
-                            li['data-source-title'] = title
-                            if url:
-                                li['data-source-url'] = url
-                            sources_map[num] = {'id': anchor_id, 'title': title, 'url': url}
+                        register(li, num)
                         ol.append(li)
                     sib.replace_with(ol)
                     sib = next_sib
@@ -421,24 +418,7 @@ def _transform_citations(soup, used_ids):
                 m = SOURCE_NUM_PREFIX_RE.match(text)
                 if m:
                     source_container_ids.add(id(sib))
-                    num = m.group(1)
-                    if num not in sources_map:
-                        _linkify_bare_urls(soup, sib)
-                        title, url = _extract_source_meta(sib, num)
-                        anchor_id = f'source-{num}'
-                        if sib.get('id'):
-                            anchor_id = sib['id']
-                        elif anchor_id not in used_ids:
-                            sib['id'] = anchor_id
-                            used_ids.add(anchor_id)
-                        else:
-                            anchor_id = None
-                        if anchor_id:
-                            sib['data-source-num'] = num
-                            sib['data-source-title'] = title
-                            if url:
-                                sib['data-source-url'] = url
-                            sources_map[num] = {'id': anchor_id, 'title': title, 'url': url}
+                    register(sib, m.group(1))
             sib = sib.find_next_sibling()
 
     if not sources_map:
@@ -453,15 +433,12 @@ def _transform_citations(soup, used_ids):
         text = str(node)
         if '[' not in text:
             continue
-        parts = []
-        last = 0
+        matches = []
         for m in INLINE_CITE_RE.finditer(text):
             num = m.group(1)
             if num not in sources_map:
                 continue
             info = sources_map[num]
-            if m.start() > last:
-                parts.append(NavigableString(text[last:m.start()]))
             link = soup.new_tag('a', attrs={
                 'class': 'citation',
                 'href': '#' + info['id'],
@@ -472,14 +449,8 @@ def _transform_citations(soup, used_ids):
                 'aria-expanded': 'false',
             })
             link.string = f'[{num}]'
-            parts.append(link)
-            last = m.end()
-        if parts:
-            if last < len(text):
-                parts.append(NavigableString(text[last:]))
-            for part in parts:
-                node.insert_before(part)
-            node.extract()
+            matches.append((*m.span(), link))
+        _splice_text(node, matches)
 
 
 def _nearest_heading_text(element):

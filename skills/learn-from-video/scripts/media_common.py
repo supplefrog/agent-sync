@@ -1,5 +1,6 @@
 """Shared read-only media probing, UTF-8 subprocess execution, and exclusive file helpers."""
 
+import hashlib
 import json
 import math
 import os
@@ -89,6 +90,16 @@ def stream_tag_duration_seconds(stream):
     return None
 
 
+def _frame_count_seconds(stream):
+    """Return nb_frames / fps, the last-resort duration for streams without duration metadata."""
+    fps = parse_rate(stream.get('avg_frame_rate')) or parse_rate(stream.get('r_frame_rate'))
+    try:
+        seconds = int(stream.get('nb_frames') or 0) / fps if fps else 0
+    except (TypeError, ValueError):
+        return None
+    return seconds if math.isfinite(seconds) and seconds > 0 else None
+
+
 def stream_duration_seconds(stream):
     """Return a stream's own duration from stream.duration, tags.DURATION (MKV/WebM), or nb_frames/fps."""
     if not stream:
@@ -99,16 +110,7 @@ def stream_duration_seconds(stream):
     tag_dur = stream_tag_duration_seconds(stream)
     if tag_dur is not None:
         return tag_dur
-    nb_frames = stream.get('nb_frames')
-    fps = parse_rate(stream.get('avg_frame_rate')) or parse_rate(stream.get('r_frame_rate'))
-    if nb_frames and fps:
-        try:
-            frame_dur = int(nb_frames) / fps
-            if math.isfinite(frame_dur) and frame_dur > 0:
-                return frame_dur
-        except (TypeError, ValueError):
-            pass
-    return None
+    return _frame_count_seconds(stream)
 
 
 def stream_time_bounds(stream, fmt_data):
@@ -145,15 +147,9 @@ def stream_time_bounds(stream, fmt_data):
             end_candidates.append(round(start_offset + tag_dur, 6))
 
     if not end_candidates:
-        nb_frames = stream.get('nb_frames')
-        fps = parse_rate(stream.get('avg_frame_rate')) or parse_rate(stream.get('r_frame_rate'))
-        if nb_frames and fps:
-            try:
-                frame_dur = int(nb_frames) / fps
-                if math.isfinite(frame_dur) and frame_dur > 0:
-                    end_candidates.append(round(start_offset + frame_dur, 6))
-            except (TypeError, ValueError):
-                pass
+        frame_dur = _frame_count_seconds(stream)
+        if frame_dur is not None:
+            end_candidates.append(round(start_offset + frame_dur, 6))
 
     if fmt_dur is not None and fmt_dur > 0:
         end_candidates.append(round(fmt_dur, 6))
@@ -196,6 +192,35 @@ def probe_media(media, *, timeout=20):
         check=True,
     )
     return json.loads(probe.stdout)
+
+
+def probe_video_bounds(media):
+    """Return (video_start, video_end, display_width, display_height, is_mpegts, fmt_start) on the container clock."""
+    data = probe_media(media, timeout=20)
+    video = next((s for s in data.get('streams', []) if s.get('codec_type') == 'video'), None)
+    if not video:
+        raise ValueError('No video stream found')
+    fmt = data.get('format', {})
+    is_mpegts = 'mpegts' in str(fmt.get('format_name', '')).lower()
+    video_start, video_end = stream_time_bounds(video, fmt)
+    if video_end is None or video_end <= 0:
+        raise ValueError('Could not determine finite positive video duration')
+    width, height = int(video.get('width', 0)), int(video.get('height', 0))
+    # FFmpeg applies the display rotation before scaling or cropping.
+    rotation = next((item['rotation'] for item in video.get('side_data_list', []) if 'rotation' in item),
+                    (video.get('tags') or {}).get('rotate', 0))
+    if round(safe_float(rotation, 0)) % 180 == 90:
+        width, height = height, width
+    return video_start or 0.0, video_end, width, height, is_mpegts, safe_float(fmt.get('start_time'), 0.0)
+
+
+def sha256_file(path):
+    """Return a file's SHA-256 hex digest without loading it whole."""
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as source:
+        for block in iter(lambda: source.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def format_stamp(seconds, *, always_hours=False):

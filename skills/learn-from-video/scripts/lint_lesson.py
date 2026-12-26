@@ -425,16 +425,19 @@ def _parse_coverage_specs(raw_specs, manuscripts):
         else:
             duration = _parse_time_seconds(value, allow_zero=False)
 
-        if target is None:
+        def add(scope, label=None, target_path=None):
             specs.append({
-                'scope': 'all',
-                'target_path': None,
-                'label': None,
-                'norm_label': None,
+                'scope': scope,
+                'target_path': target_path,
+                'label': label,
+                'norm_label': _normalize_label(label) if label else None,
                 'duration': duration,
                 'skipped_spans': skipped_spans,
                 'active_segments': active_segments,
             })
+
+        if target is None:
+            add('all')
             continue
 
         # Match target to a passed manuscript path (exact, resolved, or unique basename), else treat as recording label.
@@ -452,25 +455,9 @@ def _parse_coverage_specs(raw_specs, manuscripts):
                 raise ValueError(f'Ambiguous manuscript basename in --coverage target {target!r}; use a fuller path')
 
         if target_path is not None:
-            specs.append({
-                'scope': 'file',
-                'target_path': target_path,
-                'label': target_path.name,
-                'norm_label': _normalize_label(target_path.name),
-                'duration': duration,
-                'skipped_spans': skipped_spans,
-                'active_segments': active_segments,
-            })
+            add('file', target_path.name, target_path)
         else:
-            specs.append({
-                'scope': 'label',
-                'target_path': None,
-                'label': target,
-                'norm_label': _normalize_label(target),
-                'duration': duration,
-                'skipped_spans': skipped_spans,
-                'active_segments': active_segments,
-            })
+            add('label', target)
 
     all_count = sum(1 for s in specs if s['scope'] == 'all')
     if all_count > 1 or (all_count == 1 and len(specs) > 1):
@@ -544,55 +531,37 @@ def _extract_coverage_refs(path, known_labels):
     heading_labels = []
 
     def emit_from_chunk(chunk_text, line_no, prefix_before, inherited_label, *, is_code):
+        def emit(kind, match, start, end):
+            lbl = None
+            if label_patterns:
+                local_prefix = chunk_text[:match.start()]
+                if is_code:
+                    lbl = _match_label_in_text(local_prefix, label_patterns, at_end=True)
+                if lbl is None:
+                    context_before = prefix_before if is_code else local_prefix[-60:]
+                    lbl = _match_label_in_text(context_before, label_patterns, at_end=True)
+                if lbl is None:
+                    lbl = inherited_label
+            refs.append({
+                'kind': kind,
+                'start': float(start),
+                'end': float(end),
+                'path': path,
+                'line': line_no,
+                'norm_label': lbl,
+                'raw': match[0],
+            })
+
         range_spans = []
         for rmatch in TS_RANGE_RE.finditer(chunk_text):
-            t1 = parse_timestamp_seconds(rmatch[1])
-            t2 = parse_timestamp_seconds(rmatch[2])
-            range_spans.append((rmatch.start(), rmatch.end()))
-            if t1 > t2:
-                continue
-            lbl = None
-            if label_patterns:
-                local_prefix = chunk_text[:rmatch.start()]
-                if is_code:
-                    lbl = _match_label_in_text(local_prefix, label_patterns, at_end=True)
-                if lbl is None:
-                    context_before = prefix_before if is_code else local_prefix[-60:]
-                    lbl = _match_label_in_text(context_before, label_patterns, at_end=True)
-                if lbl is None:
-                    lbl = inherited_label
-            refs.append({
-                'kind': 'range',
-                'start': float(t1),
-                'end': float(t2),
-                'path': path,
-                'line': line_no,
-                'norm_label': lbl,
-                'raw': rmatch[0],
-            })
+            range_spans.append(rmatch.span())
+            t1, t2 = parse_timestamp_seconds(rmatch[1]), parse_timestamp_seconds(rmatch[2])
+            if t1 <= t2:
+                emit('range', rmatch, t1, t2)
         for tmatch in TS_INLINE_RE.finditer(chunk_text):
-            if any(rs <= tmatch.start() and tmatch.end() <= re_ for rs, re_ in range_spans):
-                continue
-            t = parse_timestamp_seconds(tmatch[1])
-            lbl = None
-            if label_patterns:
-                local_prefix = chunk_text[:tmatch.start()]
-                if is_code:
-                    lbl = _match_label_in_text(local_prefix, label_patterns, at_end=True)
-                if lbl is None:
-                    context_before = prefix_before if is_code else local_prefix[-60:]
-                    lbl = _match_label_in_text(context_before, label_patterns, at_end=True)
-                if lbl is None:
-                    lbl = inherited_label
-            refs.append({
-                'kind': 'point',
-                'start': float(t),
-                'end': float(t),
-                'path': path,
-                'line': line_no,
-                'norm_label': lbl,
-                'raw': tmatch[1],
-            })
+            if not any(rs <= tmatch.start() and tmatch.end() <= re_ for rs, re_ in range_spans):
+                t = parse_timestamp_seconds(tmatch[1])
+                emit('point', tmatch, t, t)
 
     for index, line in enumerate(lines):
         number = index + 1 + line_offset
@@ -751,7 +720,7 @@ def _evaluate_coverage(specs, all_refs, manuscripts, allow_gaps, *,
         gaps = [
             (g_start, g_end, g_end - g_start)
             for g_start, g_end in uncovered
-            if (g_end - g_start) >= min_gap
+            if (g_end - g_start) >= min_gap or not merged  # nothing credited is never a pass, however short
         ]
         gaps.sort(key=lambda item: (-item[2], item[0]))
 
@@ -902,14 +871,6 @@ def lint_report(paths, *, coverage=None, allow_gaps=None, min_gap=120.0, max_ran
         )
 
     return sorted(issues, key=lambda item: (item['file'], item['line'], item['code'])), coverage_summary
-
-
-def lint(paths, *, coverage=None, allow_gaps=None, min_gap=120.0, max_range=600.0, point_pad=30.0):
-    issues, _summary = lint_report(
-        paths, coverage=coverage, allow_gaps=allow_gaps,
-        min_gap=min_gap, max_range=max_range, point_pad=point_pad,
-    )
-    return issues
 
 
 def main():
