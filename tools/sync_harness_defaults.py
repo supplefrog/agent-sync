@@ -70,7 +70,35 @@ def _deep_merge(base: dict, overlay: dict) -> dict:
     return result
 
 
-def sync_json_file(target_path: Path, overlay: dict) -> str:
+HOOKS = Path(__file__).resolve().parent / "hooks"
+NODE = "C:/Users/E/AppData/Roaming/fnm/aliases/default/node.exe"
+GUARD_COMMAND = f'"{NODE}" "{(HOOKS / "destructive_guard.js").as_posix()}"'
+
+
+def _guard_settings(config: dict, host: str) -> None:
+    if host == "pi":
+        path = HOOKS / "pi_destructive_guard.js"
+        extensions = config.setdefault("extensions", [])
+        if not isinstance(extensions, list):
+            raise HarnessSyncError("Expected Pi extensions array")
+        if not any(isinstance(e, str) and Path(e) == path for e in extensions):
+            extensions.append(path.as_posix())
+    elif host == "claude":
+        hooks = config.setdefault("hooks", {})
+        groups = hooks.setdefault("PreToolUse", [])
+        kept = []
+        for group in groups:
+            if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
+                raise HarnessSyncError("Expected Claude hook group")
+            other = [h for h in group["hooks"] if not re.search(
+                r"""(?:^|[/\\\s"'])destructive_guard\.js["']?\s*$""", h.get("command", ""), re.I)]
+            if other or not group["hooks"]:
+                kept.append({**group, "hooks": other})
+        hooks["PreToolUse"] = kept + [{"matcher": "Bash|PowerShell",
+                                       "hooks": [{"type": "command", "command": GUARD_COMMAND}]}]
+
+
+def sync_json_file(target_path: Path, overlay: dict, *, host: str = "") -> str:
     """Deep-merge overlay into a JSON object file while preserving unrelated keys."""
     existing_text: str | None = None
     current: dict = {}
@@ -82,6 +110,7 @@ def sync_json_file(target_path: Path, overlay: dict) -> str:
                 raise HarnessSyncError(f"Expected JSON object in {target_path}")
             current = parsed
     merged = _deep_merge(current, overlay)
+    _guard_settings(merged, host)
     next_text = json.dumps(merged, indent=2) + "\n"
     if existing_text == next_text:
         return "unchanged"
@@ -193,6 +222,37 @@ def _ensure_section_key(
     )
 
 
+def _codex_guard(sections: list[scm.Section], config: dict) -> None:
+    # Edit only the managed command in array-table syntax. Refuse ambiguous
+    # layouts rather than rebuilding unrelated hooks, timeouts or trust data.
+    groups = config.get("hooks", {}).get("PreToolUse", [])
+    owned = [(i, j) for i, g in enumerate(groups) if g.get("matcher") == "^Bash$"
+             for j, h in enumerate(g.get("hooks", [])) if h.get("type") == "command"
+             and re.search(r"""(?:^|[/\\\s"'])(?:windows_destructive_commands\.py|destructive_guard\.js)["']?\s*$""",
+                           h.get("command", ""), re.I)]
+    command = "& " + GUARD_COMMAND
+    if not owned:
+        sections.append(scm.Section(["hooks", "PreToolUse"], True, [
+            '\n\n[[hooks.PreToolUse]]\nmatcher = "^Bash$"\n\n[[hooks.PreToolUse.hooks]]\n',
+            f'type = "command"\ncommand = {json.dumps(command)}\ntimeout = 5\n']))
+        return
+    if len(owned) != 1:
+        raise HarnessSyncError("Multiple Codex destructive guards")
+    i = j = -1
+    for sec in sections:
+        if sec.header_parts == ["hooks", "PreToolUse"] and sec.is_array_table:
+            i, j = i + 1, -1
+        if sec.header_parts == ["hooks", "PreToolUse", "hooks"] and sec.is_array_table:
+            j += 1
+            if (i, j) == owned[0]:
+                sec.lines = _set_or_append_key(sec.lines, "command", json.dumps(command))
+                groups[i]["hooks"][j]["command"] = command
+                if tomllib.loads("".join("".join(s.lines) for s in sections)) != config:
+                    raise HarnessSyncError("Ambiguous Codex hook edit")
+                return
+    raise HarnessSyncError("Expected Codex guard in [[hooks.PreToolUse.hooks]]")
+
+
 def sync_codex_defaults(codex_defaults: dict, config_path: Path) -> str:
     """Safely merge managed lean toggles into Codex config.toml preserving all other sections."""
     if not config_path.exists():
@@ -201,7 +261,7 @@ def sync_codex_defaults(codex_defaults: dict, config_path: Path) -> str:
     has_crlf = b"\r\n" in raw_bytes
     original_lf = raw_bytes.decode("utf-8").replace("\r\n", "\n")
     try:
-        tomllib.loads(original_lf)
+        config = tomllib.loads(original_lf)
     except tomllib.TOMLDecodeError as exc:
         raise HarnessSyncError(f"Existing {config_path} is not valid TOML: {exc}") from exc
 
@@ -209,6 +269,7 @@ def sync_codex_defaults(codex_defaults: dict, config_path: Path) -> str:
     if not sections or sections[0].header_parts is not None:
         sections.insert(0, scm.Section(header_parts=None, is_array_table=False, lines=[]))
 
+    _codex_guard(sections, config)
     root = sections[0]
     for scalar_key in ("model", "model_reasoning_effort"):
         if scalar_key in codex_defaults:
@@ -383,11 +444,11 @@ def main(argv: list[str] | None = None) -> int:
     statuses: list[str] = []
 
     if args.claude_settings and isinstance(defaults.get("claude"), dict):
-        st = sync_json_file(args.claude_settings, defaults["claude"])
+        st = sync_json_file(args.claude_settings, defaults["claude"], host="claude")
         statuses.append(f"claude-settings={st}")
 
     if args.pi_settings and isinstance(defaults.get("pi"), dict):
-        st = sync_json_file(args.pi_settings, defaults["pi"])
+        st = sync_json_file(args.pi_settings, defaults["pi"], host="pi")
         statuses.append(f"pi-settings={st}")
 
     if args.pi_mcp and args.mcps:

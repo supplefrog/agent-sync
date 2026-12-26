@@ -1,6 +1,7 @@
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
+    [ValidateNotNullOrEmpty()][string]$HomeDir = $HOME,
     [switch]$SkipCodex,
     [switch]$SkipLint,
     [switch]$ExportT3,
@@ -240,8 +241,8 @@ function Sync-PerSkillJunctions {
     }
 }
 
-$agentsSkills = Join-Path $HOME '.agents\skills'
-$geminiSkills = Join-Path $HOME '.gemini\config\skills'
+$agentsSkills = Join-Path $HomeDir '.agents\skills'
+$geminiSkills = Join-Path $HomeDir '.gemini\config\skills'
 $verifiedJunctions = @($agentsSkills)
 Ensure-DirectoryJunction -LinkPath $agentsSkills -TargetPath $skillsTarget
 
@@ -259,11 +260,11 @@ $antigravityHeader = '<!-- Composed by agent-sync/setup-links.ps1 from AGENTS.md
 $antigravitySources = @($agentsMdTarget, $antigravityOverride)
 $writtenRuleFiles = @()
 
-$geminiAgentsMd = Join-Path $HOME '.gemini\config\AGENTS.md'
+$geminiAgentsMd = Join-Path $HomeDir '.gemini\config\AGENTS.md'
 Write-ComposedFile -TargetPath $geminiAgentsMd -SourcePaths $antigravitySources -HeaderComment $antigravityHeader
 $writtenRuleFiles += $geminiAgentsMd
 
-$t3AgyRoot = Join-Path $HOME '.t3\userdata\providers\antigravity'
+$t3AgyRoot = Join-Path $HomeDir '.t3\userdata\providers\antigravity'
 if (Test-Path -LiteralPath $t3AgyRoot -PathType Container) {
     Get-ChildItem -LiteralPath $t3AgyRoot -Directory | ForEach-Object {
         $cfgDir = Join-Path $_.FullName 'config'
@@ -279,14 +280,14 @@ if (Test-Path -LiteralPath $t3AgyRoot -PathType Container) {
     }
 }
 
-$piAgentDir = Join-Path $HOME '.pi\agent'
+$piAgentDir = Join-Path $HomeDir '.pi\agent'
 if (Test-Path -LiteralPath $piAgentDir -PathType Container) {
     $piAgentsMd = Join-Path $piAgentDir 'AGENTS.md'
     Ensure-FileHardlink -LinkPath $piAgentsMd -TargetPath $agentsMdTarget
     $writtenRuleFiles += $piAgentsMd
 }
 
-$claudeDir = Join-Path $HOME '.claude'
+$claudeDir = Join-Path $HomeDir '.claude'
 if (Test-Path -LiteralPath $claudeDir -PathType Container) {
     $claudeSkillsDir = Join-Path $claudeDir 'skills'
     Sync-PerSkillJunctions -RootDir $claudeSkillsDir -SourceDirs @($skillsTarget) -OwnedPrefix $repoRoot -PreserveUnmanaged
@@ -297,14 +298,14 @@ if (Test-Path -LiteralPath $claudeDir -PathType Container) {
 }
 
 $mcpsManifest = Join-Path $repoRoot 'mcps.json'
-$codexConfigToml = Join-Path $HOME '.codex\config.toml'
+$codexConfigToml = Join-Path $HomeDir '.codex\config.toml'
 
 if (-not $SkipCodex) {
-    $codexSkillsDir = Join-Path $HOME '.codex\skills'
+    $codexSkillsDir = Join-Path $HomeDir '.codex\skills'
     Sync-PerSkillJunctions -RootDir $codexSkillsDir -SourceDirs @($codexSkillsTarget) -OwnedPrefix $codexSkillsTarget -PreserveUnmanaged
 
     $codexHeader = '<!-- Composed by agent-sync/setup-links.ps1 from AGENTS.md + overrides/codex.md; edit source files in agent-sync. -->'
-    $codexAgentsMd = Join-Path $HOME '.codex\AGENTS.md'
+    $codexAgentsMd = Join-Path $HomeDir '.codex\AGENTS.md'
     Write-ComposedFile -TargetPath $codexAgentsMd -SourcePaths @($agentsMdTarget, $codexOverride) -HeaderComment $codexHeader
     $writtenRuleFiles += $codexAgentsMd
 
@@ -333,7 +334,7 @@ if ((Test-Path -LiteralPath $harnessDefaults -PathType Leaf) -and
     if ((-not $SkipCodex) -and (Test-Path -LiteralPath $codexConfigToml -PathType Leaf)) {
         $defaultArgs += @('--codex-config', $codexConfigToml)
     }
-    $t3Userdata = Join-Path $HOME '.t3\userdata'
+    $t3Userdata = Join-Path $HomeDir '.t3\userdata'
     if (($ExportT3 -or $RestoreT3) -and (Test-Path -LiteralPath $t3Userdata -PathType Container)) {
         $defaultArgs += @('--t3-userdata', $t3Userdata)
         if ($ExportT3) { $defaultArgs += '--export-t3' }
@@ -363,6 +364,6 @@ Get-Item -LiteralPath $writtenRuleFiles |
     Format-Table -AutoSize
 
 Write-Host "Discovered skills:"
-Get-ChildItem -LiteralPath (Join-Path $HOME '.agents\skills') -Directory |
+Get-ChildItem -LiteralPath (Join-Path $HomeDir '.agents\skills') -Directory |
     Select-Object -ExpandProperty Name |
     Sort-Object

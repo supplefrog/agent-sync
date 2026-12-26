@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -10,6 +13,76 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import sync_harness_defaults as shd
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@unittest.skipUnless(os.name == "nt", "setup uses Windows junctions")
+class SetupTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name) / "fake home"
+        self.repo = Path(temp.name) / "agent-sync"
+        self.repo.mkdir()
+        for name in ("setup-links.ps1", "AGENTS.md", "mcps.json", "harness-defaults.json"):
+            shutil.copyfile(ROOT / name, self.repo / name)
+        for name in ("overrides", "tools"):
+            shutil.copytree(ROOT / name, self.repo / name, ignore=shutil.ignore_patterns("__pycache__"))
+        for name in ("skills", "skills-codex", "skills-antigravity"):
+            (self.repo / name).mkdir()
+        for name in (".pi/agent", ".claude", ".codex", ".t3/userdata"):
+            (self.home / name).mkdir(parents=True)
+        self.codex = self.home / ".codex/config.toml"
+        self.codex.write_text('model = "old"\n', encoding="utf-8")
+
+    def setup_links(self, *args, success=True):
+        result = subprocess.run(["pwsh", "-NoProfile", "-File", str(self.repo / "setup-links.ps1"),
+                                 "-HomeDir", str(self.home), *args], cwd=self.repo, capture_output=True,
+                                env={**os.environ, "HOME": str(self.home), "USERPROFILE": str(self.home)},
+                                text=True, encoding="utf-8", errors="replace")
+        self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def test_guard_identity_merge_and_preservation(self):
+        pi = self.home / ".pi/agent/settings.json"
+        pi.write_text(json.dumps({"extensions": ["other.js"]}))
+        claude = self.home / ".claude/settings.json"
+        other = {"type": "command", "command": "other"}
+        old = {"type": "command", "command": 'node "old/destructive_guard.js"'}
+        keep = {"matcher": "^Write$", "hooks": [other]}
+        claude.write_text(json.dumps({"hooks": {"Stop": [keep], "PreToolUse": [
+            keep, {"matcher": "Bash", "hooks": [old, other]}, {"hooks": [old]}]}}))
+        self.codex.write_text("""
+[[hooks.PreToolUse]]
+matcher = "^Bash$"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "other"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = '& "py.exe" -3 "C:/old/windows_destructive_commands.py"'
+timeout = 13
+statusMessage = "Keep this"
+[hooks.state.keep]
+trusted_hash = "unchanged"
+""")
+        for _ in range(2):
+            self.setup_links()
+            self.assertEqual(json.loads(pi.read_text())["extensions"], [
+                "other.js", (self.repo / "tools/hooks/pi_destructive_guard.js").as_posix()])
+            cmd = f'"{shd.NODE}" "{(self.repo / "tools/hooks/destructive_guard.js").as_posix()}"'
+            hooks = json.loads(claude.read_text())["hooks"]
+            self.assertEqual(hooks["Stop"], [keep])
+            self.assertEqual(hooks["PreToolUse"], [keep, {"matcher": "Bash", "hooks": [other]},
+                {"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": cmd}]}])
+            hooks = tomllib.loads(self.codex.read_text())["hooks"]
+            self.assertEqual(hooks["state"], {"keep": {"trusted_hash": "unchanged"}})
+            self.assertEqual(hooks["PreToolUse"], [{"matcher": "^Bash$", "hooks": [other, {
+                "type": "command", "command": "& " + cmd, "timeout": 13, "statusMessage": "Keep this"}]}])
+            for path in (".gemini/config/hooks.json", ".codex/hooks.json"):
+                self.assertFalse((self.home / path).exists())
 
 
 class SyncHarnessDefaultsTests(unittest.TestCase):
