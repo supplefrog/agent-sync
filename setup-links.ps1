@@ -3,7 +3,6 @@
 param(
     [ValidateNotNullOrEmpty()][string]$HomeDir = $HOME,
     [switch]$SkipCodex,
-    [switch]$SkipLint,
     [switch]$ExportT3,
     [switch]$RestoreT3
 )
@@ -15,8 +14,6 @@ $skillsTarget = Join-Path $repoRoot 'skills'
 $antigravitySkillsTarget = Join-Path $repoRoot 'skills-antigravity'
 $codexSkillsTarget = Join-Path $repoRoot 'skills-codex'
 $agentsMdTarget = Join-Path $repoRoot 'AGENTS.md'
-$antigravityOverride = Join-Path $repoRoot 'overrides\antigravity.md'
-$codexOverride = Join-Path $repoRoot 'overrides\codex.md'
 
 if (-not (Test-Path -LiteralPath $skillsTarget -PathType Container)) {
     throw "Missing skills directory at $skillsTarget"
@@ -84,73 +81,6 @@ function Ensure-DirectoryJunction {
         throw "Failed to create junction $LinkPath -> $normalizedTarget`: $out"
     }
     Write-Host "Created junction: $LinkPath -> $normalizedTarget"
-}
-
-function Ensure-FileHardlink {
-    param(
-        [Parameter(Mandatory = $true)][string]$LinkPath,
-        [Parameter(Mandatory = $true)][string]$TargetPath
-    )
-
-    $parentDir = Split-Path -Path $LinkPath -Parent
-    if (-not (Test-Path -LiteralPath $parentDir -PathType Container)) {
-        New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
-    }
-
-    $normalizedLink = [System.IO.Path]::GetFullPath($LinkPath)
-    $normalizedTarget = [System.IO.Path]::GetFullPath($TargetPath)
-
-    if (Test-Path -LiteralPath $normalizedLink) {
-        $siblings = & fsutil hardlink list $normalizedTarget 2>$null
-        $linkRelative = $normalizedLink.Substring([System.IO.Path]::GetPathRoot($normalizedLink).Length - 1)
-        $alreadyLinked = $false
-        foreach ($line in $siblings) {
-            if ($line.Trim().Equals($linkRelative, [System.StringComparison]::OrdinalIgnoreCase)) {
-                $alreadyLinked = $true
-                break
-            }
-        }
-        if ($alreadyLinked) {
-            Write-Host "OK hardlink: $normalizedLink -> $normalizedTarget"
-            return
-        }
-        Write-Host "Recycling existing file: $normalizedLink"
-        Move-ToRecycleBin -Path $normalizedLink
-    }
-
-    $out = cmd /c mklink /H "`"$normalizedLink`"" "`"$normalizedTarget`"" 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to create hardlink $normalizedLink -> $normalizedTarget`: $out"
-    }
-    Write-Host "Created hardlink: $normalizedLink -> $normalizedTarget"
-}
-
-function Write-ComposedFile {
-    param(
-        [Parameter(Mandatory = $true)][string]$TargetPath,
-        [Parameter(Mandatory = $true)][string[]]$SourcePaths,
-        [Parameter(Mandatory = $true)][string]$HeaderComment
-    )
-
-    $parentDir = Split-Path -Path $TargetPath -Parent
-    if (-not (Test-Path -LiteralPath $parentDir -PathType Container)) {
-        New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
-    }
-
-    $parts = @($HeaderComment)
-    foreach ($src in $SourcePaths) {
-        if (Test-Path -LiteralPath $src -PathType Leaf) {
-            $parts += [System.IO.File]::ReadAllText($src, [System.Text.Encoding]::UTF8).Trim()
-        }
-    }
-    $content = ($parts -join "`r`n`r`n") + "`r`n"
-
-    # Always remove an existing file/hardlink before writing so source hardlinks are never overwritten.
-    if (Test-Path -LiteralPath $TargetPath) {
-        Remove-Item -LiteralPath $TargetPath -Force
-    }
-    [System.IO.File]::WriteAllText($TargetPath, $content, (New-Object System.Text.UTF8Encoding($false)))
-    Write-Host "Composed: $TargetPath"
 }
 
 function Invoke-PythonScript {
@@ -241,6 +171,12 @@ function Sync-PerSkillJunctions {
     }
 }
 
+$lintArgs = @('--repo', $repoRoot, '--strict')
+if (Test-Path -LiteralPath (Join-Path $repoRoot '.git\hooks') -PathType Container) {
+    $lintArgs += '--install-hook'
+}
+Invoke-PythonScript -ScriptPath (Join-Path $repoRoot 'tools\lint_agent_sync.py') -Arguments $lintArgs
+
 $agentsSkills = Join-Path $HomeDir '.agents\skills'
 $geminiSkills = Join-Path $HomeDir '.gemini\config\skills'
 $verifiedJunctions = @($agentsSkills)
@@ -256,14 +192,6 @@ if ($hasAntigravitySkills) {
     $verifiedJunctions += $geminiSkills
 }
 
-$antigravityHeader = '<!-- Composed by agent-sync/setup-links.ps1 from AGENTS.md + overrides/antigravity.md; edit source files in agent-sync. -->'
-$antigravitySources = @($agentsMdTarget, $antigravityOverride)
-$writtenRuleFiles = @()
-
-$geminiAgentsMd = Join-Path $HomeDir '.gemini\config\AGENTS.md'
-Write-ComposedFile -TargetPath $geminiAgentsMd -SourcePaths $antigravitySources -HeaderComment $antigravityHeader
-$writtenRuleFiles += $geminiAgentsMd
-
 $t3AgyRoot = Join-Path $HomeDir '.t3\userdata\providers\antigravity'
 if (Test-Path -LiteralPath $t3AgyRoot -PathType Container) {
     Get-ChildItem -LiteralPath $t3AgyRoot -Directory | ForEach-Object {
@@ -272,30 +200,14 @@ if (Test-Path -LiteralPath $t3AgyRoot -PathType Container) {
             $t3SkillsLink = Join-Path $cfgDir 'skills'
             Ensure-DirectoryJunction -LinkPath $t3SkillsLink -TargetPath $geminiSkills
             $verifiedJunctions += $t3SkillsLink
-
-            $t3AgentsMd = Join-Path $cfgDir 'AGENTS.md'
-            Write-ComposedFile -TargetPath $t3AgentsMd -SourcePaths $antigravitySources -HeaderComment $antigravityHeader
-            $writtenRuleFiles += $t3AgentsMd
         }
     }
 }
 
 $piAgentDir = Join-Path $HomeDir '.pi\agent'
-if (Test-Path -LiteralPath $piAgentDir -PathType Container) {
-    $piAgentsMd = Join-Path $piAgentDir 'AGENTS.md'
-    Ensure-FileHardlink -LinkPath $piAgentsMd -TargetPath $agentsMdTarget
-    $writtenRuleFiles += $piAgentsMd
-}
-
 $claudeDir = Join-Path $HomeDir '.claude'
-if (Test-Path -LiteralPath $claudeDir -PathType Container) {
-    $claudeSkillsDir = Join-Path $claudeDir 'skills'
-    Sync-PerSkillJunctions -RootDir $claudeSkillsDir -SourceDirs @($skillsTarget) -OwnedPrefix $repoRoot -PreserveUnmanaged
-
-    $claudeMd = Join-Path $claudeDir 'CLAUDE.md'
-    Ensure-FileHardlink -LinkPath $claudeMd -TargetPath $agentsMdTarget
-    $writtenRuleFiles += $claudeMd
-}
+$claudeSkillsDir = Join-Path $claudeDir 'skills'
+Sync-PerSkillJunctions -RootDir $claudeSkillsDir -SourceDirs @($skillsTarget) -OwnedPrefix $repoRoot -PreserveUnmanaged
 
 $mcpsManifest = Join-Path $repoRoot 'mcps.json'
 $codexConfigToml = Join-Path $HomeDir '.codex\config.toml'
@@ -303,11 +215,6 @@ $codexConfigToml = Join-Path $HomeDir '.codex\config.toml'
 if (-not $SkipCodex) {
     $codexSkillsDir = Join-Path $HomeDir '.codex\skills'
     Sync-PerSkillJunctions -RootDir $codexSkillsDir -SourceDirs @($codexSkillsTarget) -OwnedPrefix $codexSkillsTarget -PreserveUnmanaged
-
-    $codexHeader = '<!-- Composed by agent-sync/setup-links.ps1 from AGENTS.md + overrides/codex.md; edit source files in agent-sync. -->'
-    $codexAgentsMd = Join-Path $HomeDir '.codex\AGENTS.md'
-    Write-ComposedFile -TargetPath $codexAgentsMd -SourcePaths @($agentsMdTarget, $codexOverride) -HeaderComment $codexHeader
-    $writtenRuleFiles += $codexAgentsMd
 
     $syncMcpsScript = Join-Path $repoRoot 'tools\sync_codex_mcps.py'
     if ((Test-Path -LiteralPath $mcpsManifest -PathType Leaf) -and
@@ -319,48 +226,26 @@ if (-not $SkipCodex) {
 
 $harnessDefaults = Join-Path $repoRoot 'harness-defaults.json'
 $syncDefaultsScript = Join-Path $repoRoot 'tools\sync_harness_defaults.py'
-if ((Test-Path -LiteralPath $harnessDefaults -PathType Leaf) -and
-    (Test-Path -LiteralPath $syncDefaultsScript -PathType Leaf)) {
-    $defaultArgs = @('--defaults', $harnessDefaults)
-    if (Test-Path -LiteralPath $mcpsManifest -PathType Leaf) {
-        $defaultArgs += @('--mcps', $mcpsManifest)
-    }
-    if (Test-Path -LiteralPath $claudeDir -PathType Container) {
-        $defaultArgs += @('--claude-settings', (Join-Path $claudeDir 'settings.json'))
-    }
-    if (Test-Path -LiteralPath $piAgentDir -PathType Container) {
-        $defaultArgs += @('--pi-settings', (Join-Path $piAgentDir 'settings.json'), '--pi-mcp', (Join-Path $piAgentDir 'mcp.json'))
-    }
-    if ((-not $SkipCodex) -and (Test-Path -LiteralPath $codexConfigToml -PathType Leaf)) {
-        $defaultArgs += @('--codex-config', $codexConfigToml)
-    }
-    $t3Userdata = Join-Path $HomeDir '.t3\userdata'
-    if (($ExportT3 -or $RestoreT3) -and (Test-Path -LiteralPath $t3Userdata -PathType Container)) {
-        $defaultArgs += @('--t3-userdata', $t3Userdata)
-        if ($ExportT3) { $defaultArgs += '--export-t3' }
-        if ($RestoreT3) { $defaultArgs += '--restore-t3' }
-    }
-    Invoke-PythonScript -ScriptPath $syncDefaultsScript -Arguments $defaultArgs
+$defaultArgs = @('--defaults', $harnessDefaults, '--rules-home', $HomeDir)
+if ($SkipCodex) { $defaultArgs += '--skip-codex' }
+if (Test-Path -LiteralPath $mcpsManifest -PathType Leaf) {
+    $defaultArgs += @('--mcps', $mcpsManifest)
 }
-
-$lintScript = Join-Path $repoRoot 'tools\lint_agent_sync.py'
-if ((-not $SkipLint) -and (Test-Path -LiteralPath $lintScript -PathType Leaf)) {
-    $lintArgs = @('--repo', $repoRoot, '--strict')
-    if (Test-Path -LiteralPath (Join-Path $repoRoot '.git\hooks') -PathType Container) {
-        $lintArgs += '--install-hook'
-    }
-    Invoke-PythonScript -ScriptPath $lintScript -Arguments $lintArgs
+$defaultArgs += @('--claude-settings', (Join-Path $claudeDir 'settings.json'))
+$defaultArgs += @('--pi-settings', (Join-Path $piAgentDir 'settings.json'), '--pi-mcp', (Join-Path $piAgentDir 'mcp.json'))
+if ((-not $SkipCodex) -and (Test-Path -LiteralPath $codexConfigToml -PathType Leaf)) {
+    $defaultArgs += @('--codex-config', $codexConfigToml)
 }
+$t3Userdata = Join-Path $HomeDir '.t3\userdata'
+$defaultArgs += @('--t3-userdata', $t3Userdata)
+if ($ExportT3) { $defaultArgs += '--export-t3' }
+if ($RestoreT3) { $defaultArgs += '--restore-t3' }
+Invoke-PythonScript -ScriptPath $syncDefaultsScript -Arguments $defaultArgs
 
 Write-Host ""
 Write-Host "Verified links:"
 Get-Item -LiteralPath $verifiedJunctions |
     Select-Object FullName, LinkType, Target |
-    Format-Table -AutoSize
-
-Write-Host "Composed instruction files:"
-Get-Item -LiteralPath $writtenRuleFiles |
-    Select-Object FullName, Length, LastWriteTime |
     Format-Table -AutoSize
 
 Write-Host "Discovered skills:"

@@ -15,10 +15,7 @@ genuine deadlock or high-stakes multi-family architecture fork (keep routine
 reviews on a single fresh-context `xhigh` blind critic per `AGENTS.md`). Use one strong model from each of three
 different model families at `xhigh` reasoning effort. Two models may share a
 provider or gateway as long as they come from different families. If the user's
-instructions name council members, use those. Otherwise pick the latest flagship
-model from each of the three families at `xhigh` reasoning effort, strictly
-following `AGENTS.md`'s harness routing (never defaulting to fallback or
-third-party provider slots when the preferred harness is available).
+instructions name council members, use those. Otherwise use the Council roles in the generated Live models table, each through its assigned provider.
 
 In T3 Code, use `orchestrator_capabilities` to resolve the models, then
 `delegate_task` to start one delegate per model in parallel. Elsewhere, use
@@ -49,9 +46,9 @@ Rounds: 2
 
 | Delegate | Round 1 | Round 2 |
 | --- | --- | --- |
-| Claude Opus | 7/10 | 9/10 |
-| GPT-6.3 Astra | 8/10 | 10/10 |
-| Gemini Neon | 7/10 | 9/10 |
+| Partner | 7/10 | 9/10 |
+| Builder | 8/10 | 10/10 |
+| Lead | 7/10 | 9/10 |
 ```
 
 If a delegate gives no score, write `no score`. Do not invent one.

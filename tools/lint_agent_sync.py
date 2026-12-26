@@ -8,7 +8,7 @@ Prevents lazy agent accumulation over time:
   4. Anti-project-leak guard (no scratch paths or project-specific overfits in reusable skills/rules)
   5. Combined tracked meta-skill and role protocol budget
   6. Zero tracked junk (.bak/.tmp/.pyc/oversized blobs) and valid Python syntax across all scripts
-  7. Model-default parity (AGENTS.md <-> harness-defaults.json) & model-agnostic skills guard (no hardcoded model routing/slugs in skills)
+  7. Routing manifest validity and no hardcoded model IDs in maintained sources
   8. No em dashes in authored prose (AGENTS.md, overrides, every authored skill doc) and no unclosed code fences that could hide them
 
 Usage:
@@ -25,6 +25,8 @@ import re
 import subprocess
 import sys
 from typing import Any
+
+import model_routes
 
 # Hard budgets (tunable single source of truth; kept lean to stop silent context bloat)
 BUDGETS: dict[str, int] = {
@@ -63,25 +65,12 @@ JUNK_FILE_PATTERN = re.compile(r"(\.(bak|tmp|orig|pyc|pyo|swp)$|(^|/)__pycache__
 LINK_PATTERN = re.compile(r"(?<!!)\[[^\]]+\]\(([^)#\s]+)\)")
 IMG_LINK_PATTERN = re.compile(r"!\[[^\]]*\]\(([^)#\s]+)\)")
 
-# Single-source-of-truth guard: model slugs & routing codenames belong in AGENTS.md / overrides / harness-defaults.json, not skills
-SKILL_MODEL_ALLOW_TOKEN = "lint-allow: model-routing"
-SKILL_MODEL_SLUG_PATTERN = re.compile(
-    r"(?<![A-Za-z0-9._/-])("
-    r"openai-codex/[a-z0-9._-]+"
-    r"|gpt-[0-9]+(?:\.[0-9]+)?(?:-[a-z0-9.-]+)?"
-    r"|gemini-[0-9]+(?:\.[0-9]+)?(?:-[a-z0-9.-]+)?"
-    r"|gemini-pro-[a-z0-9.-]+"
-    r"|claude-(?:opus|sonnet|haiku|fable)(?:-[0-9.a-z-]+)?"
-    r")(?![A-Za-z0-9._-])",
-    re.IGNORECASE,
-)
-# Case-sensitive so lowercase domain words (e.g. `.opus` audio codec, `neon` sign lighting) never false-positive
-SKILL_MODEL_NAME_PATTERN = re.compile(
-    r"(?<![./\w])("
-    r"Claude\s+(?:Opus|Sonnet|Haiku|Fable)"
-    r"|Gemini\s+(?:Neon|Carbon|Argon|Hydrogen|Pro|Flash)"
-    r"|Astra|Neon|Opus|Sonnet|Haiku|Fable"
-    r")\b"
+# Match versioned names even in examples and code; leave codecs and lighting terms alone.
+MODEL_ID = re.compile(
+    r"\b(?:openai-codex/[\w.-]+|gpt[- ]?\d|gemini[- ](?:\d|pro-orchestrator)|"
+    r"claude-(?:opus|sonnet|haiku|fable|[0-9])|(?:opus|sonnet|haiku|fable|astra|neon|"
+    r"gemini pro|gemini flash|(?:chat)?gpt images)[- ]+v?\d)",
+    re.I,
 )
 
 # Agents copy the punctuation they read, so no authored rule or skill doc may contain em dashes in prose
@@ -275,14 +264,22 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
 
     # 1. Always-loaded global context budgets (AGENTS.md + overrides/*.md)
     agents_md = repo / "AGENTS.md"
-    agents_bytes = 0
+    base = ""
+    models = {}
+    live = ""
+    try:
+        models = model_routes.load_models(repo)
+        live = model_routes.footer(models)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+        _add(blockers, "models", "models.json", str(exc), "repair model routes and seen IDs")
+    stats["live_models_bytes"] = len(live.encode("utf-8"))
     if not agents_md.is_file():
         _add(blockers, "budget", "AGENTS.md", "missing AGENTS.md", "restore AGENTS.md at repo root")
     else:
         raw = agents_md.read_text(encoding="utf-8")
         b_len = len(raw.encode("utf-8"))
         n_lines = len(raw.splitlines())
-        agents_bytes = b_len
+        base = raw
         stats["agents_md_bytes"] = b_len
         stats["agents_md_lines"] = n_lines
         if b_len > BUDGETS["agents_md_max_bytes"] or n_lines > BUDGETS["agents_md_max_lines"]:
@@ -300,12 +297,14 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
 
     ov_dir = repo / "overrides"
     override_bytes: dict[str, int] = {}
+    overrides = {}
     if ov_dir.is_dir():
         for ov in sorted(ov_dir.glob("*.md")):
             rel = ov.relative_to(repo).as_posix()
             raw = ov.read_text(encoding="utf-8")
             b_len, n_lines = len(raw.encode("utf-8")), len(raw.splitlines())
             override_bytes[ov.stem] = b_len
+            overrides[ov.stem] = raw
             if b_len > BUDGETS["override_max_bytes"] or n_lines > BUDGETS["override_max_lines"]:
                 _add(
                     blockers,
@@ -436,7 +435,10 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
 
     # Total always-loaded system-prompt footprint across harnesses (merge overlays by skill name to match setup-links.ps1)
     harness_desc_totals: dict[str, int] = {"base": sum(desc_bytes_by_root["skills"].values())}
-    harness_totals: dict[str, int] = {"base": agents_bytes + harness_desc_totals["base"]}
+    def rule_bytes(host):
+        return len(model_routes.rules(base, overrides.get(host, ""), live).encode("utf-8"))
+
+    harness_totals = {"base": rule_bytes("base") + harness_desc_totals["base"]}
     for harness in sorted(set(override_bytes) | {"codex", "antigravity"}):
         overlay = desc_bytes_by_root.get(f"skills-{harness}", {})
         if harness in override_bytes or overlay:
@@ -444,7 +446,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             merged_descs.update(overlay)
             h_desc_bytes = sum(merged_descs.values())
             harness_desc_totals[harness] = h_desc_bytes
-            harness_totals[harness] = agents_bytes + override_bytes.get(harness, 0) + h_desc_bytes
+            harness_totals[harness] = rule_bytes(harness) + h_desc_bytes
     worst_harness, worst_always_loaded = max(harness_totals.items(), key=lambda kv: kv[1])
     stats["skill_desc_total_bytes"] = harness_desc_totals[worst_harness]
     stats["always_loaded_harness"] = worst_harness
@@ -458,7 +460,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             "always-loaded-budget",
             always_loaded_label,
             f"total always-loaded prompt exceeds budget ({worst_always_loaded:,} B > {BUDGETS['always_loaded_max_bytes']:,} B; "
-            f"AGENTS.md={agents_bytes:,} B, override={override_bytes.get(worst_harness, 0):,} B, "
+            f"rendered rules={rule_bytes(worst_harness):,} B, "
             f"skill_descs={harness_desc_totals[worst_harness]:,} B)",
             "trim AGENTS.md, tighten skill descriptions, or consolidate overlapping skills",
         )
@@ -558,138 +560,32 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                 rel = pyf.relative_to(repo).as_posix()
                 _add(blockers, "py-syntax", f"{rel}:{exc.lineno}", f"SyntaxError: {exc.msg}", "fix Python syntax error")
 
-    # 8. Model defaults, stale-slug parity, and skill model-agnostic guard
-    hd_path = repo / "harness-defaults.json"
-    active_model_slugs: set[str] = set()
-    if hd_path.is_file() and agents_md.is_file():
-        try:
-            hd = json.loads(hd_path.read_text(encoding="utf-8"))
-        except Exception as exc:
-            _add(blockers, "model-drift", "harness-defaults.json", f"invalid JSON: {exc}", "fix JSON syntax")
-            hd = None
-        if isinstance(hd, dict):
-            agents_txt = agents_md.read_text(encoding="utf-8")
-            m_astra = re.search(r"`openai-codex/([a-z0-9._-]+)`", agents_txt)
-            canonical_astra = m_astra.group(1) if m_astra else None
-            pi_cfg = hd.get("pi") if isinstance(hd.get("pi"), dict) else {}
-            codex_cfg = hd.get("codex") if isinstance(hd.get("codex"), dict) else {}
-            t3_settings = (hd.get("t3") or {}).get("settings") if isinstance(hd.get("t3"), dict) else {}
-            prefs = t3_settings.get("providerModelPreferences") if isinstance(t3_settings, dict) else {}
-
-            if canonical_astra:
-                active_model_slugs.add(canonical_astra)
-                active_model_slugs.add(f"openai-codex/{canonical_astra}")
-                pi_model = str(pi_cfg.get("defaultModel", "")).split("/")[-1]
-                if pi_model and pi_model != canonical_astra:
-                    _add(
-                        blockers,
-                        "model-drift",
-                        "harness-defaults.json",
-                        f"pi.defaultModel {pi_cfg.get('defaultModel')!r} != canonical AGENTS.md model {canonical_astra!r}",
-                        f"update pi.defaultModel to {canonical_astra!r} and re-run setup-links.ps1",
-                    )
-                codex_model = str(codex_cfg.get("model", "")).split("/")[-1]
-                if codex_model and codex_model != canonical_astra:
-                    _add(
-                        blockers,
-                        "model-drift",
-                        "harness-defaults.json",
-                        f"codex.model {codex_cfg.get('model')!r} != canonical AGENTS.md model {canonical_astra!r}",
-                        f"update codex.model to {canonical_astra!r} and re-run setup-links.ps1",
-                    )
-
-            hidden_by_provider: dict[str, set[str]] = {}
-            all_hidden_slugs: set[str] = set()
-            if isinstance(prefs, dict):
-                for prov, pval in prefs.items():
-                    if isinstance(pval, dict) and isinstance(pval.get("hiddenModels"), list):
-                        norm_set: set[str] = set()
-                        for raw_slug in pval["hiddenModels"]:
-                            if isinstance(raw_slug, str) and raw_slug.strip():
-                                s = raw_slug.strip()
-                                norm_set.add(s)
-                                norm_set.add(s.split("/")[-1])
-                                all_hidden_slugs.add(s)
-                                all_hidden_slugs.add(s.split("/")[-1])
-                        hidden_by_provider[prov] = norm_set
-
-            active_defaults: list[tuple[str, str, str]] = []
-            if isinstance(pi_cfg.get("defaultModel"), str) and pi_cfg["defaultModel"].strip():
-                active_defaults.append(("pi", "pi.defaultModel", pi_cfg["defaultModel"].strip()))
-            if isinstance(codex_cfg.get("model"), str) and codex_cfg["model"].strip():
-                active_defaults.append(("codex", "codex.model", codex_cfg["model"].strip()))
-            for key in ("defaultModelSelection", "textGenerationModelSelection"):
-                selection = t3_settings.get(key) if isinstance(t3_settings, dict) else None
-                if isinstance(selection, dict) and isinstance(selection.get("instanceId"), str) and isinstance(selection.get("model"), str):
-                    active_defaults.append((selection["instanceId"], f"t3.settings.{key}.model", selection["model"].strip()))
-
-            for prov, field_name, slug in active_defaults:
-                if len(slug) >= 5:
-                    active_model_slugs.add(slug)
-                    active_model_slugs.add(slug.split("/")[-1])
-                hidden = hidden_by_provider.get(prov, set())
-                if slug in hidden or slug.split("/")[-1] in hidden:
-                    _add(
-                        blockers,
-                        "model-drift",
-                        "harness-defaults.json",
-                        f"{field_name} ({slug!r}) is listed in providerModelPreferences.{prov}.hiddenModels",
-                        "bump the active default to the current flagship model or unhide it",
-                    )
-
-            # Ban hidden/deprecated model slugs from drifting into active rules/skills
-            stale_slugs = sorted((s for s in all_hidden_slugs if len(s) >= 6), key=len, reverse=True)
-            if stale_slugs:
-                stale_pat = re.compile(r"(?<![A-Za-z0-9._/-])(" + "|".join(re.escape(s) for s in stale_slugs) + r")(?![A-Za-z0-9._-])")
-                for md in scan_mds:
-                    rel = md.relative_to(repo).as_posix()
-                    clean = _strip_fenced_code(md.read_text(encoding="utf-8", errors="ignore"))
-                    for idx, line in enumerate(clean.splitlines(), 1):
-                        m = stale_pat.search(line)
-                        if m:
-                            _add(
-                                blockers,
-                                "model-drift",
-                                f"{rel}:{idx}",
-                                f"stale/hidden model slug {m.group(1)!r} referenced in active doc",
-                                "update to current AGENTS.md canonical slug or defer to AGENTS.md",
-                            )
-
-    # 9. Keep skills model-agnostic: model slugs and routing codenames live in AGENTS.md / overrides / harness-defaults.json
-    skill_mds = [
-        md for md in scan_mds
-        if md.relative_to(repo).parts and md.relative_to(repo).parts[0] in ("skills", "skills-codex", "skills-antigravity")
-    ]
-    dynamic_slug_pat = None
-    dyn_slugs = sorted((s for s in active_model_slugs if len(s) >= 5), key=len, reverse=True)
-    if dyn_slugs:
-        dynamic_slug_pat = re.compile(
-            r"(?<![A-Za-z0-9._/-])(" + "|".join(re.escape(s) for s in dyn_slugs) + r")(?![A-Za-z0-9._-])",
-            re.IGNORECASE,
-        )
-    for md in skill_mds:
-        rel = md.relative_to(repo).as_posix()
-        clean_lines = _strip_fenced_code(md.read_text(encoding="utf-8", errors="ignore")).splitlines()
-        for idx, line in enumerate(clean_lines, 1):
-            prev_line = clean_lines[idx - 2] if idx >= 2 else ""
-            if SKILL_MODEL_ALLOW_TOKEN in line or SKILL_MODEL_ALLOW_TOKEN in prev_line:
-                continue
-            hit: str | None = None
-            for pat in (SKILL_MODEL_SLUG_PATTERN, dynamic_slug_pat, SKILL_MODEL_NAME_PATTERN):
-                if pat is None:
-                    continue
-                m = pat.search(line)
-                if m:
-                    hit = m.group(1)
-                    break
-            if hit:
-                _add(
-                    blockers,
-                    "skill-model-routing",
-                    f"{rel}:{idx}",
-                    f"model preference/slug {hit!r} hardcoded inside skill (model routing belongs in AGENTS.md)",
-                    f"defer to AGENTS.md routing or describe the required capability/policy without naming a model (or add <!-- {SKILL_MODEL_ALLOW_TOKEN} --> for a rare exception)",
-                )
+    # 8. Scan full sources, not stripped Markdown. A fenced example is still copied.
+    sources = [agents_md, repo / "README.md", repo / "harness-defaults.json"]
+    for folder in ("overrides", *desc_bytes_by_root):
+        sources.extend(p for p in (repo / folder).rglob("*")
+                       if not {"tests", "evals", "__pycache__"}.intersection(p.relative_to(repo).parts))
+    known = set(models.get("seen", {}))
+    dynamic = re.compile(r"(?<![\w-])(?:" + "|".join(map(re.escape, known)) + r")(?![\w-])", re.I) if known else None
+    for source in sources:
+        if not source.is_file():
+            continue
+        rel = source.relative_to(repo).as_posix()
+        raw = source.read_text(encoding="utf-8", errors="ignore")
+        if rel == "harness-defaults.json":
+            try:
+                defaults = json.loads(raw)
+                if not isinstance(defaults, dict) or not all(isinstance(defaults.get(k), dict) for k in ("pi", "codex")):
+                    raise ValueError("missing pi or codex defaults")
+                if ({"defaultModel", "defaultProvider", "defaultThinkingLevel"}.intersection(defaults["pi"])
+                        or {"model", "model_reasoning_effort"}.intersection(defaults["codex"])
+                        or re.search(r'"(?:defaultModelSelection|textGenerationModelSelection|providerModelPreferences|hiddenModels)"\s*:', raw)):
+                    raise ValueError("model settings do not belong in portable defaults")
+            except ValueError as exc:
+                _add(blockers, "defaults", rel, str(exc), "repair portable defaults")
+        for idx, line in enumerate(raw.splitlines(), 1):
+            if MODEL_ID.search(line) or (dynamic and dynamic.search(line)):
+                _add(blockers, "model-routing", f"{rel}:{idx}", "hardcoded model", "use a role from models.json")
 
     return {
         "schema": "agent-sync-lint/v1",
@@ -739,12 +635,11 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
 
     repo = Path(args.repo).resolve()
-    if args.install_hook:
+    report = lint_repo(repo)
+    if args.install_hook and report["passed"]:
         hp = install_pre_commit_hook(repo)
         if not args.json:
             print(f"Installed pre-commit hook: {hp}")
-
-    report = lint_repo(repo)
     if args.json:
         print(json.dumps(report, indent=2))
     else:
@@ -757,7 +652,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"AGENT-SYNC LINT {status} "
             f"(skills={st['skills_checked']}, md={st['md_checked']}, py={st['py_checked']}, "
-            f"always_loaded={st['always_loaded_bytes']}/{BUDGETS['always_loaded_max_bytes']}B, warnings={report['warning_count']})"
+            f"always_loaded={st['always_loaded_bytes']}/{BUDGETS['always_loaded_max_bytes']}B, meta={st['meta_bytes']}/30000B, warnings={report['warning_count']})"
         )
     return 1 if (args.strict and not report["passed"]) else 0
 

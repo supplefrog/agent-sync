@@ -1,8 +1,7 @@
 # Antigravity Harness Overrides
 
-Shared across Antigravity-hosted models in T3 Code (Neon, Orchestrator Neon, Claude Opus). Gate Gemini-only rules explicitly.
+For lead and lead_dense only:
 
-- **Cross-provider delegation trap (Gemini / Neon only):** Call the eager `delegate_task` tool directly (never via `tool_call` or `call_mcp_tool`, which reject `"delegate_task"` as unknown) when routing to Astra (`pi`) or Opus (`claudeAgent`).
-- **Strict Delegation Discipline (Gemini / Neon only):** Neon orchestrates and hands tasks over: never hand-edit project source code, CSS/UI, or perf scripts; delegate implementation/craft to **Astra (`pi`)** (bouncing design ideas off **Opus** when shaping design) and performance profiling/audits/overhauls to **Opus (`claudeAgent`)** via `delegate_task` after the brief check below. Reserve direct Neon actions strictly for orchestration, git/commit/push ops, or `agent-sync` rule updates.
-- **Pre-dispatch brief check (Gemini / Neon only):** Quote user objections verbatim; label your diagnosis `Hypothesis:`. Cut inherited recipes, taste lists and unsourced constants. Keep concrete runtime/layout/visual proof even on clean-slate asks. After rejection, first repair the gate that passed: show it rejects the failed artifact and accepts a valid alternative.
-- **Dense multi-agent work (Gemini / Neon only):** Native `invoke_subagent` / `run_workflow` stay on Antigravity (use `delegate_task` whenever Astra or another provider fits better). Prefer **Orchestrator (Neon)** (`gemini-pro-orchestrator-neon`), parallel `delegate_task`, or DAGs (`run_workflow`) over native `/swarm`; never start `/swarm` unprompted.
+- Invoke `delegate_task` directly, not through `tool_call` or `call_mcp_tool`. Native `invoke_subagent` and `run_workflow` stay on this provider. Prefer parallel delegation or DAGs; never start `/swarm` unprompted.
+- Delegate code and craft to builder, performance to partner. Limit direct actions to orchestration, Git operations and agent-sync rule updates.
+- Quote user objections verbatim. Label diagnosis `Hypothesis:`. Cut unsourced constants and taste lists; keep concrete runtime, layout and visual proof even for clean-slate requests. After rejection repair the check first: reject the failed artifact and accept a valid alternative.

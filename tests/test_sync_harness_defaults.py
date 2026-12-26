@@ -26,7 +26,7 @@ class SetupTests(unittest.TestCase):
         self.home = Path(temp.name) / "fake home"
         self.repo = Path(temp.name) / "agent-sync"
         self.repo.mkdir()
-        for name in ("setup-links.ps1", "AGENTS.md", "mcps.json", "harness-defaults.json"):
+        for name in ("setup-links.ps1", "AGENTS.md", "mcps.json", "harness-defaults.json", "models.json"):
             shutil.copyfile(ROOT / name, self.repo / name)
         for name in ("overrides", "tools"):
             shutil.copytree(ROOT / name, self.repo / name, ignore=shutil.ignore_patterns("__pycache__"))
@@ -44,6 +44,72 @@ class SetupTests(unittest.TestCase):
                                 text=True, encoding="utf-8", errors="replace")
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return result.stdout + result.stderr
+
+    def destinations(self):
+        # pwsh itself initializes an AppData cache in the fake user profile.
+        return [p for p in self.home.rglob("*") if p.relative_to(self.home).parts[0].startswith(".")]
+
+    def test_lint_precedes_all_writes(self):
+        (self.repo / "README.md").write_text("```\nclaude-sonnet-5-5\n```\n")
+        before = sorted(self.destinations())
+        self.assertIn("model-routing", self.setup_links(success=False))
+        self.assertEqual(sorted(self.destinations()), before)
+        self.assertEqual(self.codex.read_text(), 'model = "old"\n')
+
+    def test_sync_models_hardlinks_pins_and_idempotence(self):
+        base = self.repo / "AGENTS.md"
+        original = base.read_bytes()
+        rules = [self.home / p for p in (".pi/agent/AGENTS.md", ".claude/CLAUDE.md",
+                 ".codex/AGENTS.md", ".gemini/config/AGENTS.md",
+                 ".t3/userdata/providers/antigravity/test/config/AGENTS.md")]
+        rules[-1].parent.mkdir(parents=True)
+        for path in rules[:2]:
+            path.hardlink_to(base)
+        manifest = self.repo / "models.json"
+        data = json.loads(manifest.read_bytes())
+        old = data["harness"]["pi"]["model"]
+        new = "gpt-9.8-test"
+        manifest.write_text(manifest.read_text().replace(old, new))
+        t3 = self.home / ".t3/userdata/settings.json"
+        keep = {"mcpServers": {"a": {"enabled": True}}, "fontSize": 11,
+                "providerInstances": {"extra": {"config": {"customModels": ["keep"]}}},
+                "providerModelPreferences": {"pi": {"hiddenModels": ["keep"]}},
+                "projectSettingsOverrides": {"pinned": {"defaultModelSelection": {"model": "keep"}}}}
+        t3.write_text(json.dumps({**keep, "defaultModelSelection": {"options": ["stale"]},
+            "textGenerationModelSelection": {"model": "claude-sonnet-5-5", "stale": True}}))
+        self.assertIn("Pinned project (unchanged): pinned", self.setup_links())
+        self.assertEqual(base.read_bytes(), original)
+        for path in rules:
+            self.assertFalse(path.samefile(base))
+            text = path.read_text(encoding="utf-8")
+            self.assertIn("## Live models", text)
+            self.assertIn("Known: ", text)
+            self.assertIn(new, text)
+            self.assertNotIn(old, text)
+        self.assertEqual(json.loads((self.home / ".pi/agent/settings.json").read_bytes())["defaultModel"], new)
+        self.assertEqual(tomllib.loads(self.codex.read_text())["model"], new)
+        self.assertEqual(json.loads(t3.read_bytes()), {**keep,
+            "defaultModelSelection": {"instanceId": "pi", "model": "openai-codex/" + new},
+            "textGenerationModelSelection": {"instanceId": "claudeAgent", "model": data["roles"]["titles"]["model"],
+                                             "options": [{"id": "effort", "value": "low"}]}})
+        stats = shd.lint_repo(self.repo)["stats"]
+        self.assertEqual(stats["always_loaded_bytes"], max(len(p.read_bytes()) for p in rules))
+        def snapshot():
+            return {p: p.read_bytes() for p in self.destinations() if p.is_file()}
+        before = snapshot()
+        self.setup_links()
+        self.assertEqual(snapshot(), before)
+
+    def test_standalone_defaults_independent_of_new_thread(self):
+        manifest = self.repo / "models.json"
+        data = json.loads(manifest.read_bytes())
+        data["newThread"] = "partner"
+        manifest.write_text(json.dumps(data))
+        self.setup_links()
+        pi = json.loads((self.home / ".pi/agent/settings.json").read_bytes())
+        self.assertEqual(pi["defaultModel"], data["harness"]["pi"]["model"])
+        t3 = json.loads((self.home / ".t3/userdata/settings.json").read_bytes())
+        self.assertEqual(t3["defaultModelSelection"]["model"], data["roles"]["partner"]["model"])
 
     def test_guard_identity_merge_and_preservation(self):
         pi = self.home / ".pi/agent/settings.json"
@@ -229,7 +295,11 @@ class SyncHarnessDefaultsTests(unittest.TestCase):
             exported = json.loads(defaults_path.read_text(encoding="utf-8"))["t3"]
             self.assertNotIn("mcpServers", exported["settings"])
             self.assertNotIn("projectSettingsOverrides", exported["settings"])
-            self.assertNotIn("acpRegistry_oh_my_pi", exported["settings"]["providerModelPreferences"])
+            self.assertNotIn("providerModelPreferences", exported["settings"])
+            self.assertNotIn("defaultModelSelection", exported["settings"])
+            exported["settings"].update(providerModelPreferences={"pi": {"hiddenModels": ["stale"]}},
+                                         defaultModelSelection={"model": "stale"})
+            defaults_path.write_text(json.dumps({"t3": exported}))
             self.assertNotIn("serverPassword", json.dumps(exported))
             self.assertNotIn("voiceMicrophones", exported["client_settings"])
             self.assertEqual(exported["desktop_settings"], {"updateChannel": "nightly"})
@@ -244,7 +314,8 @@ class SyncHarnessDefaultsTests(unittest.TestCase):
             shd.restore_t3_snapshot(defaults_path, target_t3)
             restored = json.loads((target_t3 / "settings.json").read_text(encoding="utf-8"))
             self.assertEqual(restored["mcpServers"], {"keep": {"enabled": True}})
-            self.assertEqual(restored["defaultModelSelection"]["model"], "gemini-4-neon")
+            self.assertNotIn("defaultModelSelection", restored)
+            self.assertNotIn("providerModelPreferences", restored)
 
 
 if __name__ == "__main__":

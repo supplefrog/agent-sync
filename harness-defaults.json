@@ -8,9 +8,6 @@
     }
   },
   "pi": {
-    "defaultProvider": "openai-codex",
-    "defaultModel": "gpt-6.3-astra",
-    "defaultThinkingLevel": "high",
     "defaultTools": [
       "read",
       "powershell",
@@ -28,8 +25,6 @@
     "transport": "auto"
   },
   "codex": {
-    "model": "gpt-6.3-astra",
-    "model_reasoning_effort": "high",
     "features": {
       "memories": false
     },
@@ -59,20 +54,6 @@
   },
   "t3": {
     "settings": {
-      "defaultModelSelection": {
-        "instanceId": "pi",
-        "model": "openai-codex/gpt-6.3-astra"
-      },
-      "textGenerationModelSelection": {
-        "instanceId": "claudeAgent",
-        "model": "claude-sonnet-5-6",
-        "options": [
-          {
-            "id": "effort",
-            "value": "low"
-          }
-        ]
-      },
       "idleCompaction": "onReturn",
       "storageCleanup": {
         "worktreeOnMerge": true
@@ -119,71 +100,6 @@
             "launchArgs": "",
             "customModels": []
           }
-        }
-      },
-      "providerModelPreferences": {
-        "codex": {
-          "hiddenModels": [
-            "gpt-5.6-terra",
-            "gpt-5.6-luna",
-            "gpt-5.6-sol",
-            "gpt-6.1-sol",
-            "gpt-6.1-terra",
-            "gpt-6-astra",
-            "gpt-6-luna",
-            "gpt-6-sol"
-          ],
-          "modelOrder": []
-        },
-        "claudeAgent": {
-          "hiddenModels": [
-            "claude-haiku-4-5",
-            "claude-sonnet-4-6",
-            "claude-sonnet-5",
-            "claude-opus-4-5",
-            "claude-opus-4-6",
-            "claude-opus-4-7",
-            "claude-opus-4-8",
-            "claude-opus-5",
-            "claude-fable-5",
-            "claude-fable-5-1",
-            "claude-sonnet-5-5",
-            "claude-haiku-5-5",
-            "claude-fable-5-2",
-            "claude-opus-5-5"
-          ],
-          "modelOrder": []
-        },
-        "antigravity": {
-          "hiddenModels": [
-            "gpt-oss-120b-medium",
-            "gemini-4-argon",
-            "gemini-4-hydrogen",
-            "gemini-pro-orchestrator-g1-pro",
-            "gemini-3.8-flash",
-            "gemini-pro-orchestrator-argon",
-            "gemini-pro-orchestrator",
-            "gemini-4-carbon",
-            "claude-sonnet-5-5",
-            "gemini-helium",
-            "claude-opus-5-5"
-          ],
-          "modelOrder": []
-        },
-        "pi": {
-          "hiddenModels": [
-            "openai-codex/gpt-5.6-luna",
-            "openai-codex/gpt-5.6-sol",
-            "openai-codex/gpt-5.6-terra",
-            "openai-codex/gpt-6-astra",
-            "openai-codex/gpt-6-luna",
-            "openai-codex/gpt-6-sol",
-            "openai-codex/gpt-6.1-terra",
-            "openai-codex/gpt-6.2-astra",
-            "openai-codex/gpt-6.2-sol",
-            "openai-codex/gpt-6.1-sol"
-          ],
-          "modelOrder": []
         }
       }
     },

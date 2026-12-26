@@ -19,12 +19,12 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sync_codex_mcps as scm
+import model_routes
+from lint_agent_sync import lint_repo
 
 
 _SECRET_KEY_WORDS = ("token", "secret", "password", "apikey", "api_key", "cookie", "credential")
 _T3_SETTINGS_KEYS = (
-    "defaultModelSelection",
-    "textGenerationModelSelection",
     "idleCompaction",
     "storageCleanup",
     "enableAgentDeviceAccess",
@@ -35,11 +35,14 @@ _T3_CLIENT_SKIP_KEYS = {
     "voiceMicrophones",
     "onboardingCompletedAt",
     "githubStarPromptDismissed",
-    "providerModelPreferences",
     "favorites",
     "pullRequestMergeMethodOverrides",
     "sidebarProjectGroupingOverrides",
 }
+
+
+_T3_LOCAL = {"mcpServers", "providerModelPreferences", "hiddenModels", "projectSettingsOverrides",
+             "defaultModelSelection", "textGenerationModelSelection", "customModels"}
 
 
 class HarnessSyncError(RuntimeError):
@@ -232,8 +235,13 @@ def _codex_guard(sections: list[scm.Section], config: dict) -> None:
                            h.get("command", ""), re.I)]
     command = "& " + GUARD_COMMAND
     if not owned:
+        last = sections[-1].lines
+        if last and not last[-1].endswith("\n"):
+            last[-1] += "\n"
+        if last and last[-1].strip():
+            last.append("\n")
         sections.append(scm.Section(["hooks", "PreToolUse"], True, [
-            '\n\n[[hooks.PreToolUse]]\nmatcher = "^Bash$"\n\n[[hooks.PreToolUse.hooks]]\n',
+            '[[hooks.PreToolUse]]\nmatcher = "^Bash$"\n\n[[hooks.PreToolUse.hooks]]\n',
             f'type = "command"\ncommand = {json.dumps(command)}\ntimeout = 5\n']))
         return
     if len(owned) != 1:
@@ -335,16 +343,52 @@ def sync_codex_defaults(codex_defaults: dict, config_path: Path) -> str:
     return "updated"
 
 
-def _strip_secrets(obj):
+def compose_rules(repo: Path, home: Path, models: dict, skip_codex: bool) -> None:
+    base = (repo / "AGENTS.md").read_text(encoding="utf-8")
+    live = model_routes.footer(models)
+    targets = {
+        "antigravity": [home / ".gemini/config/AGENTS.md"],
+        "pi": [home / ".pi/agent/AGENTS.md"],
+        "claude": [home / ".claude/CLAUDE.md"],
+    }
+    if not skip_codex:
+        targets["codex"] = [home / ".codex/AGENTS.md"]
+    ag = home / ".t3/userdata/providers/antigravity"
+    targets["antigravity"].extend(p / "AGENTS.md" for p in ag.glob("*/config") if p.is_dir())
+    for host, paths in targets.items():
+        override = repo / "overrides" / f"{host}.md"
+        content = model_routes.rules(base, override.read_text(encoding="utf-8") if override.exists() else "", live)
+        for path in paths:
+            # os.replace swaps this directory entry, never truncating a linked AGENTS.md.
+            if not path.exists() or path.read_bytes() != content.encode("utf-8"):
+                _atomic_write_text(path, content)
+                print(f"Composed: {path}")
+
+
+def sync_t3_models(userdata: Path, models: dict) -> str:
+    path = userdata / "settings.json"
+    settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    desired = model_routes.selections(models)
+    for project, prefs in settings.get("projectSettingsOverrides", {}).items():
+        if isinstance(prefs, dict) and any(prefs.get(k) for k in desired):
+            print(f"Pinned project (unchanged): {project}")
+    if all(settings.get(k) == v for k, v in desired.items()):
+        return "unchanged"
+    settings.update(desired)  # Replace selections, including any obsolete options.
+    _atomic_write_text(path, json.dumps(settings, indent=2) + "\n")
+    return "updated"
+
+
+def _portable(obj):
     if isinstance(obj, dict):
         out = {}
         for k, v in obj.items():
-            if any(w in k.lower() for w in _SECRET_KEY_WORDS):
+            if k in _T3_LOCAL or any(w in k.lower() for w in _SECRET_KEY_WORDS):
                 continue
-            out[k] = _strip_secrets(v)
+            out[k] = _portable(v)
         return out
     if isinstance(obj, list):
-        return [_strip_secrets(x) for x in obj]
+        return [_portable(x) for x in obj]
     return obj
 
 
@@ -359,34 +403,24 @@ def export_t3_snapshot(t3_userdata: Path, defaults_path: Path) -> str:
         snap: dict = {}
         for k in _T3_SETTINGS_KEYS:
             if k in raw:
-                snap[k] = _strip_secrets(raw[k])
+                snap[k] = _portable(raw[k])
         if isinstance(raw.get("providerInstances"), dict):
             provs = {}
             for name, pval in raw["providerInstances"].items():
                 if not isinstance(pval, dict):
                     continue
-                cleaned = _strip_secrets(pval)
+                cleaned = _portable(pval)
                 if cleaned.get("enabled") is False:
                     cleaned = {"driver": cleaned.get("driver", name), "enabled": False}
                 provs[name] = cleaned
             snap["providerInstances"] = provs
-        if isinstance(raw.get("providerModelPreferences"), dict):
-            active_providers = set((snap.get("providerInstances") or {}).keys())
-            snap["providerModelPreferences"] = {
-                k: v
-                for k, v in raw["providerModelPreferences"].items()
-                if k in active_providers
-            }
         t3_out["settings"] = snap
 
     client_file = t3_userdata / "client-settings.json"
     if client_file.exists():
         raw_client = json.loads(client_file.read_text(encoding="utf-8"))
-        t3_out["client_settings"] = {
-            k: _strip_secrets(v)
-            for k, v in raw_client.items()
-            if k not in _T3_CLIENT_SKIP_KEYS and not any(w in k.lower() for w in _SECRET_KEY_WORDS)
-        }
+        t3_out["client_settings"] = {k: v for k, v in _portable(raw_client).items()
+                                     if k not in _T3_CLIENT_SKIP_KEYS}
 
     desktop_file = t3_userdata / "desktop-settings.json"
     if desktop_file.exists():
@@ -421,8 +455,7 @@ def restore_t3_snapshot(defaults_path: Path, t3_userdata: Path) -> list[str]:
         overlay = t3_cfg.get(section)
         if not isinstance(overlay, dict):
             continue
-        safe_overlay = {k: v for k, v in _strip_secrets(overlay).items() if k != "mcpServers"}
-        status = sync_json_file(path, safe_overlay)
+        status = sync_json_file(path, _portable(overlay))
         results.append(f"t3/{path.name}={status}")
     return results
 
@@ -436,11 +469,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pi-mcp", type=Path)
     parser.add_argument("--codex-config", type=Path)
     parser.add_argument("--t3-userdata", type=Path)
+    parser.add_argument("--rules-home", type=Path)
+    parser.add_argument("--skip-codex", action="store_true")
     parser.add_argument("--export-t3", action="store_true")
     parser.add_argument("--restore-t3", action="store_true")
     args = parser.parse_args(argv)
 
+    repo = args.defaults.resolve().parent
+    report = lint_repo(repo)
+    if not report["passed"]:
+        parser.error(f"Refusing to sync: {report['blockers']}")
+    models = model_routes.load_models(repo)
+    if args.rules_home:
+        compose_rules(repo, args.rules_home, models, args.skip_codex)
     defaults = json.loads(args.defaults.read_text(encoding="utf-8"))
+    pi, codex = models["harness"]["pi"], models["harness"]["codex"]
+    defaults["pi"].update(defaultProvider=pi["provider"], defaultModel=pi["model"], defaultThinkingLevel=pi["effort"])
+    defaults["codex"].update(model=codex["model"], model_reasoning_effort=codex["effort"])
     statuses: list[str] = []
 
     if args.claude_settings and isinstance(defaults.get("claude"), dict):
@@ -455,7 +500,7 @@ def main(argv: list[str] | None = None) -> int:
         st = sync_pi_mcps(args.mcps, args.pi_mcp)
         statuses.append(f"pi-mcp={st}")
 
-    if args.codex_config and isinstance(defaults.get("codex"), dict):
+    if args.codex_config and not args.skip_codex and isinstance(defaults.get("codex"), dict):
         st = sync_codex_defaults(defaults["codex"], args.codex_config)
         statuses.append(f"codex-defaults={st}")
 
@@ -465,6 +510,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.restore_t3 and args.t3_userdata:
         statuses.extend(restore_t3_snapshot(args.defaults, args.t3_userdata))
+
+    if args.t3_userdata:
+        statuses.append(f"t3-models={sync_t3_models(args.t3_userdata, models)}")
 
     print("Harness defaults sync: " + (", ".join(statuses) if statuses else "nothing to do"))
     return 0

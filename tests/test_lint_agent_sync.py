@@ -1,6 +1,7 @@
 """Unit & negative-control tests for tools/lint_agent_sync.py."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -15,6 +16,7 @@ import lint_agent_sync as las  # noqa: E402
 
 
 def _make_clean_repo(root: Path) -> None:
+    (root / "models.json").write_bytes((REPO_ROOT / "models.json").read_bytes())
     (root / "AGENTS.md").write_text("# Shared Agent Rules\n\nKeep it lean.\n", encoding="utf-8")
     (root / "overrides").mkdir()
     (root / "overrides" / "codex.md").write_text("# Codex\n\nVerify builds.\n", encoding="utf-8")
@@ -348,123 +350,55 @@ class LintAgentSyncTests(unittest.TestCase):
             protocol.write_bytes(protocol.read_bytes() + b"x")
             self.assertEqual([b["check"] for b in las.lint_repo(root)["blockers"]], ["meta-budget"])
 
-    def test_title_model_must_be_visible_to_its_own_provider(self) -> None:
-        import json
-
+    def test_model_manifest_limits_and_references(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _make_clean_repo(root)
-            selection = {"instanceId": "titles", "model": "vendor/retired"}
-            settings = {
-                "textGenerationModelSelection": selection,
-                "providerModelPreferences": {
-                    "titles": {"hiddenModels": ["retired"]},
-                    "other": {"hiddenModels": ["current"]},
-                },
-            }
-            defaults = root / "harness-defaults.json"
-            defaults.write_text(json.dumps({"t3": {"settings": settings}}), encoding="utf-8")
-            blockers = las.lint_repo(root)["blockers"]
-            self.assertEqual([b["check"] for b in blockers], ["model-drift"])
-            self.assertIn("textGenerationModelSelection.model", blockers[0]["message"])
-            selection["model"] = "current"
-            defaults.write_text(json.dumps({"t3": {"settings": settings}}), encoding="utf-8")
-            self.assertTrue(las.lint_repo(root)["passed"])
+            path = root / "models.json"
+            data = json.loads(path.read_bytes())
+            data["seen"]["new-id"] = "x" * 120
+            path.write_text(json.dumps(data))
+            self.assertEqual(las.lint_repo(root)["blockers"], [])
+            for change in (
+                {"seen": {**data["seen"], "new-id": "x" * 121}},
+                {"seen": {}}, {"newThread": "missing"}, {"newThread": "images"},
+                {"council": ["lead", "lead_dense", "partner"]},
+                {"council": ["builder", "partner", "builder_codex"]},
+                {"council": ["partner", "lead", "unknown"]},
+                {"roles": {}}, {"harness": {}}, {"padding": "x" * 3000},
+            ):
+                with self.subTest(change=change.keys()):
+                    path.write_text(json.dumps({**data, **change}))
+                    self.assertIn("models", {b["check"] for b in las.lint_repo(root)["blockers"]})
 
-    def test_catches_stale_model_defaults_and_hidden_slug_drift(self) -> None:
-        import json
-
+    def test_model_ids_block_in_fences_and_source_but_not_evals(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _make_clean_repo(root)
-            (root / "AGENTS.md").write_text(
-                "# Shared Agent Rules\n\nAstra via `openai-codex/gpt-6.3-astra`.\n",
-                encoding="utf-8",
-            )
-            (root / "harness-defaults.json").write_text(
-                json.dumps(
-                    {
-                        "pi": {"defaultProvider": "openai-codex", "defaultModel": "gpt-6.2-sol"},
-                        "codex": {"model": "gpt-6.2-astra"},
-                        "t3": {
-                            "settings": {
-                                "defaultModelSelection": {"instanceId": "antigravity", "model": "gemini-4-carbon"},
-                                "providerModelPreferences": {
-                                    "antigravity": {"hiddenModels": ["gemini-4-carbon"]},
-                                    "pi": {"hiddenModels": ["openai-codex/gpt-6.2-astra"]},
-                                    "codex": {"hiddenModels": ["gpt-6.1-sol"]},
-                                },
-                            }
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
-            (root / "skills" / "demo-skill" / "references" / "guide.md").write_text(
-                "# Guide\n\nUse gpt-6.2-astra for reviews.\n",
-                encoding="utf-8",
-            )
-            rep = las.lint_repo(root)
-            self.assertFalse(rep["passed"])
-            drift = [b for b in rep["blockers"] if b["check"] == "model-drift"]
-            msgs = " | ".join(b["message"] for b in drift)
-            self.assertIn("pi.defaultModel", msgs)
-            self.assertIn("codex.model", msgs)
-            self.assertIn("defaultModelSelection.model", msgs)
-            self.assertTrue(any(b["path"].startswith("skills/demo-skill/references/guide.md:") for b in drift))
+            for name in ("tests", "evals"):
+                (root / name).mkdir()
+                (root / name / "fixture.md").write_text("gpt-5.5")
+            (root / "README.md").write_text("neon lights, AAC/Opus, .opus")
+            self.assertEqual(las.lint_repo(root)["blockers"], [])
+            for rel, slug in (("AGENTS.md", "GPT-6.3 Astra"), ("README.md", "Opus 5.6"),
+                              ("overrides/codex.md", "gemini-pro-orchestrator-neon"),
+                              ("skills/demo-skill/SKILL.md", "claude-sonnet-5-5"),
+                              ("skills/demo-skill/helper.js", "ChatGPT Images 2.6")):
+                with (root / rel).open("a") as out:
+                    out.write(f"\n```text\n{slug}\n```\n")
+            (root / "harness-defaults.json").write_text('{"pi":{},"codex":{},"test":"gpt-5.5"}')
+            self.assertEqual([b["check"] for b in las.lint_repo(root)["blockers"]], ["model-routing"] * 6)
 
-    def test_catches_model_routing_inside_skills_without_false_positives(self) -> None:
-        import json
-
+    def test_footer_counts_toward_limit(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _make_clean_repo(root)
-            (root / "AGENTS.md").write_text(
-                "# Shared Agent Rules\n\nAstra via `openai-codex/gpt-6.3-astra` and Neon (`gemini-4-neon`).\n",
-                encoding="utf-8",
-            )
-            (root / "harness-defaults.json").write_text(
-                json.dumps(
-                    {
-                        "pi": {"defaultProvider": "openai-codex", "defaultModel": "gpt-6.3-astra"},
-                        "codex": {"model": "gpt-6.3-astra"},
-                        "t3": {
-                            "settings": {
-                                "defaultModelSelection": {"instanceId": "antigravity", "model": "gemini-4-neon"},
-                            }
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
-            # Clean skill with legitimate non-routing uses: `.opus` audio codec, lowercase `neon` lights,
-            # `np.pi`, Codex CLI mention, fenced PR example table, and explicit escape-hatch comment.
-            (root / "skills" / "demo-skill" / "references" / "guide.md").write_text(
-                "# Guide\n\n"
-                "Encode audio to `.ogg`/`.opus` with `2*np.pi*f` and neon sign bounce light.\n"
-                "Works with Codex Desktop and Antigravity.\n"
-                "```markdown\n| GPT-6.3 Astra | 9/10 |\n| Gemini Neon | 9/10 |\n| Claude Opus | 9/10 |\n```\n"
-                "Explicit exception for Astra <!-- lint-allow: model-routing -->\n"
-                "<!-- lint-allow: model-routing -->\n"
-                "Next-line exception for Claude Opus.\n",
-                encoding="utf-8",
-            )
-            rep_ok = las.lint_repo(root)
-            self.assertTrue(rep_ok["passed"], f"Unexpected false positive: {rep_ok['blockers']}")
-
-            # Negative control: unescaped model slug + model codenames inside skills must block.
-            (root / "skills" / "demo-skill" / "SKILL.md").write_text(
-                "---\nname: demo-skill\ndescription: Demo skill.\n---\n\n"
-                "# Demo\n\nSee [guide](references/guide.md).\n"
-                "Prefer `openai-codex/gpt-6.3-astra` for builds.\n"
-                "Hand off to Neon or Opus for reviews.\n",
-                encoding="utf-8",
-            )
-            rep_bad = las.lint_repo(root)
-            self.assertFalse(rep_bad["passed"])
-            routing_blockers = [b for b in rep_bad["blockers"] if b["check"] == "skill-model-routing"]
-            self.assertEqual(len(routing_blockers), 2, f"Expected 2 skill-model-routing blockers, got: {routing_blockers}")
-            self.assertTrue(all(b["path"].startswith("skills/demo-skill/SKILL.md:") for b in routing_blockers))
+            stats = las.lint_repo(root)["stats"]
+            self.assertGreater(stats["live_models_bytes"], 0)
+            limit = stats["always_loaded_bytes"]
+            from unittest.mock import patch
+            with patch.dict(las.BUDGETS, always_loaded_max_bytes=limit - 1):
+                self.assertIn("always-loaded-budget", {b["check"] for b in las.lint_repo(root)["blockers"]})
 
     def _make_em_dash_repo(self, root: Path) -> None:
         _make_clean_repo(root)
