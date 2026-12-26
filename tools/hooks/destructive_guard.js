@@ -8,7 +8,8 @@ function normalize(value, cwd, home) {
   const target = value.trim().replace(/^(?:Microsoft\.PowerShell\.Core\\)?FileSystem::/i, '')
     .replace(/\\/g, '/').replace(/^\/\/\?\//, '')
     .replace(/^(?:~|\$(?:home|\{home\}|env:userprofile|\{env:userprofile\})|%userprofile%)(?=\/|$)/i, () => home)
-    .replace(/^\/(?:mnt\/)?([a-z])(?:\/|$)/i, '$1:/');
+    .replace(/^\/(?:mnt\/)?([a-z])(?:\/|$)/i, '$1:/')
+    .replace(/^(?:%systemroot%|\$env:systemroot|\$\{env:systemroot\})(?=\/|$)/i, () => process.env.SystemRoot || 'C:\\Windows');
   // Resolve before stripping globs: neither "*" nor "/*" means an empty path.
   return path.resolve(cwd, target).replace(/[\\]+$/, '').toLowerCase();
 }
@@ -16,6 +17,7 @@ function normalize(value, cwd, home) {
 function protectedTarget(value, cwd, home) {
   const dest = normalize(value, cwd, home).replace(/\\(?:\*+|\*\.\*|\.\*)$/, '');
   if (/^(?:[a-z]:)?(?:\\(?:users|windows|program files(?: \(x86\))?|programdata|home(?:\\[^\\]+)?|root))?$/.test(dest)) return true;
+  if (dest === normalize('%SystemRoot%', cwd, home)) return true;
   if (/^\\\\[^\\]+\\[^\\]+$/.test(dest)) return true;
   return ['', 'Documents', 'Documents/Codex', 'Documents/Projects', 'Documents/Projects/agent-sync',
     '.claude', '.codex', '.pi', '.gemini', '.t3'].some(root => dest === normalize(root, home, home));
@@ -31,6 +33,9 @@ function* statements(source) {
   for (let i = 0; i < source.length; i++) {
     const c = source[i];
     if (c === '\x60' && quote !== "'" && i + 1 < source.length) {
+      word += source[++i];
+    } else if (quote === '"' && c === '\\' && /["$]/.test(source[i + 1]) &&
+               /^-[a-z]*c$/i.test(words.at(-1)) && words.some(w => /^(?:.*[\\/])?(?:bash|sh|zsh)(?:\.exe)?$/i.test(w))) {
       word += source[++i];
     } else if (quote) {
       if (c === quote) quote = '';
@@ -67,7 +72,7 @@ function check(command, cwd, home, depth = 0) {
   for (const [words, separator] of statements(command)) {
     const fromRoot = pipe;
     pipe = false;
-    while (/^(?:\.|\w+=.*)$/i.test(words[0])) words.shift();
+    while (/^(?:\.|then|do|else|elif|\w+=.*)$/i.test(words[0])) words.shift();
     if (!words.length) continue;
     const name = path.basename(words[0]).toLowerCase().replace(/\.(exe|cmd|com|bat)$/, '');
     const args = words.slice(1);
@@ -79,7 +84,7 @@ function check(command, cwd, home, depth = 0) {
           ? Buffer.from(args[pos + 1] || '', 'base64').toString('utf16le')
           : args.slice(pos + 1).join(' ');
       } else if (/^(cmd|bash|sh|zsh)$/.test(name)) {
-        const pos = args.findIndex(a => name === 'cmd' ? /^\/[ck]$/i.test(a) : /^-[a-z]*c$/i.test(a));
+        const pos = args.findIndex(a => name === 'cmd' ? /^\/{1,2}[ck]$/i.test(a) : /^-[a-z]*c$/i.test(a));
         if (pos >= 0) inner = args.slice(pos + 1).join(' ');
       } else {
         let pos = 0;
@@ -103,7 +108,10 @@ function check(command, cwd, home, depth = 0) {
     }
     if (/^(get-childitem|gci|dir|ls|get-item|gi)$/.test(name)) {
       const targets = paths(args);
-      pipe = separator === '|' && (targets.length ? targets : ['.']).some(t => protectedTarget(t, cwd, home));
+      const filter = args.findIndex(a => /^-filter$/i.test(a));
+      // A broad wildcard or an unresolved variable can still select everything.
+      const narrowed = filter >= 0 && /^[*?.]*\w[\w.*?-]*$/.test(args[filter + 1] || '');
+      pipe = !narrowed && separator === '|' && (targets.length ? targets : ['.']).some(t => protectedTarget(t, cwd, home));
       continue;
     }
     if (args.length && args.every(a => /^(?:\/\?|-\?|--help)$/.test(a))) continue;
@@ -114,7 +122,8 @@ function check(command, cwd, home, depth = 0) {
         return 'Blocked deletion of a protected root or its contents. Target a specific child instead.';
     }
     if ((!whatIf && /^(clear-disk|format-volume|remove-partition|initialize-disk|new-partition|resize-partition)$/.test(name)) ||
-        /^(diskpart|format|mkfs(?:\..+)?|wipefs|blkdiscard)$/.test(name) ||
+        (name === 'format' && args.some(a => /^(?:[a-z]:|\\\\)/i.test(a))) ||
+        /^(diskpart|mkfs(?:\..+)?|wipefs|blkdiscard)$/.test(name) ||
         (name === 'diskutil' && /^(erasedisk|erasevolume|partitiondisk)$/i.test(args[0])) ||
         (name === 'dd' && args.some(a => /^of=\/dev\//.test(a))) ||
         (name === 'shred' && args.some(a => /^\/dev\//.test(a))) ||

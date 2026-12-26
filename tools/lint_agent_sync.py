@@ -68,7 +68,7 @@ IMG_LINK_PATTERN = re.compile(r"!\[[^\]]*\]\(([^)#\s]+)\)")
 # Match versioned names even in examples and code; leave codecs and lighting terms alone.
 MODEL_ID = re.compile(
     r"\b(?:openai-codex/[\w.-]+|gpt[- ]?\d|gemini[- ](?:\d|pro-orchestrator)|"
-    r"claude-(?:opus|sonnet|haiku|fable|[0-9])|(?:opus|sonnet|haiku|fable|astra|neon|"
+    r"claude-(?:opus|sonnet|haiku|fable|[0-9])|(?:opus(?! +\d+\s*k(?:bps|bit/s)\b)|sonnet|haiku|fable|astra|neon|"
     r"gemini pro|gemini flash|(?:chat)?gpt images)[- ]+v?\d)",
     re.I,
 )

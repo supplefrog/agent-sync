@@ -10,6 +10,12 @@ const temp = repo + '\\temp';
 const encoded = s => Buffer.from(s, 'utf16le').toString('base64');
 
 const block = [
+  'if [ -d ~/.claude ]; then rm -rf ~/.claude; fi', 'while true; do rm -rf ~; done',
+  'if false; then echo ok; else rm -rf ~; fi', 'if false; then :; elif rm -rf ~; then :; fi',
+  'cmd //c "rd /s /q C:\\Users\\E"', 'bash -c "rm -rf \\"$HOME\\""', 'sh -c "rm -rf \\"\\$HOME\\""',
+  'rd /s /q %SystemRoot%', 'Remove-Item "$env:SystemRoot\\*" -Force', 'ri ${env:SystemRoot}',
+  'gci $HOME -Filter * | ri', 'gci -Filter *.* | Remove-Item', 'gci -Filter $pattern | ri',
+  'gci -Filter *.tmp | Remove-Item ~', 'format.com /Q C:', 'format \\\\?\\Volume{abc}\\',
   'rm -rf /', 'rm -rf /c/Users/E', 'rm -rf ~/.claude', 'rm -rf ~', 'rm -rf /*',
   'rm -rf /mnt/c/Users/E/Documents/Projects/agent-sync/*',
   'rm -rf /s', 'rm -rf /d/', 'wsl -d Ubuntu -- rm -rf /', 'rm -rf -- / -WhatIf', 'rm -rf /mnt/e', 'rm -rf "$HOME/.pi"', 'rm -rf $' + '{HOME}/.t3',
@@ -31,6 +37,12 @@ const block = [
   'parted /dev/sda mklabel gpt', 'fdisk /dev/sda',
 ];
 const allow = [
+  'if true; then rm -rf ~/.claude/cache; fi', 'cmd //c "rd /s /q C:\\Users\\E\\cache"',
+  'bash -c "rm -rf \\"\\$d/build\\""', 'sh -c "rm -rf \\"\\$HOME/tmp\\""',
+  'rd /s /q %SystemRoot%\\Temp\\demo', 'ri "$env:SystemRoot\\Temp\\demo"', 'ri C:\\Windows\\Temp\\demo',
+  'Get-ChildItem -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force',
+  'gci $HOME -Filter *.tmp | ri', 'cat <<EOF\nsrc: url(font.woff2) format("woff2");\nEOF',
+  'echo \'format("woff2")\'', 'format("woff2")', 'format some-text',
   'git status', 'rm -rf node_modules', 'rm -rf ./temp/*', 'rm -rf ~/.claude/cache',
   'Remove-Item "$HOME/Documents/Projects/demo" -Recurse -Force', 'Remove-Item ~ -WhatIf',
   'Remove-Item * -WhatIf:$true', 'Get-ChildItem $HOME | Remove-Item -WhatIf',

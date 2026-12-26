@@ -378,16 +378,17 @@ class LintAgentSyncTests(unittest.TestCase):
             for name in ("tests", "evals"):
                 (root / name).mkdir()
                 (root / name / "fixture.md").write_text("gpt-5.5")
-            (root / "README.md").write_text("neon lights, AAC/Opus, .opus")
+            (root / "README.md").write_text("neon lights, AAC/Opus, .opus, Opus 128 kbps, Opus 64kbit/s")
             self.assertEqual(las.lint_repo(root)["blockers"], [])
-            for rel, slug in (("AGENTS.md", "GPT-6.3 Astra"), ("README.md", "Opus 5.6"),
+            for rel, slug in (("AGENTS.md", "GPT-6.3 Astra"), ("README.md", "Opus 128 kbps, Opus 5.6"),
+                              ("README.md", "claude-opus-5-6"),
                               ("overrides/codex.md", "gemini-pro-orchestrator-neon"),
                               ("skills/demo-skill/SKILL.md", "claude-sonnet-5-5"),
                               ("skills/demo-skill/helper.js", "ChatGPT Images 2.6")):
                 with (root / rel).open("a") as out:
                     out.write(f"\n```text\n{slug}\n```\n")
             (root / "harness-defaults.json").write_text('{"pi":{},"codex":{},"test":"gpt-5.5"}')
-            self.assertEqual([b["check"] for b in las.lint_repo(root)["blockers"]], ["model-routing"] * 6)
+            self.assertEqual([b["check"] for b in las.lint_repo(root)["blockers"]], ["model-routing"] * 7)
 
     def test_footer_counts_toward_limit(self):
         with tempfile.TemporaryDirectory() as td:

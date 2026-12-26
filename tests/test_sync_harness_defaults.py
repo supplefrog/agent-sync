@@ -100,6 +100,19 @@ class SetupTests(unittest.TestCase):
         self.setup_links()
         self.assertEqual(snapshot(), before)
 
+    def test_title_effort_follows_provider(self):
+        data = shd.model_routes.load_models(self.repo)
+        for provider, option in (("pi", "thinking"), ("codex", "reasoningEffort"),
+                                 ("antigravity", "thought_level"), ("claudeAgent", "effort"),
+                                 ("other", None)):
+            with self.subTest(provider=provider):
+                data["roles"]["titles"].update(provider=provider, effort="medium")
+                title = shd.model_routes.selections(data)["textGenerationModelSelection"]
+                if option:
+                    self.assertEqual(title["options"], [{"id": option, "value": "medium"}])
+                else:
+                    self.assertNotIn("options", title)
+
     def test_standalone_defaults_independent_of_new_thread(self):
         manifest = self.repo / "models.json"
         data = json.loads(manifest.read_bytes())

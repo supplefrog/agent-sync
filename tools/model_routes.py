@@ -81,7 +81,9 @@ def selections(data: dict) -> dict:
     def select(name):
         route = data["roles"][name]
         value = {"instanceId": route["provider"], "model": route["model"]}
-        if "effort" in route:
-            value["options"] = [{"id": "effort", "value": route["effort"]}]
+        option = {"pi": "thinking", "codex": "reasoningEffort", "antigravity": "thought_level",
+                  "claudeAgent": "effort"}.get(route["provider"])
+        if option and "effort" in route:
+            value["options"] = [{"id": option, "value": route["effort"]}]
         return value
     return {"defaultModelSelection": select(data["newThread"]), "textGenerationModelSelection": select("titles")}
