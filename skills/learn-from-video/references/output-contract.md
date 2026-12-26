@@ -2,8 +2,6 @@
 
 Use this contract when authoring standalone Markdown lessons, coursebooks, or self-contained offline HTML readers. Substitute the skill’s `scripts` directory for `S` and your output directory for `W`.
 
-*(Extracting an operational workflow or automation from a video rather than writing a teaching lesson? Use [workflow-extraction.md](workflow-extraction.md) instead.)*
-
 ## Editorial & cross-channel quality bar
 
 - **Preserve distinct substance at proportional density:** Teach every distinct mechanism, numerical value, table/chart reading, worked example, speaker caveat, audience Q&A insight, and no-slide verbal explanation **once** in its strongest format. Cut filler and duplicate recap tables, never distinct claims or caveats.

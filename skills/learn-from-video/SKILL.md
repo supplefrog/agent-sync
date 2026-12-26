@@ -13,9 +13,10 @@ metadata:
 **Fast exit for native video+audio models:** If answering an ordinary question (not authoring a saved lesson) on a single clip within your runtime’s attachment/duration limits (e.g., `<=24 MiB` on Antigravity, `<=15–20 min`), watch directly and stop here; skip the scripts and reference guides. For a narrow single-topic question on a longer recording (`>20 min`), locate the passage via `clean_vtt.py --find --context`, VideoSeek, or `scout_video.py` and inspect only that bounded window. Inspect a cropped `frame_sheet.py` only if a tiny label or sub-second transition is illegible.
 
 Load only the guide your task needs:
-- [Saved lessons & offline reader](references/output-contract.md): standalone Markdown, editorial/cross-channel checks, Unicode/MathML equations, `lint_lesson.py --coverage --strict`, and HTML rendering.
-- [Long recordings (full-coverage lessons >20 min or >24 MiB)](references/long-recordings.md): byte-capped chunking (`<=23 MB` / ~21.9 MiB), static-slide `.m4a` middle tier, continuous time-window chapters, Pre-Map ownership contract, and deterministic gap checks.
-- [Local media tools & non-native inspection](references/portable-tools.md): caption search/compact reading, `frame_sheet.py`, `capture_frames.py`, `scout_video.py`, and optional local VideoSeek.
+- [Workflow extraction](references/workflow-extraction.md): reconstruct an operational workflow, automation, or agent pattern from a video (skips quizzes and `lint_lesson.py`).
+- [Saved lessons & offline reader](references/output-contract.md): standalone Markdown, cross-channel checks, Unicode/MathML equations, `lint_lesson.py`, and HTML rendering.
+- [Long recordings (>20 min or >24 MiB)](references/long-recordings.md): byte-capped chunking (`<=23 MB`), `.m4a` + keyframes for static slides, time-window chapters, and gap checks.
+- [Local media tools & non-native inspection](references/portable-tools.md): caption search, `frame_sheet.py`, `capture_frames.py`, `scout_video.py`, and optional local VideoSeek.
 - [Collection triage](references/source-triage.md): study selection across multiple sources, multi-source synthesis, and `learnharness-mcp` handoff.
 
 ## Input-modality routing

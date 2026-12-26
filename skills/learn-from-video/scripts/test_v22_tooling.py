@@ -1482,8 +1482,8 @@ class SkillAndReaderParityTests(unittest.TestCase):
         entry = (root / 'SKILL.md').read_text(encoding='utf-8')
         # Keep the direct path below half the old 10 KB entry, independent of tokenizer.
         self.assertLessEqual(len(entry.encode('utf-8')), 5000)
-        # Keep optional workflow-extraction mode out of top-level SKILL.md routing.
-        self.assertNotIn('workflow-extraction.md', entry)
+        # Keep generalized workflow-extraction mode directly routable from SKILL.md.
+        self.assertIn('references/workflow-extraction.md', entry)
         # Verify every reference guide is reachable from SKILL.md (directly or via a linked guide).
         discovered = set()
         queue = list(re.findall(r'\]\((references/[^)]+\.md)\)', entry))
