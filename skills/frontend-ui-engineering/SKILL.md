@@ -1,6 +1,6 @@
 ---
 name: frontend-ui-engineering
-description: Use for frontend design, implementation, and rendered UI review, including expressive sites, flagship interactive apps, tactile instruments, WebGL2/physics showcases, multi-concept explorations, operational workbenches, browser-extension popups and overlays, open-ended "build me something cool" asks, visual tuning previews, and bounded UI repairs.
+description: "Design, build, tune, repair or review rendered UI: expressive sites, flagship apps, tactile instruments, WebGL2/physics demos, workbenches, extension popups/overlays, multi-concept previews and “build something cool” requests."
 license: MIT
 ---
 
@@ -46,8 +46,8 @@ Never certify interactive work from static code reading, a single screenshot, or
    node "<skill>/scripts/ui_live_probe.cjs"  <index.html|http://localhost:PORT> <out_dir> --strict [--require-interactive] [--surface popup|sidepanel|workbench] [--extension <unpacked_dir>]
    node "<skill>/scripts/ui_audio_probe.cjs" <index.html|http://localhost:PORT> <out_dir> --strict
    ```
-   The visual probe writes labeled state, scroll, and theme sheets, a `1:1` crop, `motion.mp4`, `motion_strip.png`, and `telemetry.json`. It gates errors, broken images, stubs, overflow, invisible text, and controls clipping their own labels; `--require-interactive` also rejects dead interaction and low canvas FPS. The audio probe writes `audition.wav` and a spectrogram sheet, gating errors, silence, clipping, DC offset, and clicks.
-2. **Fresh-context blind critique → bounded Pass 2/3 escalation (per `AGENTS.md` & `agent-loop`):** Hand every probe output and any user reference or chosen plate to a **fresh-context `xhigh` blind critic** (reserve 3-family `council` for multi-concept ideation, deadlocks, or flagship milestones). Use a critic that can play `.mp4` and `.wav` for motion and sound, and have it name the files it played; without playback, use `motion_strip.png`. Fix Blocking defects in clean fresh builder rounds (ignoring nits):
+   Read `telemetry.json` for native JPEG q88 stills and state, scroll, theme and motion sheets (`--lossless` or `--format png` for PNG), `crop.png` (1:1) and `motion.mp4`. It gates errors, broken images, stubs, overflow, invisible text, and controls clipping their own labels; `--require-interactive` also rejects dead interaction and low canvas FPS. The audio probe writes `audition.wav` and a spectrogram sheet, gating errors, silence, clipping, DC offset, and clicks.
+2. **Fresh-context blind critique → bounded Pass 2/3 escalation (per `AGENTS.md` & `agent-loop`):** Hand every probe output and any user reference or chosen plate to a **fresh-context `xhigh` blind critic** (reserve 3-family `council` for multi-concept ideation, deadlocks, or flagship milestones). Use a critic that can play `.mp4` and `.wav` for motion and sound, and have it name the files it played; without playback, use the motion strip. Fix Blocking defects in clean fresh builder rounds (ignoring nits):
    - Kill `1:1` visual & audio flaws (raymarch step aliasing, grazing Fresnel speckle, clipped controls, dragged overlaps, invented filler, dry microwave-beep foley on physical objects, robotic identical repeats, harsh clicks).
    - Deepen tactile light, material, and acoustic response using [physical-craft.md](references/physical-craft.md) recipes.
    - Replace any passive or duplicate state with a dramatic, functional transformation tied directly to user manipulation.

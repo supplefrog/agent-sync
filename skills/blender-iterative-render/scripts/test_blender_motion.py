@@ -19,7 +19,7 @@ import blender_preview as bp
 
 def _encode(video, rgb):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
-                    "-s", "128x72", "-r", "24", "-i", "-", "-c:v", "libx264", "-crf", "17",
+                    "-s", f"{rgb.shape[2]}x{rgb.shape[1]}", "-r", "24", "-i", "-", "-c:v", "libx264", "-crf", "17",
                     "-pix_fmt", "yuv420p", str(video)], input=rgb.tobytes(), check=True)
 
 
@@ -43,6 +43,8 @@ def test_preview():
         args = bp.build_parser().parse_args(["motion-proof", "--video", str(video), "--out", tmp, "--first", "40"])
         call = lambda: proof.run(args, bp._sha256_path)
         clean = call()
+        with Image.open(folder / "strip.jpg") as im:
+            assert im.format == "JPEG" and im.size == (128 * 5 + 8, 72 + 24)
         assert not clean["cache_hit"] and not clean["activity"]["quiet_steps"]
         with patch.object(proof, "preview", side_effect=AssertionError("Re-decoded hot clip")):
             args.at = 62
@@ -114,7 +116,7 @@ def test_blind_pair():
 
         a, b = root/"a.mp4", root/"b.mp4"
         args.inputs, args.out = [a,b], root/"video"
-        rgb = np.zeros((13, 72, 128, 3), dtype=np.uint8)
+        rgb = np.zeros((13, 192, 384, 3), dtype=np.uint8)
         _encode(a, rgb)
         _encode(b, 255-rgb[:12])
         _reject(call, "frame count")
@@ -123,9 +125,11 @@ def test_blind_pair():
         key = json.loads((root/"video/key.json").read_text())
         for order in ("one", "two"):
             folder = root/"video"/order
-            assert sorted(p.name for p in folder.iterdir()) == ["frames-001.png", "frames-013.png", "pair.mp4"]
+            assert sorted(p.name for p in folder.iterdir()) == ["frames-001.jpg", "frames-013.jpg", "pair.mp4"]
             view, size, fps = proof.preview(folder/"pair.mp4")
-            assert size == [256, 72] and fps == 24 and len(view) == len(rgb)
+            assert size == [768, 192] and fps == 24 and len(view) == len(rgb)
+            with Image.open(folder / "frames-001.jpg") as sheet:
+                assert sheet.size == (2 * (2 * 384 + 16), 6 * (192 + 26))
             dark_left = key["order"][order]["A"]["source"] == str(a)
             assert bool(view[0, 30, 25].mean() < 10) == dark_left
             assert bool(view[0, 30, 210].mean() < 10) != dark_left

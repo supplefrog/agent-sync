@@ -9,7 +9,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from blender_motion_proof import preview
+from blender_motion_proof import probe
+from blender_review_image import lossless, save_review
 
 
 def _stills(paths, dest):
@@ -29,9 +30,21 @@ def _stills(paths, dest):
     return dict(size=size)
 
 
-def _sheets(a, b, fps, dest):
+def _frames(path, w, h, count):
+    # Stream native frames rather than retaining two whole decoded movies in memory.
+    cmd = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-noautorotate", "-i", str(path),
+           "-map", "0:v:0", "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
+        for _ in range(count):
+            yield Image.frombytes("RGB", (w, h), proc.stdout.read(w*h*3))
+        if proc.stdout.read(1) or proc.wait():
+            raise ValueError("Frame count or decode changed during blind review")
+
+
+def _sheets(paths, info, dest, exact):
     """No hand-picked highlights. Keep even a single dropped beat visible to still-only readers."""
-    n, h, w, _ = a.shape
+    (w, h), n, fps = info["size"], info["frames"], info["fps"]
+    frames = zip(*(_frames(p, w, h, n) for p in paths), strict=True)
     cell_w, cell_h = 2*w + 16, h + 26
     for start in range(0, n, 12):
         count = min(n-start, 12)
@@ -42,9 +55,12 @@ def _sheets(a, b, fps, dest):
             x, y = (j%2)*cell_w, (j//2)*cell_h
             draw.text((x+4, y+4), f"A   {i+1}   {i/fps:.3f}s", fill="white")
             draw.text((x+w+8, y+4), f"B   {i+1}", fill="white")
-            sheet.paste(Image.fromarray(a[i]), (x+4, y+22))
-            sheet.paste(Image.fromarray(b[i]), (x+w+8, y+22))
-        sheet.save(dest / f"frames-{start+1:03d}.png")
+            a, b = next(frames)
+            sheet.paste(a, (x+4, y+22))
+            sheet.paste(b, (x+w+8, y+22))
+        save_review(sheet, dest / f"frames-{start+1:03d}.jpg", exact=exact)
+    if next(frames, None) is not None:
+        raise ValueError("Unexpected extra frames")
 
 
 def _movie(paths, dest):
@@ -71,15 +87,13 @@ def run(args, sha256):
     hashes = [sha256(p) for p in paths]
     if hashes[0] == hashes[1]:
         raise ValueError("Identical inputs")
-    clips = None
     if suffixes == {".mp4"}:
-        (a, size, fps), (b, other_size, other_fps) = map(preview, paths)
-        if size != other_size or len(a) != len(b) or abs(fps - other_fps) > .00001:
+        (w, h, n, fps), (ow, oh, on, other_fps) = map(probe, paths)
+        if (w, h, n) != (ow, oh, on) or abs(fps - other_fps) > .00001:
             raise ValueError("Match clip dimensions, frame count and frame rate before comparing")
-        if any(v % 2 for v in size):
+        if w % 2 or h % 2:
             raise ValueError("Use even video dimensions")
-        clips = [a, b]
-        info = dict(size=size, frames=len(a), fps=fps)
+        info = dict(size=[w, h], frames=n, fps=fps)
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
@@ -88,12 +102,11 @@ def run(args, sha256):
         for name in ("one", "two"):
             folder = root / name
             folder.mkdir(parents=True)
-            if clips is None:
+            if suffixes == {".png"}:
                 info = _stills(paths, folder)
             else:
                 _movie(paths, folder)
-                _sheets(*clips, fps, folder)
-                clips.reverse()
+                _sheets(paths, info, folder, lossless(args))
             key[name] = {label: dict(source=str(p), sha256=h) for label, p, h in zip("AB", paths, hashes)}
             paths.reverse()
             hashes.reverse()

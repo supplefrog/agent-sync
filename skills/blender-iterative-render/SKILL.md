@@ -1,11 +1,6 @@
 ---
 name: blender-iterative-render
-description: >-
-  Use for any Blender scene, asset, script, lookdev, lighting, or Cycles/EEVEE
-  render work: reference-calibrated 3D space and choreography locking,
-  asset-first real-scan PBR with adaptive tessellation, zero unrequested text,
-  radiometric/1:1 visual gates, blind critique, and immutable-source/render
-  safety.
+description: "All Blender scenes, assets, scripts, lookdev, lighting and Cycles/EEVEE renders. Calibrate space and motion, use scan PBR, check native pixels and radiometry, protect sources and review blind."
 ---
 
 # Blender Scene Craft, Reference-Space Lock & Diagnostics

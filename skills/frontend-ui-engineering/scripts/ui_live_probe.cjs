@@ -4,15 +4,14 @@
  * Hardware-GPU live UI probe and anti-shortcut gate (no native image deps).
  *
  * Works on local HTML files, live http(s):// URLs, and real unpacked Chrome extensions.
- * Always writes: sheet.png (open, hover, drag, action, deep, 1:1 crop, secondary viewport),
- * crop.png, motion.mp4 (hover, drag, action, full scroll), motion_strip.png, themes_sheet.png
- * and telemetry.json, plus scroll_sheet.png when the main scroller exceeds 1.5 viewports.
+ * Writes native-size JPEG q88 stills and sheets (use --lossless or --format png for PNG),
+ * a lossless crop.png, motion.mp4 and telemetry.json with the actual artifact paths.
  * Sheets are composed in Chromium. Only motion.mp4 needs `ffmpeg` on PATH.
  *
  * Usage:
  *   node ui_live_probe.cjs <index.html|http://url> <out-dir> [--strict] [--require-interactive]
  *     [--surface full|popup|sidepanel|workbench] [--extension <unpacked_dir>]
- *     [--width <px>] [--height <px>] [--playwright-dir <dir>]
+ *     [--width <px>] [--height <px>] [--playwright-dir <dir>] [--format jpeg|png] [--lossless]
  *
  * With --extension, a relative target (popup.html) opens as chrome-extension://<id>/popup.html
  * and an http(s):// target exercises the injected content scripts on that host page.
@@ -36,24 +35,25 @@ const SHEET_TILES = 12;
 const INVISIBLE_RATIO = 1.5;
 const READABLE_RATIO = 4.5;
 const CURSOR_TAG = 'ui-probe-cursor';
-const OUTPUT_FILES = [
-  'open.png', 'hover.png', 'drag.png', 'action.png', 'deep.png', 'mobile.png', 'secondary.png', 'crop.png',
-  'sheet.png', 'motion_strip.png', 'scroll_sheet.png', 'themes_sheet.png', 'motion.mp4', 'telemetry.json',
-];
+const REVIEW_NAMES = ['open', 'hover', 'drag', 'action', 'deep', 'mobile', 'secondary',
+  'sheet', 'motion_strip', 'scroll_sheet', 'themes_sheet'];
+const OUTPUT_FILES = ['crop.png', 'motion.mp4', 'telemetry.json',
+  ...REVIEW_NAMES.flatMap(name => [name + '.jpg', name + '.png'])];
 
 function parseArgs(argv) {
   const pos = [];
   const opts = {
     strict: false, requireInteractive: false, surface: 'full', extension: null,
-    width: null, height: null, playwrightDir: null,
+    width: null, height: null, playwrightDir: null, format: 'jpeg', lossless: false,
   };
   const valued = {
     '--width': 'width', '--height': 'height', '--surface': 'surface',
-    '--extension': 'extension', '--playwright-dir': 'playwrightDir',
+    '--format': 'format', '--extension': 'extension', '--playwright-dir': 'playwrightDir',
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--strict') opts.strict = true;
+    else if (a === '--lossless') opts.lossless = true;
     else if (a === '--require-interactive') opts.requireInteractive = true;
     else if (valued[a]) {
       if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) throw new Error(`${a} needs a value`);
@@ -64,6 +64,7 @@ function parseArgs(argv) {
   if (pos.length !== 2) {
     throw new Error('Usage: node ui_live_probe.cjs <index.html|url> <out-dir> [--strict] [--require-interactive] [--surface full|popup|sidepanel|workbench] [--extension <unpacked_dir>]');
   }
+  if (!['jpeg', 'jpg', 'png'].includes(opts.format)) throw new Error('--format must be jpeg or png');
   if (!Object.hasOwn(SURFACES, opts.surface)) {
     throw new Error(`--surface must be one of ${Object.keys(SURFACES).join(', ')}`);
   }
@@ -524,7 +525,12 @@ async function openLab(page) {
       c.width = w; c.height = h;
       return [c, c.getContext('2d', { willReadFrequently: true })];
     };
-    const png = c => c.toDataURL('image/png').split(',')[1];
+    const encode = (c, jpeg = false) => {
+      const mime = jpeg ? 'image/jpeg' : 'image/png';
+      const url = c.toDataURL(mime, 0.88);
+      if (!url.startsWith('data:' + mime + ';base64,')) throw new Error('Canvas encoding failed: ' + c.width + 'x' + c.height);
+      return url.split(',')[1];
+    };
     const lut = [...Array(256)].map((_, v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
     window.lab = {
       load: async ({ key, b64 }) => {
@@ -532,6 +538,12 @@ async function openLab(page) {
         im.src = 'data:image/png;base64,' + b64;
         await im.decode();
         images.set(key, im);
+      },
+      jpeg: key => {
+        const im = images.get(key);
+        const [c, g] = canvas(im.width, im.height);
+        g.drawImage(im, 0, 0);
+        return encode(c, true);
       },
       diff: ([a, b]) => {
         const A = images.get(a), B = images.get(b);
@@ -569,34 +581,31 @@ async function openLab(page) {
         const [c, g] = canvas(w, h);
         g.drawImage(im, Math.round((im.width - w) / 2), Math.round((im.height - h) * 0.46), w, h, 0, 0, w, h);
         images.set(to, c);
-        return png(c);
+        return encode(c);
       },
-      // Rows share one height and every frame takes its image's own aspect ratio, so nothing is ever stretched.
-      compose: ({ title, detail, badge, rows, rail }) => {
-        const pad = 12, header = 62, bar = 26, maxW = 1880;
-        const aspect = t => images.get(t.key).width / images.get(t.key).height;
-        const n = rows.length;
-        const railA = rail ? aspect(rail) : 0;
-        const railFixed = rail ? railA * ((n - 1) * (bar + pad)) + pad : 0;
-        const fit = rows.map(r => (maxW - pad * (r.length + 1) - railFixed) / (r.reduce((s, t) => s + aspect(t), 0) + railA * n));
-        const rowH = Math.floor(Math.min(...fit, 560, images.get(rows[0][0].key).height));
+      // Keep every tile at source resolution, including the secondary viewport.
+      compose: ({ title, detail, badge, rows, rail, jpeg }) => {
+        const pad = 12, header = 62, bar = 26;
         const frames = [];
-        let gridW = 0;
-        rows.forEach((row, i) => {
-          let x = pad;
+        let gridW = 0, bottom = header + pad;
+        for (const row of rows) {
+          let x = pad, rowH = 0;
           for (const t of row) {
-            const w = Math.round(rowH * aspect(t));
-            frames.push({ t, x, y: header + pad + i * (rowH + bar + pad), w, h: rowH });
+            const { width: w, height: h } = images.get(t.key);
+            frames.push({ t, x, y: bottom, w, h });
             x += w + pad;
+            rowH = Math.max(rowH, h);
           }
           gridW = Math.max(gridW, x);
-        });
-        if (rail) {
-          const h = n * (rowH + bar) + (n - 1) * pad - bar;
-          frames.push({ t: rail, x: gridW, y: header + pad, w: Math.round(h * railA), h });
-          gridW += Math.round(h * railA) + pad;
+          bottom += rowH + bar + pad;
         }
-        const W = Math.max(gridW, 900), H = header + pad + n * (rowH + bar + pad);
+        if (rail) {
+          const { width: w, height: h } = images.get(rail.key);
+          frames.push({ t: rail, x: gridW, y: header + pad, w, h });
+          gridW += w + pad;
+          bottom = Math.max(bottom, header + pad + bar + h + pad);
+        }
+        const W = Math.max(gridW, 900), H = bottom;
         const [c, g] = canvas(W, H);
         const label = (s, x, y, w, font, color) => {
           g.save();
@@ -621,7 +630,7 @@ async function openLab(page) {
           g.drawImage(images.get(t.key), x, y + bar, w, h);
           g.strokeStyle = '#334155'; g.strokeRect(x + 0.5, y + 0.5, w - 1, h + bar - 1);
         }
-        return png(c);
+        return encode(c, jpeg);
       },
     };
   });
@@ -632,7 +641,8 @@ async function openLab(page) {
     diff: (a, b) => call('diff', [a, b]),
     contrast: (key, items) => call('contrast', { key, items }),
     crop: (arg, file) => save('crop', arg, file),
-    compose: (arg, file) => save('compose', arg, file),
+    jpeg: (key, file) => save('jpeg', key, file),
+    compose: (arg, file) => save('compose', { ...arg, jpeg: file.endsWith('.jpg') }, file),
   };
 }
 
@@ -713,6 +723,8 @@ async function main() {
 
   fs.mkdirSync(outDir, { recursive: true });
   const out = name => path.join(outDir, name);
+  const lossless = opts.lossless || opts.format === 'png';
+  const review = (name, png = lossless) => out(name + (png ? '.png' : '.jpg'));
   for (const f of OUTPUT_FILES) fs.rmSync(out(f), { force: true }); // never leave stale evidence behind
 
   const errors = [], consoleErrs = [], blockers = [];
@@ -725,10 +737,11 @@ async function main() {
       await page.addInitScript(installPageLib, { cursorTag: CURSOR_TAG, keepOpen: Boolean(extensionDir) });
     };
     let motion = null;
-    const shot = async (page, file, options = {}) => {
+    const shot = async page => {
       const from = Date.now() / 1000;
       await lib(page, 'freezeChrome', true);
-      const buf = await page.screenshot({ caret: 'initial', ...(file && { path: out(file) }), ...options });
+      // Analyze and crop original pixels. Encode review copies only after timing-sensitive work.
+      const buf = await page.screenshot({ caret: 'initial', type: 'png' });
       await lib(page, 'freezeChrome', false);
       if (motion) motion.mute(from, Date.now() / 1000);
       return buf;
@@ -740,7 +753,7 @@ async function main() {
     page.on('console', msg => { if (msg.type() === 'error') consoleErrs.push(msg.text()); });
     await settle(page, url, 450);
     const domHtml = sourceFile ? fs.readFileSync(sourceFile, 'utf8') : await page.content();
-    const shots = { open: await shot(page, 'open.png') };
+    const shots = { open: await shot(page) };
 
     // Live FPS and ambient motion, measured before anything records.
     const fps = await page.evaluate(() => new Promise(resolve => {
@@ -764,7 +777,7 @@ async function main() {
       await page.waitForTimeout(75);
     }
     await page.waitForTimeout(200);
-    shots.hover = await shot(page, 'hover.png');
+    shots.hover = await shot(page);
 
     // Direct manipulation drag across primary interactive stage/canvas
     const drag = await page.evaluate(() => {
@@ -787,7 +800,7 @@ async function main() {
     await page.mouse.down();
     await page.mouse.move(drag.x + drag.dx, drag.y + drag.dy, { steps: 14 });
     await page.waitForTimeout(120);
-    shots.drag = await shot(page, 'drag.png');
+    shots.drag = await shot(page);
     await page.mouse.up();
     await page.waitForTimeout(240);
 
@@ -805,7 +818,7 @@ async function main() {
     await page.waitForTimeout(500);
     const actionEnd = Date.now() / 1000;
     await page.waitForLoadState('load', { timeout: 5000 }).catch(() => {});
-    shots.action = await shot(page, 'action.png');
+    shots.action = await shot(page);
 
     // Full wheel scroll down and back up on whichever element really scrolls.
     const scroller = await lib(page, 'refindScroller');
@@ -822,7 +835,7 @@ async function main() {
       const cnt = await btns.count();
       if (cnt > 1) await btns.nth(Math.min(2, cnt - 1)).click({ timeout: 2000 }).catch(() => {});
       await page.waitForTimeout(400);
-      shots.deep = await shot(page, 'deep.png');
+      shots.deep = await shot(page);
     }
     const recording = await motion.stop();
     motion = null;
@@ -833,7 +846,7 @@ async function main() {
       if (isLong) {
         await lib(page, 'scrollTo', Math.min(760, scroller.max));
         await page.waitForTimeout(250);
-        shots.deep = await shot(page, 'deep.png');
+        shots.deep = await shot(page);
       }
       if (scroller && scroller.scrollHeight > primary.height * 1.5) {
         const { max } = await lib(page, 'scroll'); // lazy content may have grown it
@@ -841,7 +854,7 @@ async function main() {
           const y = Math.round((max * i) / (SHEET_TILES - 1));
           await lib(page, 'scrollTo', y);
           await page.waitForTimeout(60);
-          await lab.load(`stop${i}`, await shot(page, null, { type: 'jpeg', quality: 88 }));
+          await lab.load(`stop${i}`, await shot(page));
           stops.push({ key: `stop${i}`, label: `${Math.round((100 * i) / (SHEET_TILES - 1))}%  y=${y}` });
         }
       }
@@ -854,7 +867,7 @@ async function main() {
       await prepare(spage);
       spage.on('pageerror', e => errors.push(`${secondaryName}: ${e.message}`));
       await settle(spage, url, 400);
-      shots.secondary = await shot(spage, `${secondaryName}.png`);
+      shots.secondary = await shot(spage);
       const audit = await lib(spage, 'audit');
       return { audit, themes: await captureThemes(spage, lab, shot, 'secondary') };
     };
@@ -867,6 +880,16 @@ async function main() {
       ...Object.entries(shots).map(([k, buf]) => lab.load(k, buf)),
       ...[...new Set(stripFrames)].map(i => lab.load(`frame${i}`, recording.frames[i].data)),
     ]);
+    const stills = {};
+    for (const [key, buf] of Object.entries(shots)) {
+      if (key === 'later') continue;
+      const name = key === 'secondary' ? secondaryName : key;
+      // PNG IHDR color types 4 and 6 carry alpha; tRNS carries keyed transparency.
+      const png = lossless || [4, 6].includes(buf[25]) || buf.includes('tRNS');
+      const file = stills[name] = review(name, png);
+      if (png) fs.writeFileSync(file, buf);
+      else await lab.jpeg(key, file);
+    }
     const deltas = {
       ambientDelta: await lab.diff('open', 'later'),
       hoverDelta: await lab.diff('later', 'hover'),
@@ -923,13 +946,13 @@ async function main() {
         detail: `FPS=${fps} | ambient=${deltas.ambientDelta} hover=${deltas.hoverDelta} drag=${deltas.dragDelta} action=${deltas.actionDelta} | overflow=${overflow.join('/')}px | errs=${errors.length + consoleErrs.length + shaderErrors.length} | tech=[${techniques.join(',')}]`,
         badge: { ok: !blockers.length, text: blockers.length ? `FAIL (${blockers.length})` : 'PROBE PASS' },
         ...(landscape ? { rows: chunk(states, 3), rail: secondaryTile } : { rows: chunk([...states, secondaryTile], 4) }),
-      }, out('sheet.png')),
+      }, review('sheet')),
       lab.compose({
         title: `THEMES: ${label}`,
         detail: `themeResponsive=${themeResponsive} | invisible text=${invisible.length}`,
         rows: [[['primary', primary], ['secondary', secondary]].flatMap(([name, v]) => ['light', 'dark'].map(t => (
           { key: `${name}-${t}`, label: `${t.toUpperCase()} ${vp(v)}` })))],
-      }, out('themes_sheet.png')),
+      }, review('themes_sheet')),
     ];
     if (stripFrames.length) {
       sheets.push(lab.compose({
@@ -937,26 +960,25 @@ async function main() {
         detail: `drag, then action "${actionClicked || 'none'}"`,
         rows: chunk(stripFrames.map((f, i) => (
           { key: `frame${f}`, label: `${stripTimes[i] < actionStart ? 'DRAG' : 'ACTION'} +${Math.round((stripTimes[i] - dragStart) * 1000)}ms` })), perRow),
-      }, out('motion_strip.png')));
+      }, review('motion_strip')));
     }
     if (stops.length) {
       sheets.push(lab.compose({
         title: `SCROLL: ${label}`,
         detail: `${scroller.element} ${scroller.scrollHeight}px | driver=${scrollDriver} | scrollFps=${scrollFps}`,
         rows: chunk(stops, perRow),
-      }, out('scroll_sheet.png')));
+      }, review('scroll_sheet')));
     }
     await Promise.all(sheets);
 
     const outputs = {
-      sheet: out('sheet.png'),
+      sheet: review('sheet'),
       crop: out('crop.png'),
-      [secondaryName]: out(`${secondaryName}.png`),
-      themesSheet: out('themes_sheet.png'),
-      ...(stripFrames.length && { motionStrip: out('motion_strip.png') }),
-      ...(stops.length && { scrollSheet: out('scroll_sheet.png') }),
+      ...stills,
+      themesSheet: review('themes_sheet'),
+      ...(stripFrames.length && { motionStrip: review('motion_strip') }),
+      ...(stops.length && { scrollSheet: review('scroll_sheet') }),
       ...(video.frames && { motion: out('motion.mp4') }),
-      ...Object.fromEntries(['open', 'hover', 'drag', 'action', 'deep'].map(k => [k, out(`${k}.png`)])),
       telemetry: out('telemetry.json'),
     };
     const lowContrast = [...first.themes.lowContrast, ...second.themes.lowContrast];

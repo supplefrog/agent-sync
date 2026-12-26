@@ -8,6 +8,9 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import http.server
+from io import BytesIO
+
+from PIL import Image
 import json
 import os
 from pathlib import Path
@@ -139,18 +142,10 @@ def path_without(tool: str) -> str:
     return os.pathsep.join(d for d in dirs if d and not shutil.which(tool, path=d))
 
 
-def png_pixels(path: Path) -> tuple[int, int, bytes]:
-    head = path.read_bytes()[:24]
-    width, height = int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
-    raw = subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True, timeout=60
-    ).stdout
-    return width, height, raw
-
-
 def blue_shapes(path: Path) -> list[tuple[int, int]]:
     """Sizes of every #2563eb blob, so a circle drawn at the wrong aspect ratio is measurable."""
-    width, _, raw = png_pixels(path)
+    with Image.open(path) as image:
+        width, raw = image.width, image.convert("RGB").tobytes()
     todo = {
         i for i, (r, g, b) in enumerate(zip(raw[0::3], raw[1::3], raw[2::3]))
         if abs(r - 0x25) < 24 and abs(g - 0x63) < 24 and abs(b - 0xEB) < 24
@@ -209,10 +204,10 @@ class UILiveProbeTests(unittest.TestCase):
             "carousel": ("carousel.html", ["--surface", "sidepanel"], {}),
             "clipped_label": ("clipped_label.html", ["--surface", "popup"], {}),
             "legit_controls": ("legit_controls.html", ["--surface", "popup"], {}),
-            "dark_only": ("dark_only.html", ["--surface", "popup"], {}),
+            "dark_only": ("dark_only.html", ["--surface", "popup", "--lossless"], {}),
             "canvastext": ("canvastext.html", ["--surface", "popup"], {}),
             "nested": ("nested.html", ["--surface", "workbench", "--width", "1000", "--height", "701"], {}),
-            "fixed_380": ("fixed_380.html", ["--surface", "popup"], {}),
+            "fixed_380": ("fixed_380.html", ["--surface", "popup", "--format", "png"], {}),
             "fixed_420": ("fixed_420.html", ["--surface", "popup"], {}),
             "fixed_900": ("fixed_900.html", ["--surface", "workbench"], {}),
             "late_error": ("late_error.html", [], {}),
@@ -276,6 +271,7 @@ class UILiveProbeTests(unittest.TestCase):
         self.assertEqual(chk.returncode, 0, chk.stderr)
         todo = str(self.root / "todo.html")
         for args, message in (
+            (["--format", "gif"], "--format must be"),
             (["--stict"], "Unknown option"),
             (["--surface", "watch"], "--surface must be"),
             (["--width", "wide"], "--width must be"),
@@ -294,6 +290,27 @@ class UILiveProbeTests(unittest.TestCase):
         self.failed("broken", "console.error: ", "desktop horizontal overflow", "mobile 390px horizontal overflow",
                     "broken images (1): missing_img.png", "placeholder/stub text visible: lorem ipsum", "dead interaction")
 
+    def test_native_review_jpeg_and_lossless_evidence(self) -> None:
+        run = self.passed("canvas")
+        reference = BytesIO()
+        Image.new("RGB", (8, 8)).save(reference, "JPEG", quality=88)
+        with Image.open(reference) as sample:
+            for key, size in (("open", (1440, 960)), ("mobile", (390, 844)), ("sheet", None)):
+                with Image.open(run.telemetry["outputs"][key]) as image:
+                    self.assertEqual(image.format, "JPEG")
+                    self.assertEqual(image.quantization, sample.quantization)
+                    if size:
+                        self.assertEqual(image.size, size)
+                    else:
+                        self.assertGreaterEqual(image.width, 3 * 1440 + 390)
+        with Image.open(run.out / "crop.png") as crop:
+            self.assertEqual((crop.format, crop.size), ("PNG", (720, 480)))
+        for name in ("fixed_380", "dark_only"):
+            lossless = self.passed(name)
+            for key in ("open", "sheet", "motionStrip", "themesSheet"):
+                with Image.open(lossless.telemetry["outputs"][key]) as image:
+                    self.assertEqual(image.format, "PNG")
+
     def test_todo_popup_passes_with_undistorted_sheets_and_playable_motion(self) -> None:
         run = self.passed("todo")
         self.assertEqual((run.telemetry["primaryViewport"], run.telemetry["secondaryViewport"]), ("380x600", "320x600"))
@@ -301,7 +318,7 @@ class UILiveProbeTests(unittest.TestCase):
         self.assertEqual((run.telemetry["hoverDelta"], run.telemetry["dragDelta"]), (0, 0))
         self.assertGreater(run.telemetry["actionDelta"], 1000)
         self.assert_motion(run, 380, 600)
-        for sheet, circles in (("sheet.png", 7), ("motion_strip.png", 12), ("themes_sheet.png", 4)):
+        for sheet, circles in (("sheet.jpg", 7), ("motion_strip.jpg", 12), ("themes_sheet.jpg", 4)):
             shapes = blue_shapes(run.out / sheet)
             self.assertEqual(len(shapes), circles, f"{sheet}: {shapes}")
             for w, h in shapes:
@@ -360,7 +377,7 @@ class UILiveProbeTests(unittest.TestCase):
         run = self.failed("no_ffmpeg", "motion evidence missing: ffmpeg not found on PATH")
         self.assertFalse((run.out / "motion.mp4").exists())
         self.assertNotIn("motion", run.telemetry["outputs"])
-        self.assertGreater((run.out / "motion_strip.png").stat().st_size, 0)
+        self.assertGreater(Path(run.telemetry["outputs"]["motionStrip"]).stat().st_size, 0)
 
 
 if __name__ == "__main__":

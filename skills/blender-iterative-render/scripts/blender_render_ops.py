@@ -430,10 +430,8 @@ def cmd_style_preview(bp: Any, args: argparse.Namespace) -> int:
         rendered_paths = [out_dir / f"{f}.png" for f in all_fs]
         strip_path: Path | None = None
         if args.strip:
-            sp = Path(args.strip).resolve()
-            if bp._build_contact_strip(rendered_paths, sp):
-                strip_path = sp
-                bp._record_strip_in_manifest(out_dir, sp, all_fs)
+            strip_path = bp._review_strip(rendered_paths, args)
+            bp._record_strip_in_manifest(out_dir, strip_path, all_fs)
 
         html_path: Path | None = None
         want_html = (not args.no_html) and bool(args.html)
@@ -457,7 +455,8 @@ def cmd_style_preview(bp: Any, args: argparse.Namespace) -> int:
             "out_dir": str(out_dir),
             "frames": all_fs,
             "manifest": str(out_dir / ".render-manifest.json"),
-            "strip_png": str(strip_path) if strip_path else None,
+            "strip": str(strip_path) if strip_path else None,
+            "strip_png": str(strip_path) if strip_path and strip_path.suffix.lower() == ".png" else None,
             "lookdev_html": str(html_path) if html_path else None,
             "photometry_json": str(out_dir / "photometry.json") if (out_dir / "photometry.json").is_file() else None,
         }
@@ -568,11 +567,9 @@ def cmd_style_preview(bp: Any, args: argparse.Namespace) -> int:
 
     strip_path: Path | None = None
     if args.strip:
-        sp = Path(args.strip).resolve()
-        if bp._build_contact_strip(rendered_paths, sp):
-            strip_path = sp
-            if not args.sweep:
-                bp._record_strip_in_manifest(out_dir, sp, rendered_frames)
+        strip_path = bp._review_strip(rendered_paths, args)
+        if not args.sweep:
+            bp._record_strip_in_manifest(out_dir, strip_path, rendered_frames)
 
     html_path: Path | None = None
     want_html = (not args.no_html) and (bool(args.html) or bool(args.sweep))
@@ -594,7 +591,8 @@ def cmd_style_preview(bp: Any, args: argparse.Namespace) -> int:
         "frames": frames,
         "sweep": args.sweep,
         "manifest": str(manifest_path) if manifest_path else None,
-        "strip_png": str(strip_path) if strip_path else None,
+        "strip": str(strip_path) if strip_path else None,
+        "strip_png": str(strip_path) if strip_path and strip_path.suffix.lower() == ".png" else None,
         "lookdev_html": str(html_path) if html_path else None,
         "photometry_json": str(photometry_path) if photometry_path else None,
         "settings": settings,
@@ -974,7 +972,7 @@ def cmd_clip(bp: Any, args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 def _render_single_png(bpy_mod: Any, scene: Any, frame: int, out_png: Path) -> Path:
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    partial = out_png.with_name(f".{out_png.stem}-partial.png")
+    partial = out_png.with_name(f".{out_png.stem}-partial{out_png.suffix}")
     scene.frame_set(frame)
     scene.render.filepath = str(partial)
     try:
@@ -1260,7 +1258,7 @@ def _run_playblast_audit_in_blender(bp: Any, bpy_mod: Any, args: argparse.Namesp
 
     strip_out: Path | None = None
     if args.strip:
-        sp_target = Path(args.strip).resolve()
+        sp_target = Path(args.strip).resolve().with_suffix(".png")
         if not final_frames or not bp._build_contact_strip(final_frames[:12], sp_target):
             raise RuntimeError(f"playblast-audit failed to assemble contact strip {sp_target}")
         strip_out = sp_target
@@ -1607,7 +1605,8 @@ def cmd_choice_sheet(bp: Any, args: argparse.Namespace) -> int:
         return 0
 
     frames = bp._parse_frames(args.frames) if args.frames else [int(scene.frame_current)]
-    items, png_paths = [], []
+    ext = ".jpg" if settings["image_format"] == "JPEG" else ".png"
+    items, image_paths = [], []
     for idx, var in enumerate(variants):
         lbl = str(var.get("label", f"Option {chr(65 + idx)}"))
         slug = re.sub(r"[^A-Za-z0-9._-]+", "_", lbl).strip("_")
@@ -1615,13 +1614,14 @@ def cmd_choice_sheet(bp: Any, args: argparse.Namespace) -> int:
             scene.frame_set(f)
             undo_fn = _apply_choice_variant(bpy_mod, var)
             try:
-                p = _render_single_png(bpy_mod, scene, f, out_dir / f"{idx:02d}_{slug}_f{f}.png")
-                png_paths.append(p)
+                p = _render_single_png(bpy_mod, scene, f, out_dir / f"{idx:02d}_{slug}_f{f}{ext}")
+                image_paths.append(p)
                 items.append({"name": p.name, "label": lbl if len(frames) == 1 else f"{lbl} (f{f})", "params": var, "current": blender_review_html.png_data_uri(p), "path": str(p)})
             finally:
                 undo_fn()
-    strip_out = Path(args.strip).resolve() if (args.strip and bp._build_contact_strip(png_paths, Path(args.strip).resolve())) else None
+    strip_out = bp._review_strip(image_paths, args) if args.strip else None
     html_out = Path(args.html).resolve() if args.html else (out_dir / "choices.html")
     blender_review_html.write_review_html(items, html_out, title="Artistic Choice Sheet", meta={"default_grid": True})
-    bp._emit_result({"mode": "choice-sheet-still", "elapsed_sec": round(time.perf_counter() - t0, 3), "strip_png": str(strip_out) if strip_out else None, "choices_html": str(html_out)})
+    bp._emit_result({"mode": "choice-sheet-still", "elapsed_sec": round(time.perf_counter() - t0, 3), "strip": str(strip_out) if strip_out else None,
+                     "strip_png": str(strip_out) if strip_out and strip_out.suffix.lower() == ".png" else None, "choices_html": str(html_out)})
     return 0

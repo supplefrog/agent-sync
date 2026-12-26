@@ -26,7 +26,7 @@ Give the climax the longest scroll travel. Finish with a stable view of the prim
 
 ## Review the pacing
 
-Run the `frontend-ui-engineering` visual probe for `motion.mp4` and `scroll_sheet.png`, then use FFmpeg for a focused pass on any weak transition. Use FFmpeg contact sheets to see how long the story spends on the reveal, hold, and handoff.
+Run the `frontend-ui-engineering` visual probe for `motion.mp4` and the scroll sheet listed in `telemetry.json`, then use FFmpeg for a focused pass on any weak transition. Use FFmpeg contact sheets to see how long the story spends on the reveal, hold, and handoff.
 
 ```sh
 ffmpeg -i scroll.mp4 -vf "fps=1,scale=240:-2,tile=5x4" overview-%03d.png

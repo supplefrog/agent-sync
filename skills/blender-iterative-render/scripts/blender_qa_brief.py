@@ -55,9 +55,9 @@ def run_qa_brief(args: Any) -> dict[str, Any]:
         }
 
     preview_dir = Path(args.preview_dir).resolve() if getattr(args, "preview_dir", None) else Path("preview/style").resolve()
-    frames = [int(x) for x in str(args.frames).split(",") if x.strip()] if getattr(args, "frames", None) else sorted(
-        int(p.stem) for p in preview_dir.glob("*.png") if p.stem.isdigit()
-    )
+    frames = [int(x) for x in str(args.frames).split(",") if x.strip()] if getattr(args, "frames", None) else sorted({
+        int(p.stem) for ext in ("*.png", "*.jpg") for p in preview_dir.glob(ext) if p.stem.isdigit()
+    })
     if not frames:
         raise RuntimeError(f"No frames specified or found in {preview_dir}")
 
@@ -71,18 +71,23 @@ def run_qa_brief(args: Any) -> dict[str, Any]:
     allow_no_blend = bool(getattr(args, "allow_no_blend", False))
     has_manifest, rm = blender_golden_flip._load_render_manifest(preview_dir)
     rm_frames = rm.get("frames", {})
+    frame_files = {}
+    for f in frames:
+        info = rm_frames.get(str(f))
+        jpeg = isinstance(info, dict) and "jpeg_sha256" in info
+        frame_files[f] = preview_dir / (f"{f}.jpg" if jpeg else f"{f}.png")
     stale_frames: list[dict[str, Any]] = []
     oom_recovered: list[int] = []
     if not allow_stale:
         build_ids: set[str] = set()
         settings_hashes: set[str] = set()
         for f in frames:
-            fp_png = preview_dir / f"{f}.png"
-            if not fp_png.is_file():
-                stale_frames.append({"frame": f, "reason": f"missing PNG: {fp_png}"})
+            image = frame_files[f]
+            if not image.is_file():
+                stale_frames.append({"frame": f, "reason": f"missing image: {image}"})
                 continue
             reasons = blender_golden_flip.validate_frame_freshness(
-                f, fp_png, has_manifest, rm_frames, staging_info, require_blend=(not allow_no_blend)
+                f, image, has_manifest, rm_frames, staging_info, require_blend=(not allow_no_blend)
             )
             if reasons:
                 stale_frames.append({"frame": f, "reason": "; ".join(reasons)})
@@ -131,15 +136,15 @@ def run_qa_brief(args: Any) -> dict[str, Any]:
             raise FileNotFoundError(f"Requested --depth-json not found: {dp_j}")
         depth_block = _format_depth_table(json.loads(dp_j.read_text(encoding="utf-8")), frames)
 
-    # Only recommend strip.png when tracked in .render-manifest.json with matching frame list & SHA-256!
-    strip_p = preview_dir / "strip.png"
+    # Never follow a manifest path outside the preview directory.
+    strip_meta = rm.get("strip") if isinstance(rm.get("strip"), dict) else {}
+    strip_name = Path(str(strip_meta.get("path", "strip.png"))).name
+    strip_p = preview_dir / strip_name
     strip_fresh = False
-    if strip_p.is_file():
-        strip_meta = rm.get("strip") if isinstance(rm.get("strip"), dict) else None
-        if strip_meta and strip_meta.get("sha256") and strip_meta.get("frames") == frames:
-            strip_fresh = (blender_golden_flip._sha256_file(strip_p) == str(strip_meta["sha256"]))
+    if strip_p.is_file() and strip_meta.get("sha256") and strip_meta.get("frames") == frames:
+        strip_fresh = blender_golden_flip._sha256_file(strip_p) == str(strip_meta["sha256"])
 
-    frame_paths = ", ".join(str(preview_dir / f"{f}.png") for f in frames)
+    frame_paths = ", ".join(str(frame_files[f]) for f in frames)
     label = getattr(args, "label", "Candidate Pass") or "Candidate Pass"
     oom_note = f"\nNOTE (ADVISORY): frames {oom_recovered} were rendered via CPU OOM fallback (identical settings_hash).\n" if oom_recovered else ""
     extra = (f"\nADDITIONAL PASS CONTEXT:\n{args.notes}\n" if getattr(args, "notes", None) else "") + oom_note

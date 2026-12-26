@@ -312,10 +312,14 @@ class PortableCopyTests(unittest.TestCase):
         self.assertEqual(len(self.load('frames/capture.json')['frames']), 2)
         self.assertTrue(self.load('frames/capture.json')['source_size_mtime_unchanged'])
         self.assertEqual(self.load('browser/checks.json')['answer_count'], 1)
+        with Image.open(self.work / 'browser/reader-1440.jpg') as shot:
+            self.assertEqual((shot.format, shot.size), ('JPEG', (1440, 1000)))
 
     def test_plain_article_passes_the_browser_check(self):
         self.render_plain('plain')
-        self.run_cli('check_reader.py', 'plain.html', '--output', 'plain-browser')
+        self.run_cli('check_reader.py', 'plain.html', '--output', 'plain-browser', '--lossless')
+        with Image.open(self.work / 'plain-browser/reader-320.png') as shot:
+            self.assertEqual((shot.format, shot.size), ('PNG', (320, 1000)))
         self.assertEqual(self.load('plain-browser/checks.json')['structure']['image_count'], 0)
 
     def test_browser_check_rejects_an_overflowing_layout(self):

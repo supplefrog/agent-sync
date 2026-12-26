@@ -156,7 +156,8 @@ def _load_zones(zones_file: Path | None, preview_dir: Path) -> dict[str, list[in
         raw = json.loads(zones_file.read_text(encoding="utf-8"))
         z = raw.get("zones", raw) if isinstance(raw, dict) else {}
         return {str(k): [int(f) for f in v] for k, v in z.items() if isinstance(v, list)}
-    frames = sorted(int(p.stem) for p in preview_dir.glob("*.png") if p.stem.isdigit())
+    # Include review-only frames so a mixed folder cannot silently pass a partial golden check.
+    frames = sorted({int(p.stem) for pat in ("*.png", "*.jpg") for p in preview_dir.glob(pat) if p.stem.isdigit()})
     return {"all": frames} if frames else {}
 
 
@@ -229,12 +230,15 @@ def validate_frame_freshness(
         reasons.append("manifest entry missing build_id")
     if not rm_f.get("settings_hash"):
         reasons.append("manifest entry missing settings_hash")
-    if not rm_f.get("png_sha256"):
-        reasons.append("manifest entry missing png_sha256 (re-render via blender_preview.py or pass --allow-stale)")
+    # Only QA accepts JPEG candidates. Golden comparisons still require the PNG hash.
+    kind = "jpeg" if c_path.suffix.lower() == ".jpg" else "png"
+    digest = rm_f.get(f"{kind}_sha256")
+    if not digest:
+        reasons.append(f"manifest entry missing {kind}_sha256 (re-render via blender_preview.py or pass --allow-stale)")
     else:
         actual_c_sha = _sha256_file(c_path)
-        if actual_c_sha != str(rm_f["png_sha256"]):
-            reasons.append(f"candidate PNG SHA-256 mismatch ({actual_c_sha[:12]} != manifest {str(rm_f['png_sha256'])[:12]})")
+        if actual_c_sha != str(digest):
+            reasons.append(f"candidate {kind.upper()} SHA-256 mismatch ({actual_c_sha[:12]} != manifest {str(digest)[:12]})")
 
     eff_staging = staging_info
     if not eff_staging and rm_f.get("blend_path"):

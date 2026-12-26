@@ -1816,7 +1816,7 @@ def run_ab_crop(bpy_mod: Any, args: argparse.Namespace, configure_render_fn: Any
         bpy_mod.context.preferences.filepaths.save_version = saved_save_version
         scene.frame_set(saved_frame, subframe=saved_subframe)
 
-    strip_out = Path(args.strip).resolve() if getattr(args, "strip", None) else (out_dir / f"f{frame}_ab_strip.png")
+    strip_out = Path(args.strip).resolve().with_suffix(".png") if getattr(args, "strip", None) else (out_dir / f"f{frame}_ab_strip.png")
     strip_ok = _stitch_labelled_strip(strip_pairs, strip_out)
 
     toggle_variants = [r for r in results if r["kind"] not in ("base", "clay")]

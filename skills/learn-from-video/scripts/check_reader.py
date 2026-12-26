@@ -91,7 +91,7 @@ CONTRAST_JS = r'''(() => {
 })()'''
 
 
-async def inspect(ws_url, page, output):
+async def inspect(ws_url, page, output, lossless=False):
     async with websockets.connect(ws_url, max_size=32_000_000) as ws:
         serial = 0
         runtime_errors = []
@@ -167,6 +167,12 @@ async def inspect(ws_url, page, output):
         check(not structure['duplicate_ids'], f'Duplicate IDs: {structure["duplicate_ids"]}')
         check(not structure['broken_anchors'], f'Broken anchors: {structure["broken_anchors"]}')
 
+        async def capture(name):
+            options = {'format': 'png'} if lossless else {'format': 'jpeg', 'quality': 88}
+            shot = await cmd('Page.captureScreenshot', captureBeyondViewport=False, **options)
+            suffix = '.png' if lossless else '.jpg'
+            (output / (name + suffix)).write_bytes(base64.b64decode(shot['data']))
+
         # 1. Responsive layout & figure lightbox across viewports.
         views = []
         for width in (320, 768, 1440):
@@ -175,8 +181,7 @@ async def inspect(ws_url, page, output):
             await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))')
             layout = await js('({width:innerWidth,scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth,figures_fit:[...document.querySelectorAll("figure")].every(f=>f.scrollWidth<=f.clientWidth)})')
             check(layout['width'] == width and layout['scroll'] <= layout['client'] and layout['figures_fit'], f'Layout overflow at {width}px: {layout}')
-            shot = await cmd('Page.captureScreenshot', format='png', captureBeyondViewport=False)
-            (output / f'reader-{width}.png').write_bytes(base64.b64decode(shot['data']))
+            await capture(f'reader-{width}')
             has_visible_zoom = await js('[...document.querySelectorAll("button.zoom")].some(b=>!b.closest("details:not([open])"))')
             if has_visible_zoom:
                 await js('[...document.querySelectorAll("button.zoom")].find(b=>!b.closest("details:not([open])")).focus();true')
@@ -184,8 +189,7 @@ async def inspect(ws_url, page, output):
                 await js('document.querySelector(".image-view img").decode().then(()=>true)')
                 check(await js('document.querySelector("#figure-dialog").open && document.activeElement.id==="figure-close"'),
                       'Figure lightbox did not open with focus on #figure-close')
-                shot = await cmd('Page.captureScreenshot', format='png', captureBeyondViewport=False)
-                (output / f'zoom-{width}.png').write_bytes(base64.b64decode(shot['data']))
+                await capture(f'zoom-{width}')
                 await js('document.querySelector("#figure-size").click();true')
                 check(await js('document.querySelector(".image-view").classList.contains("actual")'), 'Actual size toggle failed')
                 await key('Escape', 27)
@@ -218,8 +222,7 @@ async def inspect(ws_url, page, output):
             check(dark_contrast['epistemic_label_min'] >= 4.5, f'Dark epistemic label contrast < 4.5:1: {dark_contrast}')
         if 'figcaption_text' in dark_contrast:
             check(dark_contrast['figcaption_text'] >= 4.5, f'Dark figcaption contrast < 4.5:1: {dark_contrast}')
-        dark_shot = await cmd('Page.captureScreenshot', format='png', captureBeyondViewport=False)
-        (output / 'reader-1440-dark.png').write_bytes(base64.b64decode(dark_shot['data']))
+        await capture('reader-1440-dark')
         # Switch back to light for remaining checks.
         await js('document.querySelector("#reader-theme-btn").click();true')
 
@@ -437,7 +440,7 @@ async def inspect(ws_url, page, output):
         }
 
 
-def verify(page, output, browser=None):
+def verify(page, output, browser=None, *, lossless=False):
     page, output = Path(page).resolve(), Path(output).resolve()
     if not page.is_file():
         raise ValueError('HTML file missing')
@@ -463,7 +466,7 @@ def verify(page, output, browser=None):
                 with urllib.request.urlopen(f'http://127.0.0.1:{port}/json', timeout=5) as response:
                     tabs = json.load(response)
                 tab = next(t for t in tabs if t.get('type') == 'page')
-                result = asyncio.run(asyncio.wait_for(inspect(tab['webSocketDebuggerUrl'], page, output), 120))
+                result = asyncio.run(asyncio.wait_for(inspect(tab['webSocketDebuggerUrl'], page, output, lossless), 120))
             finally:
                 try:
                     proc.wait(timeout=8)
@@ -486,7 +489,9 @@ if __name__ == '__main__':
     parser.add_argument('html', type=Path)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--browser')
+    parser.add_argument('--format', choices=('jpeg', 'jpg', 'png'))
+    parser.add_argument('--lossless', action='store_true')
     args = parser.parse_args()
-    result = verify(args.html, args.output, args.browser)
+    result = verify(args.html, args.output, args.browser, lossless=args.lossless or args.format == 'png')
     print(json.dumps(result, indent=2))
     raise SystemExit(0 if result['status'] == 'mechanical_pass_not_semantic_acceptance' else 1)

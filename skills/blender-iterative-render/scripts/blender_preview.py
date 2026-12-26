@@ -37,6 +37,7 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
 import importlib  # noqa: E402
+import blender_review_image as review_image  # noqa: E402
 
 
 class _LazyMod:
@@ -505,15 +506,21 @@ def _set_cycles_device(bpy_mod, scene, device_arg: str) -> str:
     return "CPU"
 
 
+def _review_files(folder: Path):
+    # Do not broaden --clean-out to unrelated JPEGs in the working folder.
+    yield from folder.glob("*.png")
+    yield from (p for p in folder.glob("*.jpg") if p.stem.lstrip("-").isdigit())
+
+
 def _prepare_output_dir(out_dir: Path, save_before: bool, clean_out: bool) -> Path | None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    existing = list(out_dir.glob("*.png"))
+    existing = list(_review_files(out_dir))
     before_dir: Path | None = None
     if save_before:
         before_dir = out_dir.parent / "before"
         before_dir.mkdir(parents=True, exist_ok=True)
         if existing:
-            for stale in before_dir.glob("*.png"):
+            for stale in _review_files(before_dir):
                 stale.unlink()
             for png in existing:
                 png.replace(before_dir / png.name)
@@ -619,9 +626,21 @@ def _configure_render(bpy_mod, args: argparse.Namespace) -> dict[str, Any]:
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_depth = "8"
     scene.render.image_settings.compression = 0 if getattr(args, "fast", False) else 15
+    # Photometry, fixed-seed golden tests, clip intermediates and diagnostic passes stay lossless.
+    review = getattr(args, "func", None) in (cmd_still, cmd_choice_sheet) and not getattr(args, "range", None)
+    has_alpha = scene.render.film_transparent or (scene.render.use_compositing and (
+        getattr(scene, "compositing_node_group", None) or getattr(scene, "node_tree", None)
+    ))
+    strip = getattr(args, "strip", None)
+    if review and not (has_alpha or review_image.lossless(args) or (strip and Path(strip).suffix.lower() == ".png")):
+        scene.render.image_settings.file_format = "JPEG"
+        scene.render.image_settings.quality = 88
+    elif scene.render.film_transparent:
+        scene.render.image_settings.color_mode = "RGBA"
 
     return {
         "blender_version": bpy_mod.app.version_string,
+        "image_format": scene.render.image_settings.file_format,
         "engine": engine,
         "device": device_used,
         "denoiser": getattr(scene.cycles, "denoiser", None) if (engine == "CYCLES" and scene.cycles.use_denoising) else None,
@@ -644,6 +663,8 @@ def _settings_hash(settings: dict[str, Any]) -> str:
         return str(settings["override_settings_hash"])
     # Exclude non-visual memory-management flags (safe_bvh, persistent_data) so VRAM-safe retries keep stable hashes!
     keys = ("blender_version", "engine", "device", "denoiser", "fixed_seed", "fast", "scale", "samples", "crop", "compositor")
+    if settings.get("image_format") == "JPEG":
+        keys += ("image_format",)
     payload = json.dumps({k: settings.get(k) for k in keys}, sort_keys=True)
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:12]
 
@@ -722,15 +743,16 @@ def _update_render_manifest(
     try:
         cur = json.loads(mp.read_text(encoding="utf-8")) if mp.is_file() else {"schema": "blender-render-manifest/v2", "frames": {}}
         for f in frames:
-            p = out_dir / f"{f}.png"
-            if replace_partials and f in replace_partials and replace_partials[f].is_file():
+            jpeg = settings.get("image_format") == "JPEG"
+            p = out_dir / (f"{f}.jpg" if jpeg else f"{f}.png")
+            if replace_partials and f in replace_partials:
                 replace_partials[f].replace(p)
             if p.is_file():
                 entry: dict[str, Any] = {
                     "frame": f,
                     "rendered_at": ts,
                     "settings_hash": shash,
-                    "png_sha256": _sha256_path(p),
+                    ("jpeg_sha256" if jpeg else "png_sha256"): _sha256_path(p),
                     "scale": settings.get("scale"),
                     "samples": settings.get("samples"),
                     "device": settings.get("device"),
@@ -817,22 +839,38 @@ def _render_frames(
     total = len(frames)
     bmeta = blend_meta if blend_meta is not None else (_blend_provenance_meta(blend_path) if settings is not None else None)
     for idx, frame in enumerate(frames, start=1):
-        target = out_dir / f"{frame}.png"
-        partial = out_dir / f".{frame}-partial.png"
+        ext = ".jpg" if settings and settings.get("image_format") == "JPEG" else ".png"
+        target = out_dir / f"{frame}{ext}"
+        partial = out_dir / f".{frame}-partial{ext}"
         scene.frame_set(frame)
         scene.render.filepath = str(partial)
         try:
             bpy_mod.ops.render.render(write_still=True)
-            partial.replace(target)
+            if settings is None:
+                partial.replace(target)
+            else:
+                _update_render_manifest(out_dir, [frame], blend_path, settings, blend_meta=bmeta,
+                                        replace_partials={frame: partial})
         finally:
-            if partial.exists():
-                partial.unlink(missing_ok=True)
+            partial.unlink(missing_ok=True)
         rendered.append(str(target))
-        if settings is not None:
-            _update_render_manifest(out_dir, [frame], blend_path, settings, blend_meta=bmeta)
         if emit_events:
             _emit_event({"event": "still_ready", "frame": frame, "path": str(target), "index": idx, "total": total})
     return rendered
+
+
+def _review_strip(paths: list[Path], args: argparse.Namespace) -> Path:
+    output = review_image.review_path(Path(args.strip).resolve(), exact=review_image.lossless(args))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if output.suffix.lower() == ".png":
+        if not _build_contact_strip(paths, output):
+            raise RuntimeError(f"Cannot assemble strip: {output}")
+        return output
+    if not _in_blender():
+        return review_image.contact_strip(paths, output)
+    # Encode in system Python, not Blender's Pillow-free interpreter.
+    result = subprocess.check_output(["python", "-I", review_image.__file__, str(output), *map(str, paths)], text=True)
+    return output.with_suffix(result.strip())
 
 
 def _build_contact_strip(png_paths: list[Path], out_strip: Path) -> bool:
@@ -1688,6 +1726,7 @@ def cmd_crop_check(args: argparse.Namespace) -> int:
                 raise ValueError(f"Each --regions box must have 4 ints; got {seg!r}")
             regions[rname.strip()] = (vals[0], vals[1], vals[2], vals[3])
     out_path = Path(args.out).resolve() if args.out else proof_path.with_name(f"{proof_path.stem}_crop_check.png")
+    out_path = review_image.review_path(out_path, exact=True)
     rep = blender_review_html.build_crop_check(proof_path, out_path, ref_paths=ref_paths, crops=crops, regions=regions)
     print(json.dumps(rep, indent=2))
     return 0
@@ -1697,11 +1736,12 @@ def cmd_compare_html(args: argparse.Namespace) -> int:
     current_dir = Path(args.current).resolve()
     before_dir = Path(args.before).resolve() if args.before else (current_dir.parent / "before")
     has_before = before_dir.is_dir()
-    pngs = sorted(current_dir.glob("*.png"), key=_natural_key)
-    if not pngs:
-        raise RuntimeError(f"No PNG files found in {current_dir}")
+    images = sorted((p for p in current_dir.iterdir() if p.suffix.lower() in {".png", ".jpg", ".jpeg"} and p.is_file()),
+                    key=_natural_key)
+    if not images:
+        raise RuntimeError(f"No review images found in {current_dir}")
     items = []
-    for p in pngs:
+    for p in images:
         entry: dict[str, Any] = {"name": p.name, "label": p.stem, "current": blender_review_html.png_data_uri(p)}
         if has_before and (before_dir / p.name).is_file():
             entry["before"] = blender_review_html.png_data_uri(before_dir / p.name)
@@ -1797,7 +1837,7 @@ def cmd_motion_proof(args: argparse.Namespace) -> int:
 
     result = blender_motion_proof.run(args, _sha256_path)
     activity = result["activity"]
-    summary = (f"Inspect f{result['at']} in {args.out}/strip.png | {result['frames']} frames, "
+    summary = (f"Inspect f{result['at']} in {result['strip']} | {result['frames']} frames, "
                f"quiet steps={activity['quiet_steps'][:8]} peak change=f{activity['largest_relative_step']} "
                f"({activity['peak_ratio']}x local), cached={result['cache_hit']} ({result['elapsed_sec']}s)")
     if args.scan:
@@ -1878,9 +1918,9 @@ def _add_blender_host_flags(parser: argparse.ArgumentParser) -> None:
 
 def _add_render_flags(parser: argparse.ArgumentParser) -> None:
     _add_blender_host_flags(parser)
-    parser.add_argument("--out", help="Output PNG directory (default: preview/current)")
-    parser.add_argument("--save-before", action="store_true", help="Move existing out/*.png to sibling before/")
-    parser.add_argument("--clean-out", action="store_true", help="Explicitly delete existing out/*.png before rendering")
+    parser.add_argument("--out", help="Output frame directory (default: preview/current)")
+    parser.add_argument("--save-before", action="store_true", help="Move existing PNGs and numbered JPEGs to sibling before/")
+    parser.add_argument("--clean-out", action="store_true", help="Explicitly delete existing PNGs and numbered JPEGs before rendering")
     parser.add_argument("--keep-existing", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--engine", default="auto", choices=("auto", "cycles", "eevee", "workbench"))
     parser.add_argument("--scale", type=int, default=50, help="Resolution percentage (default: 50)")
@@ -2009,7 +2049,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_still = sub.add_parser("still", help="Render targeted keyframes or border crops")
     p_still.add_argument("--frames", required=True)
     _add_render_flags(p_still)
-    p_still.set_defaults(func=cmd_still)
+    review_image.add_flags(p_still)
+    p_still.set_defaults(func=cmd_still, scale=100)
 
     p_style = sub.add_parser("style-preview", help="Fast lookdev hero frames, border crop, parameter sweep, strip, manifest & live-grade HTML")
     p_style.add_argument("--frames", default="auto")
@@ -2025,6 +2066,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_style.add_argument("--expected-blend-mtime", type=int, default=None, help=argparse.SUPPRESS)
     p_style.add_argument("--title", default="")
     _add_render_flags(p_style)
+    review_image.add_flags(p_style)
     p_style.set_defaults(func=cmd_style_preview, scale=60, samples=6)
 
     p_clip = sub.add_parser("clip", help="Render frame window with progressive MP4 streaming & VRAM-safe recycling")
@@ -2071,7 +2113,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_ch.add_argument("--clip-out")
     p_ch.add_argument("--html")
     _add_render_flags(p_ch)
-    p_ch.set_defaults(func=cmd_choice_sheet, scale=50, samples=4)
+    review_image.add_flags(p_ch)
+    p_ch.set_defaults(func=cmd_choice_sheet, scale=100, samples=4)
 
     p_gf = sub.add_parser("golden-flip", help="NVIDIA FLIP golden-zone perceptual regression gate (bless | check)")
     p_gf.add_argument("action", choices=("bless", "check"))
@@ -2211,6 +2254,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pair = sub.add_parser("blind-pair", help="Counterbalanced, anonymous review of two matched PNGs or MP4s")
     p_pair.add_argument("inputs", nargs=2, metavar="PATH")
     p_pair.add_argument("--out", required=True, help="New folder for two presentation orders and a private key")
+    review_image.add_flags(p_pair)
     p_pair.set_defaults(func=cmd_blind_pair)
 
     p_proof = sub.add_parser("motion-proof", help="Inspect consecutive preview frames and optionally align a motion scan")
@@ -2223,6 +2267,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_proof.add_argument("--crop", help="Add a native top-left x,y,width,height detail strip")
     p_proof.add_argument("--stabilize", type=int, help="Move crop with camera drift at this scan track index (1-based)")
     p_proof.add_argument("--json", dest="json_out", action="store_true")
+    review_image.add_flags(p_proof)
     p_proof.set_defaults(func=cmd_motion_proof)
 
     p_ab = sub.add_parser(

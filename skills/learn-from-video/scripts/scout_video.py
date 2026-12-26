@@ -101,7 +101,7 @@ def scout(media, output, start=0.0, end=None, count=20, interval=None,
     with tempfile.TemporaryDirectory(prefix='video-scout-') as tmp:
         tmp_dir = Path(tmp)
         for idx, t in enumerate(times):
-            tile_path = tmp_dir / f't-{idx:03d}.jpg'
+            tile_path = tmp_dir / f't-{idx:03d}.png'
             extracted = False
             for candidate_t in (t, max(video_start, round(t - 0.25, 2))):
                 try:
@@ -137,7 +137,7 @@ def scout(media, output, start=0.0, end=None, count=20, interval=None,
         sheet.paste(frame, ((idx % cols) * w, (idx // cols) * h))
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    save_kwargs = {'quality': 85} if output.suffix.lower() in {'.jpg', '.jpeg'} else {}
+    save_kwargs = {} if output.suffix.lower() == '.png' else {'quality': 88}
     staged = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -178,6 +178,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('media', type=Path)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--format', choices=('jpeg', 'jpg', 'png'))
+    parser.add_argument('--lossless', action='store_true')
     parser.add_argument('--start', type=float, default=0.0)
     parser.add_argument('--end', type=float, default=None)
     parser.add_argument('--count', type=int, default=20)
@@ -187,6 +189,8 @@ def main():
     parser.add_argument('--source-origin', type=float, default=0.0)
     parser.add_argument('--manifest', type=Path, default=None)
     args = parser.parse_args()
+    if args.lossless or args.format == 'png':
+        args.output = args.output.with_suffix('.png')
     try:
         # Validate all output targets up front so a manifest collision never leaves an orphan sheet.
         if protects_alias(args.media, args.output):

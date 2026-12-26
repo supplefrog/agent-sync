@@ -12,6 +12,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
+from blender_review_image import lossless, save_review
+
 
 def _decode(video, filters, width, height, count):
     cmd = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-noautorotate", "-i", str(video),
@@ -148,7 +150,7 @@ def run(args, sha256):
     t0 = time.perf_counter()
     video, out = Path(args.video).resolve(), Path(args.out).resolve()
     inputs = {Path(x).resolve() for x in (args.video, args.blend, args.scan) if x}
-    if inputs & {(out / name).resolve() for name in ("preview.npz", "strip.png", "motion.json")}:
+    if inputs & {(out / name).resolve() for name in ("preview.npz", "strip.png", "strip.jpg", "motion.json")}:
         raise ValueError("Keep inputs separate from the inspection output")
     out.mkdir(parents=True, exist_ok=True)
     digest = sha256(video)
@@ -188,24 +190,26 @@ def run(args, sha256):
         raise ValueError("Requested frame outside clip")
     start = min(max(0, at - first - 2), len(rgb) - 5)
     ids = list(range(start, start + 5))
-    sheet = _strip(rgb[start:start+5], ids, first, fps)
+    # The cache is a motion sensor, not review evidence. Decode only the five selected native frames.
+    frames = rgb[start:start+5]
+    if list(frames.shape[1:3]) != size[::-1]:
+        frames = _decode(video, f"select='between(n,{start},{start+4})',format=rgb24", *size, 5)
+    sheet = _strip(frames, ids, first, fps)
     if args.stabilize is not None and not args.crop:
         raise ValueError("--stabilize requires --crop")
     if args.crop:
         x, y, w, h = map(int, args.crop.split(","))
         if min(x, y) < 0 or min(w, h) < 1 or x+w > size[0] or y+h > size[1]:
             raise ValueError("Crop must fit source pixels (x,y,width,height)")
-        filters = f"select='between(n,{start},{start+4})',format=rgb24"
         if args.stabilize is not None:
             shifts = _camera_offsets(scan, args.stabilize, ids, at-first, size)
             if any(x+u < 0 or y+v < 0 or x+w+u > size[0] or y+h+v > size[1] for u, v in shifts):
                 raise ValueError("Stabilized crop leaves frame; move the crop inward")
             report.update(stabilize=args.stabilize, camera_offsets_px=shifts.tolist())
-            frames = _decode(video, filters, *size, 5)
             crops = np.stack([np.asarray(Image.fromarray(frame).crop((x+u, y+v, x+w+u, y+h+v)))
                               for frame, (u, v) in zip(frames, shifts)])
         else:
-            crops = _decode(video, filters + f",crop={w}:{h}:{x}:{y}", w, h, 5)
+            crops = frames[:, y:y+h, x:x+w]
         detail = _strip(crops, ids, first, fps)
         joined = Image.new("RGB", (max(sheet.width, detail.width), sheet.height + detail.height), "#14161b")
         joined.paste(sheet)
@@ -214,8 +218,9 @@ def run(args, sha256):
     if sha256(video) != digest or (scan and sha256(Path(args.scan)) != report["scan_sha256"]):
         raise ValueError("Inputs changed during inspection")
     report.update(at=at, crop=args.crop, strip_frames=[first+i for i in ids])
-    sheet.save(out / "strip.png")
-    report["strip_sha256"] = sha256(out / "strip.png")
+    strip = save_review(sheet, out / "strip.jpg", exact=lossless(args))
+    report["strip"] = str(strip)
+    report["strip_sha256"] = sha256(strip)
     report["elapsed_sec"] = round(time.perf_counter()-t0, 3)
     (out / "motion.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report

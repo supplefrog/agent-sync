@@ -35,7 +35,7 @@ def crop_filter(box):
     return f'crop={w}:{h}:{x}:{y}:exact=1'
 
 
-def decode(media, tmp, start, end, slow_seek, crop, pair, size, every_frame, tiles, lossless):
+def decode(media, tmp, start, end, slow_seek, crop, pair, size, every_frame, tiles):
     # Keep the container clock even on a seek. Never synthesize grid timestamps or frames.
     filters = ['settb=AVTB', f'trim=start={start:.6f}:end={end:.6f}']
     if not every_frame:
@@ -55,16 +55,15 @@ def decode(media, tmp, start, end, slow_seek, crop, pair, size, every_frame, til
     filters += [f'scale={size}:{size}:force_original_aspect_ratio=decrease', 'showinfo=checksum=0']
     bound = tiles if every_frame else SAMPLES + 48
     seek = [] if slow_seek or start == 0 else ['-ss', f'{start:.6f}']
-    codec = ['-compression_level', '1'] if lossless else ['-q:v', '2']
-    ext = 'png' if lossless else 'jpg'
+    # Keep intermediate pixels intact for change ranking and avoid double JPEG encoding.
     result = run_media([
         'ffmpeg', '-nostdin', '-hide_banner', '-nostats', '-v', 'info', '-xerror',
         *MEDIA_INPUT_OPTIONS, '-copyts', '-start_at_zero', *seek, '-i', str(media),
         '-map', '0:v:0', '-an', '-sn', '-vf', ','.join(filters), '-fps_mode', 'passthrough',
-        '-frames:v', str(bound + 1), '-threads:v', '1', *codec, '-n', str(tmp / f'%04d.{ext}'),
+        '-frames:v', str(bound + 1), '-threads:v', '1', '-compression_level', '1', '-n', str(tmp / '%04d.png'),
     ], timeout=120)
     times = [int(t) / 1_000_000 for t in re.findall(r'showinfo[^\r\n]*\bpts:\s*(-?\d+)', result.stderr)]
-    paths = sorted(tmp.glob(f'*.{ext}'))
+    paths = sorted(tmp.glob('*.png'))
     if len(paths) > bound:
         if every_frame:
             raise ValueError(f'Frame budget exceeded ({bound} frames max). Narrow the interval or raise --tiles.')
@@ -153,11 +152,11 @@ def _make_sheet(media, output, *, start=0, end=None, source_origin=0, crop=None,
     with tempfile.TemporaryDirectory(dir=output.parent, prefix='.frames-') as folder:
         tmp = Path(folder)
         candidates = decode(media, tmp, start, end, ts or first > 0.5, crop, pair, size, every_frame,
-                            tiles, output.suffix.lower() == '.png')
+                            tiles)
         frames = candidates if every_frame else choose(candidates, tiles)
         sheet = compose(frames, source_origin)
         staged = tmp / ('sheet' + output.suffix)
-        sheet.save(staged, quality=91, subsampling=0)
+        sheet.save(staged, quality=88, subsampling=0)
         after = media.stat()
         if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
             raise ValueError('Source changed during extraction')
@@ -178,6 +177,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('media', type=Path)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--format', choices=('jpeg', 'jpg', 'png'))
+    parser.add_argument('--lossless', action='store_true')
     parser.add_argument('--start', type=float, default=0)
     parser.add_argument('--end', type=float, help='Exclusive end in local seconds')
     parser.add_argument('--source-origin', type=float, default=0, help='Offset added to displayed times')
@@ -188,6 +189,9 @@ def main():
     parser.add_argument('--tiles', type=int, default=12)
     parser.add_argument('--every-frame', action='store_true', help='Fail if all frames cannot fit')
     args = parser.parse_args()
+    if args.lossless or args.format == 'png' or args.crop:
+        args.output = args.output.with_suffix('.png')
+    del args.lossless, args.format
     try:
         times, count, (w, h), (src_w, src_h) = _make_sheet(**vars(args))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:

@@ -198,6 +198,34 @@ def test_2_golden_flip_manifest_oom_and_qa_brief() -> None:
         ))
         assert qa_tracked["passed"] and qa_tracked["strip_fresh"], f"Tracked strip.png not reported fresh: {qa_tracked}"
 
+        # JPEG review frames carry their own digest and cannot stand in for exact golden PNGs.
+        from PIL import Image
+        from blender_review_image import contact_strip
+
+        stills = root / "stills"
+        stills.mkdir()
+        jpg = contact_strip([pdir / "15.png", pdir / "30.png"], stills / "15.jpg")
+        with Image.open(jpg) as im:
+            assert im.format == "JPEG" and im.size == (64, 32)
+            assert im.quantization[0][:4] == [4, 3, 2, 4]  # q88 luminance table
+        alpha = root / "alpha.png"
+        Image.new("RGBA", (32, 32), (5, 15, 30, 80)).save(alpha)
+        strip = contact_strip([alpha, pdir / "30.png"], root / "mixed.jpg")
+        with Image.open(strip) as im:
+            assert strip.suffix == ".png" and im.getpixel((0, 0)) == (5, 15, 30, 80)
+        for opts in (["--lossless"], ["--format", "png"], ["--crop", "0,0,32,32"], ["--fixed-seed"]):
+            args = blender_preview.build_parser().parse_args(["style-preview", "--strip", str(root / "proof.jpg"), *opts])
+            assert blender_preview._review_strip([pdir / "15.png"], args).suffix == ".png"
+        explicit = contact_strip([pdir / "15.png"], root / "explicit.png")
+        with Image.open(explicit) as im:
+            assert im.format == "PNG" and im.getpixel((0, 0)) == (10, 20, 30)
+        blender_preview._update_render_manifest(stills, [15], fake_blend, {**base_s, "image_format": "JPEG"})
+        qa_args = SimpleNamespace(spec=str(spec_p), preview_dir=str(stills), blend=str(fake_blend))
+        qa = blender_qa_brief.run_qa_brief(qa_args)
+        assert qa["passed"] and str(jpg) in qa["brief"]
+        jpg.write_bytes(jpg.read_bytes() + b"tampered")
+        assert not blender_qa_brief.run_qa_brief(qa_args)["passed"]
+
         # 2g. qa-brief MUST fail on missing DESIGN_SPEC.md and missing live blend!
         qa_nospec = blender_qa_brief.run_qa_brief(SimpleNamespace(
             spec=str(root / "NO_SUCH_SPEC.md"), preview_dir=str(pdir), blend=str(fake_blend), frames="15",
