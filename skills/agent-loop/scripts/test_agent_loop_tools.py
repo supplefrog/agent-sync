@@ -1634,6 +1634,12 @@ class CapabilityProbeTests(unittest.TestCase):
         self.assertTrue(out["in_sync"])
         routing_lines = (REFS_DIR / "ROUTING.md").read_text(encoding="utf-8").splitlines()
         self.assertLessEqual(len(routing_lines), 35)
+        domains = [p["domain"] for p in ledger["probes"] if p.get("status", "active") == "active"]
+        self.assertEqual(len(domains), len(set(domains)))
+        web = [line for line in routing_lines if "`web-3d-rendering`" in line]
+        self.assertEqual(len(web), 1)
+        for term in ("WebGPU", "WebGL2", "UV0", "UV2 GI", "planar"):
+            self.assertIn(term, web[0])
         self.assertIn("| Domain | Winner | 1-Line Rule | #1 Trap |", routing_lines)
 
     def test_record_compare_render_and_stale_check_lifecycle(self) -> None:

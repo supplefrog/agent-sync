@@ -331,6 +331,54 @@ class LintAgentSyncTests(unittest.TestCase):
             checks = {(b["check"], b["path"]) for b in rep["blockers"]}
             self.assertIn(("budget", "skills/skill-creator/SKILL.md"), checks)
 
+    def test_expired_probe_warns_but_invalid_ledger_still_blocks(self) -> None:
+        import json
+        import shutil
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            skill = Path("skills/agent-loop")
+            script = skill / "scripts/capability_probe.py"
+            (root / script).parent.mkdir(parents=True)
+            shutil.copyfile(REPO_ROOT / script, root / script)
+            (root / skill / "SKILL.md").write_text(
+                "---\nname: agent-loop\ndescription: Test capability probes.\n---\n", encoding="utf-8"
+            )
+            ledger = skill / "references/capabilities-ledger.json"
+            (root / ledger).parent.mkdir()
+            probe = json.loads((REPO_ROOT / ledger).read_text(encoding="utf-8"))["probes"][0]
+            probe.update(status="active", measured_date="2000-01-01", ttl_days=1)
+            (root / ledger).write_text(json.dumps({"probes": [probe]}), encoding="utf-8")
+            rep = las.lint_repo(root)
+            self.assertTrue(rep["passed"], rep["blockers"])
+            self.assertTrue(any(w["check"] == "ledger-stale" and probe["probe_id"] in w["message"] for w in rep["warnings"]))
+            (root / ledger).write_text('{"probes": [{}]}', encoding="utf-8")
+            self.assertIn("ledger-invalid", {b["check"] for b in las.lint_repo(root)["blockers"]})
+
+    def test_title_model_must_be_visible_to_its_own_provider(self) -> None:
+        import json
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            selection = {"instanceId": "titles", "model": "vendor/retired"}
+            settings = {
+                "textGenerationModelSelection": selection,
+                "providerModelPreferences": {
+                    "titles": {"hiddenModels": ["retired"]},
+                    "other": {"hiddenModels": ["current"]},
+                },
+            }
+            defaults = root / "harness-defaults.json"
+            defaults.write_text(json.dumps({"t3": {"settings": settings}}), encoding="utf-8")
+            blockers = las.lint_repo(root)["blockers"]
+            self.assertEqual([b["check"] for b in blockers], ["model-drift"])
+            self.assertIn("textGenerationModelSelection.model", blockers[0]["message"])
+            selection["model"] = "current"
+            defaults.write_text(json.dumps({"t3": {"settings": settings}}), encoding="utf-8")
+            self.assertTrue(las.lint_repo(root)["passed"])
+
     def test_catches_stale_model_defaults_and_hidden_slug_drift(self) -> None:
         import json
 

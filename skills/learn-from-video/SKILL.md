@@ -1,6 +1,6 @@
 ---
 name: learn-from-video
-description: Turn videos, lectures, or learning collections into complete standalone Markdown/offline lessons, rebuild operational workflows shown in a video, and recover missing audio, visual, or rapid-motion evidence when native playback is unavailable or insufficient. Covers multi-hour recordings and multi-source synthesis. Skip for ordinary chat Q&A on short/medium clips within native playback limits.
+description: "Build offline Markdown lessons from videos, lectures or collections (including long or multi-source), reconstruct workflows, or recover audio, visuals and fast motion beyond native playback. Skip ordinary short/medium clip Q&A within playback limits."
 license: MIT
 compatibility: "Native video, or captions and frames. Local tools use Python, FFmpeg, ffprobe and Pillow."
 metadata:

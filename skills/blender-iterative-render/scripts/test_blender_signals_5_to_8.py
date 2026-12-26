@@ -42,6 +42,17 @@ import web_export
 
 
 class TestSignal5Img2Mesh(unittest.TestCase):
+    def test_img2mesh_help_and_diagnostics_without_site_packages(self):
+        cli = SCRIPTS_DIR / "img2mesh" / "img2mesh.py"
+        result = subprocess.run([sys.executable, "-I", "-S", str(cli), "--help"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--backend", result.stdout)
+        with tempfile.TemporaryDirectory() as td:
+            result = subprocess.run([sys.executable, "-I", "-S", str(cli), "--image", str(cli),
+                                     "--blender", sys.executable, "--out", td], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("python -m pip install gradio_client trimesh Pillow", result.stderr)
+
     def test_module_and_postprocess_script_present(self):
         post = SCRIPTS_DIR / "img2mesh" / "blender_postprocess.py"
         self.assertTrue(post.is_file())

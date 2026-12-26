@@ -1,6 +1,6 @@
 ---
 name: chrome-devtools
-description: Drive the user's already-open local Chrome (signed-in tabs, extensions, chrome:// pages, DevTools network/console/CSS/performance) directly from any agent via the zero-overhead chrome-devtools CLI. Prefer T3 Preview (preview_*) for ordinary web browsing and dev servers when signed-in local Chrome isn't needed.
+description: "Drive open local Chrome via chrome-devtools CLI for signed-in tabs, extensions, chrome:// and network, console, CSS or perf inspection. Prefer T3 Preview for ordinary browsing and dev servers."
 ---
 
 # Chrome DevTools CLI (Local Chrome)

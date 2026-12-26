@@ -1,11 +1,6 @@
 ---
 name: agent-loop
-description: >-
-  Use for any consequential or multi-round 3D, UI, audio, visual, architecture,
-  or research build requiring blind verification and convergence: outcome-first
-  delegation, fast inner-loop checks, anti-overfit gates, fresh-context xhigh
-  blind critics (max 3–4 rounds, escalating to council on deadlocks), and
-  self-improving tooling.
+description: "Blind verification and iteration for consequential or multi-round 3D, UI, audio, visual, architecture or research builds. Delegate, test against overfit, improve tools and escalate deadlocks to council."
 ---
 
 # Autonomous Quality Loop (Cheap Persistence)

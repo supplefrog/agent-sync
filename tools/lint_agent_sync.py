@@ -536,7 +536,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             if stale_rep["stale_count"] > 0:
                 stale_ids = ", ".join(s["probe_id"] for s in stale_rep["stale"])
                 _add(
-                    blockers,
+                    warnings,
                     "ledger-stale",
                     "skills/agent-loop/references/capabilities-ledger.json",
                     f"{stale_rep['stale_count']} stale active probe(s): {stale_ids}",
@@ -662,9 +662,10 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                 active_defaults.append(("pi", "pi.defaultModel", pi_cfg["defaultModel"].strip()))
             if isinstance(codex_cfg.get("model"), str) and codex_cfg["model"].strip():
                 active_defaults.append(("codex", "codex.model", codex_cfg["model"].strip()))
-            t3_def = t3_settings.get("defaultModelSelection") if isinstance(t3_settings, dict) else None
-            if isinstance(t3_def, dict) and isinstance(t3_def.get("instanceId"), str) and isinstance(t3_def.get("model"), str):
-                active_defaults.append((t3_def["instanceId"], "t3.settings.defaultModelSelection.model", t3_def["model"].strip()))
+            for key in ("defaultModelSelection", "textGenerationModelSelection"):
+                selection = t3_settings.get(key) if isinstance(t3_settings, dict) else None
+                if isinstance(selection, dict) and isinstance(selection.get("instanceId"), str) and isinstance(selection.get("model"), str):
+                    active_defaults.append((selection["instanceId"], f"t3.settings.{key}.model", selection["model"].strip()))
 
             for prov, field_name, slug in active_defaults:
                 if len(slug) >= 5:

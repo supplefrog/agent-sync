@@ -1,6 +1,6 @@
 ---
 name: github-follow-up
-description: "Use for GitHub issue or feature-request drafts, filing, edits, and comments, and for targeted or multi-thread follow-up on issues and your own pull requests (reconstructing live state, triaging review feedback or CI failures, and drafting public replies). Do not trigger for unrelated GitHub links during coding/research, ordinary local git commits, or reading a repo/PR solely as reference."
+description: "Draft, file, edit or comment on GitHub issues/requests; follow up on issues or own PRs across threads, checking live state, reviews, CI and public replies. Skip incidental links, local commits and reference-only repo/PR reads."
 license: MIT
 ---
 

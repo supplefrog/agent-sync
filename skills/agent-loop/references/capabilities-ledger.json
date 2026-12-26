@@ -5,7 +5,7 @@
   "probes": [
     {
       "probe_id": "probe_2026_12_3d_multiview_pbr_synth",
-      "title": "3D Multi-View & Gritty PBR Synthesis: GPT Images 2.5 vs Nano Banana 3",
+      "title": "Multi-view PBR benchmark: ChatGPT Images 2.5 vs Nano Banana 3 (current route: 2.6)",
       "domain": "3d-asset-synthesis",
       "measured_date": "2026-12-18",
       "ttl_days": 90,
@@ -13,7 +13,7 @@
       "environment": "Bay 04 lookdev benchmark (2026-12-18); signed-in ChatGPT Images (GPT Images 2.5) via T3 side browser vs Antigravity image-generator (Nano Banana 3), converted to 5-map PBR stacks via blender_img2pbr.py and integrated into lever7_master.blend.",
       "question": "Which image synthesis model produces superior 3D multi-view consistency and weathered, orthographic PBR texture plates for photoreal industrial lookdev?",
       "winner": "gpt_images_2_5",
-      "routing_rule": "Use ChatGPT Images 2.6 in the signed-in T3 side browser for multi-view references and PBR plates. Use Nano Banana 3 only with user approval or when ChatGPT is unavailable or gated.",
+      "routing_rule": "Current default: ChatGPT Images 2.6 in the signed-in T3 side browser for multi-view references and PBR plates. Use Nano Banana 3 only with user approval or when ChatGPT is unavailable or gated.",
       "comparison_summary": "GPT Images 2.5 delivered higher-resolution seamless 2K weathered plates (3.5-4.1 MB tiles; 20 full-res PBR maps across drum, brick, crane, asphalt) and drove final_v7 to a +0.5 blind Opus sweep over final_v6 (floor_hf_detail_ratio 0.6961 -> 0.8297, global hf_detail_ratio 0.8763 -> 0.9204, 0 blockers).",
       "tags": [
         "3d",
@@ -24,7 +24,7 @@
       "arms": [
         {
           "arm_id": "gpt_images_2_5",
-          "label": "ChatGPT Images / GPT Images 2.5",
+          "label": "ChatGPT Images (2.5 measured)",
           "role": "winner",
           "metrics": {
             "pbr_maps_shipped": 20,
@@ -211,7 +211,7 @@
       "domain": "web-3d-rendering",
       "measured_date": "2026-12-18",
       "ttl_days": 90,
-      "status": "active",
+      "status": "archived",
       "environment": "Chrome live WebGL2 / Three.js at 1280x720 on Bay 04 (lever6_master.blend), RTX 3060 6 GB GPU, captured via CDP headless/live probes.",
       "question": "What WebGL2 export architecture preserves photoreal Cycles lookdev at high frame rates in the browser?",
       "winner": "webgl2_v3_tiling_uv0_uv2_gi_planar",
@@ -272,16 +272,16 @@
     },
     {
       "probe_id": "probe_2026_12_color_grade_restraint",
-      "title": "Color / Grade Restraint: Neutral --no-warm-shift + GPT-2.5 PBR (final_v7) vs Global Shadow B/R Warm Split (final_v6)",
+      "title": "Color / Grade Restraint: Neutral PBR vs Global Shadow B/R Warm Split",
       "domain": "color-grading-optics",
       "measured_date": "2026-12-18",
       "ttl_days": 90,
       "status": "active",
       "environment": "Blender 5.3 linear Rec.709 / AgX Medium High Contrast 35mm optical finishing (1920x1080), audited by fresh-context blind Claude Opus 5.5 (xhigh) on anonymized K/L pairs.",
       "question": "Does fixing materials in-scene with neutral optical finishing outperform global shadow B/R color-split grading?",
-      "winner": "final_v7_neutral_restraint",
+      "winner": "neutral_restraint",
       "routing_rule": "Fix material albedos and scene lighting ratio first, then finish with neutral --no-warm-shift tone/optics (calibration.split = 0); never mask pale or mismatched assets with global shadow warm-split band-aids.",
-      "comparison_summary": "final_v7 won the blind Opus v6 sweep by +0.5 on both Cycles and EEVEE with 0 blockers, cutting mean_delta_e (21.735 -> 20.792), p90_delta_e (43.866 -> 41.627), and chroma error (11.015 -> 9.832) while keeping 0 clipped white and 0 crushed black pixels.",
+      "comparison_summary": "Neutral finishing won the blind comparison by +0.5 on both Cycles and EEVEE with 0 blockers, cutting mean_delta_e (21.735 -> 20.792), p90_delta_e (43.866 -> 41.627), and chroma error (11.015 -> 9.832) while keeping 0 clipped white and 0 crushed black pixels.",
       "tags": [
         "color-grading",
         "optics",
@@ -290,8 +290,8 @@
       ],
       "arms": [
         {
-          "arm_id": "final_v7_neutral_restraint",
-          "label": "final_v7 Neutral --no-warm-shift + GPT-2.5 PBR",
+          "arm_id": "neutral_restraint",
+          "label": "Neutral PBR with --no-warm-shift",
           "role": "winner",
           "metrics": {
             "blind_opus_delta": 0.5,
@@ -310,15 +310,11 @@
           "failure_boundaries": [
             "Neutral finishing exposes under-detailed or mis-colored textures directly; requires real scene-level albedo/roughness calibration upfront."
           ],
-          "artifacts": [
-            "slice-lab/step-lab/final_v7/final_v7_cycles.png",
-            "slice-lab/step-lab/final_v7/final_v7_optics_metrics.json",
-            "slice-lab/step-lab/final_v7/diff_report_final_v7.json"
-          ]
+          "artifacts": []
         },
         {
-          "arm_id": "final_v6_global_warm_split",
-          "label": "final_v6 Global Shadow B/R Warm Split",
+          "arm_id": "global_warm_split",
+          "label": "Global Shadow B/R Warm Split",
           "role": "baseline",
           "metrics": {
             "blind_opus_delta": -0.5,
@@ -336,11 +332,7 @@
           "failure_boundaries": [
             "Global shadow tinting contaminates neutral overcast asphalt, sky reflections, and galvanized steel simultaneously, degrading perceived photorealism."
           ],
-          "artifacts": [
-            "slice-lab/step-lab/final_v6/final_v6_cycles.png",
-            "slice-lab/step-lab/final_v6/final_v6_optics_metrics.json",
-            "slice-lab/step-lab/final_v6/diff_report_final_v6.json"
-          ]
+          "artifacts": []
         }
       ]
     },
@@ -620,7 +612,7 @@
       "environment": "Windows Chrome headless/CDP (--enable-unsafe-webgpu), NVIDIA RTX 3060 6 GB (AMPERE), Three.js 0.187.0 WebGPURenderer + TSL vs WebGLRenderer on Bay 04 (3.40M tris, 32 UV2 GI lightmaps).",
       "question": "Does Three.js 0.187.0 WebGPURenderer + TSL (SSR, GTAO, Bloom, GPU particles) beat WebGL2 in startup speed, visual scope, and frame rate on a desktop RTX GPU?",
       "winner": "webgpu_tsl_v4",
-      "routing_rule": "Target Three.js WebGPURenderer + TSL (with automatic WebGL2 fallback) when full-scene SSR, GTAO, GPU particles, and fast WGSL cold-start matter; keep WebGL2 planar reflection viewer when maximum universal browser compatibility is required.",
+      "routing_rule": "Use WebGPU + TSL for SSR, GTAO and particles, falling back to WebGL2 tiling UV0 PBR + UV2 GI + planar HDR. Prefer WebGL2 for broad compatibility and WebGPU for fast WGSL startup.",
       "comparison_summary": "Native Chrome WebGPU hit 111-118 FPS uncontended (matching/beating WebGL2 Alt 104 FPS) while adding full-scene TSL SSR (7.67/255 puddle delta), edge-preserving GTAO, pinpoint bloom (sky-masked), 720-particle GPU atmosphere, 3D HRTF procedural Web Audio, and 3.4x faster cold load (18s vs 62s) with 0 console errors.",
       "tags": [
         "webgpu",
@@ -669,7 +661,7 @@
             "draw_calls": 196,
             "console_errors": 0
           },
-          "summary": "Rock-solid universal fallback with crisp planar ground reflections, but slower shader startup and single-plane reflection limit.",
+          "summary": "Use tiling 2K UV0 PBR with 8x anisotropy, baked Cycles GI on non-overlapping UV2 and half-resolution HDR planar reflections. Preserve alpha cutouts and avoid low-density unique Smart-UV bakes on large surfaces.",
           "failure_boundaries": [
             "Planar reflection only mirrors a single flat floor plane (misses vertical wet walls/barrels/shutter slats) and lacks native GPU compute."
           ],

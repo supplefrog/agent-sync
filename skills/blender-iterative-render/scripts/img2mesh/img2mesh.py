@@ -8,6 +8,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import shutil
@@ -18,9 +19,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-import trimesh
-from gradio_client import Client, handle_file
-from PIL import Image, ImageDraw, ImageFont
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import blender_review_image as review_image
+
+INSTALL_HINT = "Install img2mesh dependencies: python -m pip install gradio_client trimesh Pillow"
 
 DEFAULT_BLENDER = Path(r"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe")
 POSTPROCESS_SCRIPT = Path(__file__).with_name("blender_postprocess.py")
@@ -35,9 +38,20 @@ class BackendSpec:
     runner: Callable[[Path, dict[str, Any]], tuple[Path, dict[str, Any]]]
 
 
-def _make_client(space_id: str) -> Client:
+def _dependency(name: str):
+    try:
+        return importlib.import_module(name)
+    except ImportError as exc:
+        raise ImportError(f"{exc}. {INSTALL_HINT}") from exc
+
+
+def handle_file(path: str):
+    return _dependency("gradio_client").handle_file(path)
+
+
+def _make_client(space_id: str):
     token = os.environ.get("HF_TOKEN") or None
-    return Client(space_id, token=token, verbose=False)
+    return _dependency("gradio_client").Client(space_id, token=token, verbose=False)
 
 
 def _extract_filepath(val: Any) -> Path | None:
@@ -242,6 +256,8 @@ def _run_sf3d(image_path: Path, cfg: dict[str, Any]) -> tuple[Path, dict[str, An
 
 
 def _run_instantmesh(image_path: Path, cfg: dict[str, Any]) -> tuple[Path, dict[str, Any]]:
+    from PIL import Image
+
     client = _make_client("TencentARC/InstantMesh")
     # Skip rembg only if input already has a real non-opaque alpha channel
     has_alpha = False
@@ -360,6 +376,7 @@ DEFAULT_AUTO_ORDER = [
 
 
 def inspect_glb_trimesh(glb_path: Path) -> dict[str, Any]:
+    trimesh = _dependency("trimesh")
     scene_or_mesh = trimesh.load(str(glb_path), force="scene")
     geoms = list(scene_or_mesh.geometry.values()) if isinstance(scene_or_mesh, trimesh.Scene) else [scene_or_mesh]
     total_verts = 0
@@ -414,10 +431,16 @@ def stitch_turntable_grid(
     out_png: Path,
     title_footer: str,
 ) -> Path:
+    from PIL import Image, ImageDraw, ImageFont
+
     views = turntable_info["views"]
-    imgs = [Image.open(v["file"]).convert("RGB") for v in views]
+    imgs = []
+    for view in views:
+        with Image.open(view["file"]) as source:
+            imgs.append(source.convert("RGBA" if source.has_transparency_data else "RGB"))
     tw, th = imgs[0].size
-    grid = Image.new("RGB", (tw * 2, th * 2), (20, 22, 24))
+    mode = "RGBA" if any(im.mode == "RGBA" for im in imgs) else "RGB"
+    grid = Image.new(mode, (tw * 2, th * 2), (20, 22, 24))
     positions = [(0, 0), (tw, 0), (0, th), (tw, th)]
 
     try:
@@ -440,8 +463,7 @@ def stitch_turntable_grid(
     draw.text((10, th * 2 - 20), title_footer, fill=(215, 224, 236, 255), font=font_sm)
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    grid.save(out_png)
-    return out_png
+    return review_image.save_review(grid, out_png)
 
 
 def run_blender_postprocess(
@@ -551,6 +573,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=str(DEFAULT_BLENDER),
         help=f"Path to Blender 5.3 executable (default: {DEFAULT_BLENDER})",
     )
+    review_image.add_flags(p)
     return p.parse_args(argv)
 
 
@@ -564,6 +587,14 @@ def main(argv: list[str] | None = None) -> int:
     blender_exe = Path(args.blender).resolve()
     if not blender_exe.is_file():
         print(f"ERROR: Blender executable not found: {blender_exe}", file=sys.stderr)
+        return 2
+
+    # Fail before uploading an image or spending remote inference time.
+    try:
+        for name in ("gradio_client", "trimesh", "PIL"):
+            _dependency(name)
+    except ImportError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
     out_dir = Path(args.out).resolve()
@@ -666,7 +697,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         turntable_png = stitch_turntable_grid(
             audit["turntable"],
-            out_dir / f"{stem}_turntable.png",
+            review_image.review_path(out_dir / f"{stem}_turntable.jpg", exact=review_image.lossless(args)),
             footer,
         )
         if turntable_tmp and turntable_tmp.exists():
@@ -689,7 +720,8 @@ def main(argv: list[str] | None = None) -> int:
             "glb": str(glb_out),
             "blend": str(blend_out),
             "audit_json": str(audit_out),
-            "turntable_png": str(turntable_png) if turntable_png else None,
+            "turntable": str(turntable_png) if turntable_png else None,
+            "turntable_png": str(turntable_png) if turntable_png and turntable_png.suffix == ".png" else None,
         },
         "trimesh_raw": trimesh_raw,
         "trimesh_normalized": trimesh_norm,

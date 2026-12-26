@@ -102,7 +102,7 @@ Never judge 3D work from a single downscaled hero beauty shot:
 - **Off-Axis Unseen Camera (`alt.png`):** Inspect an elevated or oblique secondary camera to catch single-viewpoint facade cheating, floating/interpenetrating props, missing backfaces, and broken horizon/skyline parallax.
 - **Radiometric & Grade Restraint:** Verify zero unintended highlight clipping or black crush, weather-matched shadow softness and shadow color temperature (`B/R` vs reference), natural HDRI/physical sky glow (no pasted clipped white sun discs), neutral optical finishing, and continuous grainy damp surfaces (no cartoon mercury puddle blobs or procedural Swiss-cheese paint cutouts).
 - **Reference Faithfulness (Zero Unrequested Text):** Mark any legible text, stencils, warning headers, serial numbers, or logos on objects that are **absent from the reference plate and unrequested in the brief** as a **Blocking** issue.
-- **Motion / Video Stability (when animated):** Inspect multi-frame contact strips (`motion_strip.png`) and temporal metrics (`mean_compensated_mad`, consecutive highpass correlation, cable/rig endpoint anchor slip `== 0.0 mm`) to catch denoiser boil, shadow-pool popping, or detaching constraints.
+- **Motion / Video Stability (when animated):** Inspect multi-frame contact strips (e.g. `motion_strip.jpg`) and temporal metrics (`mean_compensated_mad`, consecutive highpass correlation, cable/rig endpoint anchor slip `== 0.0 mm`) to catch denoiser boil, shadow-pool popping, or detaching constraints.
 
 ### D. Research & Empirical Technical Claims
 Never trust model memory on fast-moving specs, versions, APIs, or benchmarks:

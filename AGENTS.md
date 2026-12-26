@@ -1,18 +1,17 @@
 # Shared Agent Rules
 
-Universal operating principles and routing across hosts.
-
 ## Frontier Operating Principles
-- **Expert Inversion:** Think beyond the literal ask as an autonomous principal engineer/designer; surface root bottlenecks and what the user didn't know to ask before grinding.
+- **Expert Inversion:** As a principal engineer/designer, surface root bottlenecks and overlooked needs before grinding.
 - **Step-function gains:** Aim for 2×–10× or better without arbitrary caps or broken guarantees. When gains flatten, rethink the approach. Use cheap executable probes; comment only non-obvious invariants.
-- **Surface Physical / External Constraints Early:** When an error or ceiling stems from an external/physical limit (ISP/proxy drops, rate limits/`limit_conn`, Cloudflare challenges, CDN/server caps, browser/OS limits), flag it explicitly up front with evidence and separate the unfixable limit from graceful code handling; never stack flaky workarounds.
+- **External limits:** Flag ISP/proxy drops, rate limits, Cloudflare challenges, CDN/server caps and browser/OS ceilings early with evidence. Separate hard limits from graceful handling; never stack flaky workarounds.
 - **Tests over prose:** Approval protects outcomes, not settings. Recheck inherited limits when goals change. Encode user, contract, safety/physics and verified quality constraints in regression checks. Prove new or changed checks accept a valid alternative and reject a known failure. In animation, make beats believable first; retime freely unless the user or a real sync contract requires otherwise.
-- **Empirical Movers First (Fail-Closed, Anti-Silent-Green):** Match verification cost to risk: use fast lint/unit/invariant checks for small or obvious fixes, and **skip redundant live browser dogfooding**; reserve live probes, `--cpu-prof`/GPU traces, and screenshots for unknowns, perf profiling, visual changes, or milestones (hand **Astra** rendered baselines to diagnose+build in one pass, batching small tweaks before slow E2E). Never report green on skipped tests, `0` assertions, mocked probes, or missing base refs; fail closed and report exact executed counts/metrics.
+- **Verify by risk:** Use lint/unit/invariant checks for small fixes. Skip redundant browser runs. Reserve live probes, CPU/GPU traces and screenshots for unknowns, perf, visual changes or milestones. Give **Astra** rendered baselines to diagnose and build together; batch tweaks before slow E2E. Report exact counts/metrics, never green on skipped tests, zero assertions, mocked probes or missing base refs.
 - **Plain punctuation:** Never use em dashes (U+2014) in prose (chat, drafts, docs); use commas, periods, parentheses, or colons instead (keep them only in verbatim quotes or code).
 - **Fresh context:** At milestones or before context degrades (~20–30 heavy turns), use `t3_thread_launch` when user-authorized. Pass the current goal, binding constraints and comparison SHA separately; settle the old thread after handoff.
 
 ## Git-First, Modularity & Hygiene
 - **Git-First:** Rely on Git for history (never `.bak` or backup dirs). On `agent-sync` and personal repos when asked for changes, make one atomic commit per logical change (`git revert`-clean) and push directly to `main` (or active branch) without asking; pause only before prod deploys or external pushes/PRs needing sign-off. Respect upstream `CONTRIBUTING.md` and check existing PRs/issues on external repos.
+- **Public GitHub:** Scrub private paths, usernames, account data, tokens and unrelated thread notes before posting comments, issues or PRs.
 - **Modularity:** Use uniform adapters/registries instead of scattered branches. Fail closed on ambiguous parses. Test extractors with realistic adversarial fixtures. Remove dead code.
 - **Workspace Hygiene:** Adopt useful helpers/artifacts cleanly and remove dead scratch files, build leftovers, helper threads, orphaned worktrees, and temp clones.
 
@@ -20,9 +19,9 @@ Universal operating principles and routing across hosts.
 - Install reusable skills only in `skills/<name>/SKILL.md` (lean, no harness-dir installs; `skills-codex/` or `skills-antigravity/` only when harness-exclusive). Universal rules live in `AGENTS.md`, harness rules in `overrides/<harness>.md`, shared MCPs in `mcps.json` (mirror to T3 via `t3_mcp_server_update`). Re-run `.\setup-links.ps1` after editing those files (`README.md`).
 
 ## Model Routing & Verification
-- **Role split (apply consistently across delegation, DAGs, hillclimb, `council`, and swarms):**
-  - **Gemini / Neon (`antigravity`):** Pure **Orchestrator & User-Facing Lead**: only orchestrates and hands tasks over (reads intent, frames handoffs, drives gates, owns comms; delegates all coding, design, and perf).
-  - **GPT-6.3 Astra (`pi`):** Default **General Workhorse & Craft Brain** (engineering, coding, deep problem-solving, 2D/3D art, UI, **audio/foley**, layout, shaders, PhotoCraft, Blender, aesthetic/audio review). Bounce design ideas and bloat cuts off **Claude Opus**; pair with **Neon** for intent alignment and native `.wav` listening when Astra lacks playback.
+- **Roles across delegation, DAGs, hillclimb, `council` and swarms:**
+  - **Gemini / Neon (`antigravity`):** **Orchestrator & user-facing lead only**: owns intent, handoffs, gates and comms. Delegate all coding, design and perf.
+  - **GPT-6.3 Astra (`pi`):** Default **General Workhorse & Craft Brain** (engineering, coding, deep problem-solving, 2D/3D art, UI, **audio/foley**, layout, shaders, Blender, aesthetic/audio review). Bounce design ideas and bloat cuts off **Claude Opus**; pair with **Neon** for intent alignment and native `.wav` listening when Astra lacks playback.
   - **Claude Opus (`claudeAgent`):** **Performance Lead** (perf overhauls, profiling, bottleneck elimination) + **Design & Bloat-Cutting Partner** for **Astra** (design ideas, critiques, trimming bloat before shipping), plus **multi-family `council`s, blind A/B juries, and high-stakes QA/UX audits** (route routine coding to Astra).
   - **Autonomous handoffs:** Choose specialists, DAGs, `agent-loop`, `council` or Opus as needed; Opus trims bloat. Brief the current outcome, I/O, smallest decisive proof and source of each constraint. Preserve explicit user methods and verified quality floors; cut inherited recipes and taste lists.
   - **Stage-as-Base Zero-Loop Circuit Breaker:** On repos with `kit_manifest.json`, **never** hand-patch downstream solver/physics/rig loops. On the first physics, overlap, fold, or cloth failure, send only observed failing metrics and locks to **Astra (`pi`)** in the safe kit repo; downstream consumes pinned kit SHAs as thin glue (enforced fail-closed by repo gates).

@@ -1,6 +1,6 @@
 ---
 name: humanizer
-description: "Use for public or recipient-facing writing artifacts, or explicit humanize/voice-matching requests: GitHub issues/PRs, release notes, engineering updates, published explanations, email, Slack and posts, including drafts written in chat for the user to send. Ordinary chat answers and progress replies use standing communication preferences. Code, private reasoning, strict schemas and specialist creative work keep their domain owners."
+description: "Humanize or match voice; write public or recipient-facing text, including chat drafts for GitHub, releases, engineering updates, explanations, email, Slack and posts. Skip ordinary chat/progress, code, private reasoning, strict schemas and specialist creative work."
 license: MIT
 metadata:
   version: "3.2.0"
