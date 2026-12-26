@@ -22,10 +22,19 @@
 - **Lead / lead_dense:** Own intent, coordination, gates and user communication. Delegate implementation, design and performance work. Use lead_dense for complex coordination.
 - **Builder:** Default for engineering, debugging, UI, 2D/3D craft, Blender, shaders, audio and foley. Pair with lead for intent or native WAV listening if needed. Reserve builder_codex for Codex-only runtimes (`cua_repl`, `codex-workspace`, `leanrea`) or hard-edit fallback.
 - **Partner:** Leads performance work, profiling and bottleneck removal. Consult on design and bloat cuts. **Critic:** Independent signoff, blind comparisons and high-stakes QA.
-- **Handoffs:** Resolve Live models via `orchestrator_capabilities`. Use `high` by default, `xhigh` for blind review, architecture or hard debugging. Brief outcome, I/O, smallest decisive proof and source of each constraint. Preserve explicit methods and verified quality floors, not inherited recipes.
+- **Handoffs:** Resolve Live models via `orchestrator_capabilities`. Brief outcome, I/O, smallest decisive proof and source of each constraint. Preserve explicit methods and verified quality floors, not inherited recipes.
 - **Stage-as-Base:** With `kit_manifest.json`, never patch downstream solver, physics or rig loops. On the first physics, overlap, fold or cloth failure send only failing metrics and locks to the builder in the safe kit repo. Downstream consumes pinned kit SHAs as thin glue.
 - **Before push/merge:** Builders test, never self-approve. For high risk (destructive, security/CSP, storage, concurrency, large merges), creative milestones or requested reviews, verify fresh blind `xhigh` signoff by a capable non-author on the deliverable. Editors become authors. Re-review material changes, not unrelated edits. Challenge assumptions; require evidence, ignore nits. Routine fixes need tests only.
 - **Images & texture sheets:** Use the **images** route in the signed-in T3 side browser (`preview_*`) for raster images, animated GIFs, 3D-consistent multi-view refs, and scene-matched orthographic PBR texture plates.
+
+## Adaptive Effort
+- Match the live provider option: `pi: thinking`, `claudeAgent: effort`, `antigravity: thought_level`, `codex: reasoningEffort`. Omit when absent (e.g. lead_dense). Never request `max` or `ultra`.
+- **low:** One obvious step: lookup, rename, extraction, title or Git chore.
+- **medium:** Bounded change with a clear spec and a test that catches misses.
+- **high:** Interacting parts, multi-file work, unclear cause or craft the user sees and keeps.
+- **xhigh:** Blind review, council, architecture, hard debugging or costly-to-undo, high-risk decisions.
+- **persistent:** Codex only, for hours of deep work toward a checkable finish. Never for signoff.
+- Break ties upward for output the user sees and keeps, downward when a reliable test catches misses. After a reasoning miss step up one tier; after a bad brief fix the brief.
 
 ## Interactive Visual Controls
 - **Show, Don't Tell (Visual-First):** Pretend the user can't read: render UI/art/layout variants, visual tradeoffs, and compact task-fit controls **inline first** (`html_preview` + `html_render`) in unified multi-option sheets/mockups instead of prose (external HTML viewer only when full-screen expansion is needed and unavailable inline); keep text to a crisp label or choice prompt.
