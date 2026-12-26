@@ -86,12 +86,11 @@ class LintAgentSyncTests(unittest.TestCase):
             self.assertIn("junk-file", kinds)
             self.assertIn("py-syntax", kinds)
 
-    def test_example_json_leaks_block_but_historical_ledger_does_not(self) -> None:
+    def test_example_json_leaks_block(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _make_clean_repo(root)
             refs = root / "skills" / "demo-skill" / "references"
-            (refs / "capabilities-ledger.json").write_text('{"probe": "bay04"}', encoding="utf-8")
             example = refs / "gate-contract.example.json"
             example.write_text('{"name": "preview-export"}', encoding="utf-8")
             self.assertTrue(las.lint_repo(root)["passed"])
@@ -331,30 +330,23 @@ class LintAgentSyncTests(unittest.TestCase):
             checks = {(b["check"], b["path"]) for b in rep["blockers"]}
             self.assertIn(("budget", "skills/skill-creator/SKILL.md"), checks)
 
-    def test_expired_probe_warns_but_invalid_ledger_still_blocks(self) -> None:
-        import json
-        import shutil
-
+    def test_meta_cap_includes_scripts_and_role_protocol(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _make_clean_repo(root)
-            skill = Path("skills/agent-loop")
-            script = skill / "scripts/capability_probe.py"
-            (root / script).parent.mkdir(parents=True)
-            shutil.copyfile(REPO_ROOT / script, root / script)
-            (root / skill / "SKILL.md").write_text(
-                "---\nname: agent-loop\ndescription: Test capability probes.\n---\n", encoding="utf-8"
-            )
-            ledger = skill / "references/capabilities-ledger.json"
-            (root / ledger).parent.mkdir()
-            probe = json.loads((REPO_ROOT / ledger).read_text(encoding="utf-8"))["probes"][0]
-            probe.update(status="active", measured_date="2000-01-01", ttl_days=1)
-            (root / ledger).write_text(json.dumps({"probes": [probe]}), encoding="utf-8")
-            rep = las.lint_repo(root)
-            self.assertTrue(rep["passed"], rep["blockers"])
-            self.assertTrue(any(w["check"] == "ledger-stale" and probe["probe_id"] in w["message"] for w in rep["warnings"]))
-            (root / ledger).write_text('{"probes": [{}]}', encoding="utf-8")
-            self.assertIn("ledger-invalid", {b["check"] for b in las.lint_repo(root)["blockers"]})
+            for name in ("agent-loop", "skill-creator", "council", "invert"):
+                skill = root / "skills" / name
+                skill.mkdir()
+                (skill / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Test\n---\n")
+                (skill / "tool.js").write_bytes(b" " * 7000)
+                for legal in ("LICENSE.txt", "NOTICE.md"):
+                    (skill / legal).write_bytes(b" " * 5000)
+            protocol = root / "evals/roles.md"
+            protocol.parent.mkdir()
+            protocol.write_bytes(b"x" * (30_000 - las.lint_repo(root)["stats"]["meta_bytes"]))
+            self.assertEqual(las.lint_repo(root)["blockers"], [])
+            protocol.write_bytes(protocol.read_bytes() + b"x")
+            self.assertEqual([b["check"] for b in las.lint_repo(root)["blockers"]], ["meta-budget"])
 
     def test_title_model_must_be_visible_to_its_own_provider(self) -> None:
         import json
@@ -547,23 +539,6 @@ class LintAgentSyncTests(unittest.TestCase):
                     [(b["check"], b["path"]) for b in rep["blockers"]],
                     [("code-fence", f"skills/demo-skill/references/guide.md:{line}")],
                 )
-
-    def test_em_dash_guard_skips_only_generated_docs(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            self._make_em_dash_repo(root)
-            # Same filename outside agent-loop/references is authored, so it stays guarded
-            for rel in (
-                "skills/agent-loop/references/ROUTING.md",
-                "skills/demo-skill/references/ROUTING.md",
-            ):
-                (root / rel).parent.mkdir(parents=True, exist_ok=True)
-                (root / rel).write_text("Generated \u2014 text\n", encoding="utf-8")
-            (root / "skills/agent-loop/SKILL.md").write_text(
-                "---\nname: agent-loop\ndescription: Demo loop skill.\n---\n\nSee ROUTING.md.\n", encoding="utf-8"
-            )
-            found = [b["path"] for b in las.lint_repo(root)["blockers"] if b["check"] == "em-dash"]
-            self.assertEqual(found, ["skills/demo-skill/references/ROUTING.md:1"])
 
     def test_accepts_plain_punctuation_and_em_dash_inside_code(self) -> None:
         valid = (

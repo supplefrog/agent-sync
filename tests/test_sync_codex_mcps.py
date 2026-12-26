@@ -38,12 +38,12 @@ CODEX_HOME = 'C:\\Users\\E\\.codex'
 command = "python.exe"
 args = ["-B", "tools/codex_workspace_mcp.py"]
 
-[mcp_servers.crawl4ai]
+[mcp_servers.legacy_mcp]
 command = "pwsh"
 args = ["-NoLogo"]
 enabled_tools = ["scrape"]
 
-[mcp_servers.crawl4ai.env]
+[mcp_servers.legacy_mcp.env]
 EXTRA = "1"
 """
 
@@ -57,7 +57,7 @@ MANIFEST = {
             "bearer_token_env_var": "PARALLEL_API_KEY",
         },
     },
-    "remove_from_codex": ["tavily", "crawl4ai"],
+    "remove_from_codex": ["tavily", "legacy_mcp"],
 }
 
 
@@ -73,12 +73,12 @@ class SyncCodexMcpsTests(unittest.TestCase):
         updated, changes = apply_manifest(SAMPLE_CONFIG, MANIFEST)
         self.assertEqual(changes["added"], ["exa"])
         self.assertEqual(changes["updated"], ["parallel"])
-        self.assertEqual(changes["removed"], ["tavily", "crawl4ai"])
+        self.assertEqual(changes["removed"], ["tavily", "legacy_mcp"])
 
         parsed = tomllib.loads(updated)
         servers = parsed["mcp_servers"]
         self.assertNotIn("tavily", servers)
-        self.assertNotIn("crawl4ai", servers)
+        self.assertNotIn("legacy_mcp", servers)
         self.assertEqual(
             servers["exa"],
             {"url": "https://mcp.exa.ai/mcp?tools=web_search_exa,web_fetch_exa,get_code_context_exa"},

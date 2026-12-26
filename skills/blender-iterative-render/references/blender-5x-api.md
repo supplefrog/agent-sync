@@ -17,6 +17,8 @@ Verified against Blender 5.3.0 (November 2026 release) and official Blender 5.x 
 - **Fast image pixel reads:** Always use `buf = np.empty(w * h * 4, dtype=np.float32); img.pixels.foreach_get(buf)`, never `np.array(img.pixels[:])`, which allocates millions of Python floats.
 - **EEVEE engine identifier:** `"BLENDER_EEVEE"` on Blender 5.x (`"BLENDER_EEVEE_NEXT"` was 4.x).
 
+On a 6 GB GPU, start animated shots and lookdev with Vulkan EEVEE Next, raytracing and 32-48 spp. Bound shadow memory with `shadow_pool_size='512'` (MiB) and `shadow_resolution_scale=0.4`; check for shadow-buffer warnings and lost contact detail. Use Cycles OIDN at 64+ spp for hero stills and GI lightmaps. If animation requires Cycles, check consecutive frames for boil before batching. Never ship 16-spp Cycles OptiX video: a clean single frame can swim in motion.
+
 ## 2. Cycles 5.3 GPU Stability (6–8 GB VRAM, Zero CUDA 700 Crashes)
 - On shape-keyed meshes or shadowless/single-sided surfaces, prefer `--device cuda` with:
   - `scene.cycles.debug_bvh_type = "STATIC_BVH"`

@@ -1,28 +1,12 @@
 ---
 name: agent-loop
-description: "Blind verification and iteration for consequential or multi-round 3D, UI, audio, visual, architecture or research builds. Delegate, test against overfit, improve tools and escalate deadlocks to council."
+description: Blind verification and iteration for consequential or multi-round 3D, UI, audio, architecture or research builds. Skip routine fixes.
 ---
 
-# Autonomous Quality Loop (Cheap Persistence)
+# Quality loop
 
-Use when fidelity, architecture, or realism actually matters; skip for simple one-step edits. Respect `AGENTS.md`'s role split: let routed specialists own execution, design ideation, performance audits, bloat cuts, and self-tooling while the orchestrator guards user intent, hands tasks over cleanly, and enforces bounded rounds.
-
-## 1. Outcome-First Delegation & Fast Inner Loops
-- **[Test the brief](references/delegation-brief.md):** Give specialists the current goal, inputs/output and observable bar, plus sourced constraints, not a recipe. Recheck constraints when scope changes. Could a better solution fail an inherited test? Could the rejected result still pass? Test both cases before trusting the gate.
-- **Keep physics and reference in their lanes:** Concept plates own mood, composition, lighting ratio, and palette; engineering/physics own scale, load paths, and tolerances.
-- **Self-tooling charter:** Authorize builders to write small reusable helpers (2D map previewers, shader DSLs, asset/DOM probes) whenever an operation repeats or renders slowly. Iterate on cheap sensors first (2D previews, ROI crops, low-spp / unit checks) before full renders.
-- **Builder checks ≠ signoff:** Use scoped tests and probes. Respect blind-review boundaries: if visual judgment is reserved for reviewers, send renders directly to them. Consult `references/ROUTING.md` only when comparing tools.
-
-## 2. Stateless Multi-Round Loop ("Cheap Persistence")
-Get `persistent`-mode tenacity at linear token cost, and never accumulate 30 turns of dead ends in one context:
-1. **Fresh-context rounds (`max 3–4`):** Start each builder round with a small clean handoff packet, carrying forward the original binding contract (user locks, external bar) plus current outputs (renders/crops/test logs), gate JSON, and Top-3 blocking gaps from the previous critic, while dropping prior-round implementation hypotheses.
-2. **Response-based, zero-overfit gates (`scripts/verify_gate.py`):** Test observable physical/rendered/runtime outcomes (reference-relative ratios, universal physics, live test suites), never hardcoded scene presets, fixed pixel boxes, or checkbox proxies. Prove new or repaired checks catch known-bad/rejected artifacts via `verify_gate.py --expect-reject <rejected_dir>`.
-3. **[Independent review](references/adversarial-critic.md):** A new read-only critic can judge one candidate or a blinded pair. Verify thread and artifact. After their blind pass, recheck previous blockers with neutral repros. Missing or stale evidence means pending. Use `council` for contested directions or deadlocks.
-4. **Stop:** Require passing gates, the agreed quality bar and any required independent clearance. Ignore nits. If progress stalls below target, report the gap, not approval.
-5. **Death-loop circuit breaker:** If 2 consecutive rounds stall, regress, or repeat a symptom fix, stop incremental patching immediately and run `invert` (reframe the root bottleneck, delete broken assumptions, or hand off to a fresh continuation thread) instead of burning round 4.
-
-## 3. Self-Improving Hygiene (Compound Without Bloat)
-- **Promote primitives, not prose:** After a winning run, only promote general `<150`-line helpers or structured checks (`priors.json`, executable gates, critic checks) that help future scenes; never dump project-specific prose into `SKILL.md`.
-- **Supersede stale entries immediately:** Whenever a newer empirical proof beats an older entry in `references/capabilities-ledger.json`, delete the superseded probe (Git keeps history) and re-render `ROUTING.md` via `scripts/capability_probe.py` so outdated advice never poisons future runs.
-- **Rewrites:** Compare against the reference and prior best result. Preserve proven quality, not a particular stack or preset.
-- Optional formal A/B skill evals live in `scripts/skill_eval_runner.py` (`references/shortcut-traps.suite.json`).
+1. [Test the brief](references/delegation-brief.md). Give the routed builder the outcome, inputs, deliverable and smallest decisive proof. Separate appearance references from engineering constraints. Recheck inherited limits when scope changes.
+2. Iterate cheaply. Build reusable probes for repeated work; check crops, low-cost previews and invariants before full renders. Test observable outcomes, not fixed pixel boxes or presets. Show that each new check accepts a valid alternative and rejects a known failure for the right reason.
+3. [Review independently](references/review.md). Builder checks are not approval. Where blind judgment is reserved for critics, send outputs directly to them.
+4. Hand off only the original contract, current artifacts, measurements and up to three verified blockers to a fresh builder. Preserve the prior best. Drop speculative fixes and dead ends.
+5. Stop when the checks, external bar and required independent clearance hold. After two stalled or regressing rounds use `invert`, not another symptom patch. Escalate contested directions to `council`. After 3-4 rounds report any remaining gap rather than relaxing the bar.

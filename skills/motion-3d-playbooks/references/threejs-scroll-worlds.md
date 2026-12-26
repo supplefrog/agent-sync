@@ -15,6 +15,12 @@ Use consistent framing, exposure, and materials across the captures. Check the a
 Put the actual screenshots, reference images, and a live orbit preview together in `review.html`.
 Inspect the silhouettes, seams, normals, and contact points at full size. Fix defects and recapture the affected views before wiring the page.
 
+## Choose the scene backend
+
+- Keep hero props as PBR meshes. For distant, hazy skylines, mix in compressed `.spz` Gaussian splats with `@sparkjsdev/spark >=2.4.0`. Set `spark.renderOrder = 10`, verify depth occlusion in both directions and hide Spark during planar reflection passes (restore visibility afterward). Check parallax at both scroll extremes.
+- On native WebGPU use `WebGPURenderer` with TSL SSR, GTAO, sky-masked bloom and GPU particles. In headless CDP call `Emulation.setDeviceMetricsOverride` before `Page.navigate` to avoid racing swapchain resize during init.
+- For broad WebGL2 support preserve close detail with tiling 2K UV0 PBR, 8x anisotropy, baked UV2 Cycles GI lightmaps and half-res planar HDR reflections. Small unique Smart-UV color bakes smear detail across large structures.
+
 ## Light and assemble the scene
 
 Use a coherent world HDRI and align the primary key light to its brightest lobe, from the side and slightly behind the subject.

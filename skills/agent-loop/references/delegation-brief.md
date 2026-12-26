@@ -14,15 +14,7 @@ Give the builder the outcome, inputs, delivery location, acceptance evidence and
 | Clean slate | Audience, purpose, actual data, output path, safety bounds and observable proof bar | Inherited layout, palette, taste list, invented benchmark |
 | After rejection | Original objection and rejected artifact; repair the test before rebuilding | Copying the preferred fix, banning one filename or preset |
 
-Run the same contract on a valid control and the rejection:
-
-```sh
-python -B scripts/verify_gate.py contract.json --base-dir accepted
-python -B scripts/verify_gate.py contract.json --expect-reject rejected
-```
-
-Both must exit 0. Check that the rejecting gate measures the objection. Use `--allow-missing` only when an omitted deliverable *is* the defect.
-For `command_pass`, a failed check at exit 0 counts. For nonzero exits, match a completed failure summary (e.g. `reject_stderr_regex: "^FAILED [(]failures="`); use `reject_stdout_regex` for stdout and optionally restrict `reject_exit_codes`. Exit codes alone cannot distinguish crashes.
+Run the same check against a valid alternative and the rejected artifact. Confirm it fails for the actual objection, not a crash, missing input or unrelated error.
 
 ## One request: prevent a failed import from erasing saved data
 

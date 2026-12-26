@@ -6,7 +6,7 @@ Prevents lazy agent accumulation over time:
   2. Skill frontmatter validity, description cap, SKILL.md size budget, and non-blocking sprawl warnings
   3. Anti-playbook-accumulation (reference count/size caps, zero orphans, zero broken links, no versioned dump docs)
   4. Anti-project-leak guard (no scratch paths or project-specific overfits in reusable skills/rules)
-  5. Capabilities ledger freshness & auto-generated ROUTING.md parity
+  5. Combined tracked meta-skill and role protocol budget
   6. Zero tracked junk (.bak/.tmp/.pyc/oversized blobs) and valid Python syntax across all scripts
   7. Model-default parity (AGENTS.md <-> harness-defaults.json) & model-agnostic skills guard (no hardcoded model routing/slugs in skills)
   8. No em dashes in authored prose (AGENTS.md, overrides, every authored skill doc) and no unclosed code fences that could hide them
@@ -86,10 +86,6 @@ SKILL_MODEL_NAME_PATTERN = re.compile(
 
 # Agents copy the punctuation they read, so no authored rule or skill doc may contain em dashes in prose
 EM_DASH = "\u2014"
-# Rendered from capabilities-ledger.json and parity-checked against it, so it is not authored prose
-GENERATED_MDS = frozenset({
-    "skills/agent-loop/references/ROUTING.md",
-})
 # A backtick fence's info string cannot contain backticks (otherwise the line is an inline code span)
 FENCE_PATTERN = re.compile(r"\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 INLINE_CODE_PATTERN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
@@ -394,13 +390,12 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             ref_dir = sdir / "references"
             if ref_dir.is_dir():
                 ref_mds = sorted(ref_dir.glob("*.md"))
-                authored_refs = [p for p in ref_mds if p.name != "ROUTING.md"]
-                if len(authored_refs) > BUDGETS["skill_max_ref_files"]:
+                if len(ref_mds) > BUDGETS["skill_max_ref_files"]:
                     _add(
                         blockers,
                         "playbook-bloat",
                         f"{srel}/references",
-                        f"{len(authored_refs)} reference docs (max {BUDGETS['skill_max_ref_files']})",
+                        f"{len(ref_mds)} reference docs (max {BUDGETS['skill_max_ref_files']})",
                         "consolidate overlapping playbooks instead of appending new reference files",
                     )
                 for rf in ref_mds:
@@ -413,16 +408,15 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                             f"versioned/dump playbook filename '{rf.name}'",
                             "merge lessons into the canonical reference doc instead of accumulating versioned files",
                         )
-                    if rf.name != "ROUTING.md":
-                        rb = rf.stat().st_size
-                        if rb > BUDGETS["ref_md_max_bytes"]:
-                            _add(
-                                blockers,
-                                "budget",
-                                rrel,
-                                f"reference doc exceeds {BUDGETS['ref_md_max_bytes']} B ({rb} B)",
-                                "trim redundant prose or move structured data into JSON/scripts",
-                            )
+                    rb = rf.stat().st_size
+                    if rb > BUDGETS["ref_md_max_bytes"]:
+                        _add(
+                            blockers,
+                            "budget",
+                            rrel,
+                            f"reference doc exceeds {BUDGETS['ref_md_max_bytes']} B ({rb} B)",
+                            "trim redundant prose or move structured data into JSON/scripts",
+                        )
                     # Orphan reference check: filename must appear in at least one other markdown file in this skill
                     others_txt = "\n".join(p.read_text(encoding="utf-8", errors="ignore") for p in all_md if p != rf)
                     if rf.name not in others_txt:
@@ -438,9 +432,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                 stats["md_checked"] += 1
                 _check_markdown_links(md, repo, blockers)
                 md_rel = md.relative_to(repo).as_posix()
-                if md_rel not in GENERATED_MDS:
-                    # The raw text includes SKILL.md frontmatter, so descriptions are covered too
-                    _check_em_dashes(md.read_text(encoding="utf-8", errors="ignore"), md_rel, blockers)
+                _check_em_dashes(md.read_text(encoding="utf-8"), md_rel, blockers)
 
     # Total always-loaded system-prompt footprint across harnesses (merge overlays by skill name to match setup-links.ps1)
     harness_desc_totals: dict[str, int] = {"base": sum(desc_bytes_by_root["skills"].values())}
@@ -479,7 +471,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             "keep AGENTS.md and skill descriptions razor-thin",
         )
 
-    # 4. Reusable docs and examples only, not historical probe ledgers.
+    # 4. Reusable docs and examples.
     scan_examples: list[Path] = []
     scan_mds: list[Path] = []
     if agents_md.is_file():
@@ -490,10 +482,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
         sroot = repo / sroot_name
         if sroot.is_dir():
             scan_examples.extend(sorted(sroot.rglob("*.example.json")))
-            for md in sorted(sroot.rglob("*.md")):
-                if md.name == "ROUTING.md":
-                    continue
-                scan_mds.append(md)
+            scan_mds.extend(sorted(sroot.rglob("*.md")))
 
     for doc in scan_mds + scan_examples:
         rel = doc.relative_to(repo).as_posix()
@@ -516,55 +505,12 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                     "generalize the rule to be scene/project-agnostic and remove private scratch paths",
                 )
 
-    # 5. Capabilities ledger freshness & deterministic ROUTING.md parity
-    cp_script = repo / "skills/agent-loop/scripts/capability_probe.py"
-    ledger_p = repo / "skills/agent-loop/references/capabilities-ledger.json"
-    routing_md = repo / "skills/agent-loop/references/ROUTING.md"
-    if cp_script.is_file() and ledger_p.is_file():
-        sys_added = False
-        sp = str(cp_script.parent)
-        if sp not in sys.path:
-            sys.path.insert(0, sp)
-            sys_added = True
-        try:
-            import capability_probe as cp  # type: ignore
-
-            ledger = cp.load_ledger(ledger_p)
-            stale_rep = cp.check_staleness(ledger)
-            stats["ledger_active_probes"] = stale_rep["total_active"]
-            stats["ledger_archived_probes"] = stale_rep["archived_count"]
-            if stale_rep["stale_count"] > 0:
-                stale_ids = ", ".join(s["probe_id"] for s in stale_rep["stale"])
-                _add(
-                    warnings,
-                    "ledger-stale",
-                    "skills/agent-loop/references/capabilities-ledger.json",
-                    f"{stale_rep['stale_count']} stale active probe(s): {stale_ids}",
-                    "re-verify or remove stale probes via capability_probe.py and re-render ROUTING.md",
-                )
-            if routing_md.is_file():
-                expected_rt = cp.render_routing_markdown(ledger).replace("\r\n", "\n")
-                actual_rt = routing_md.read_text(encoding="utf-8").replace("\r\n", "\n")
-                if actual_rt != expected_rt:
-                    _add(
-                        blockers,
-                        "ledger-drift",
-                        "skills/agent-loop/references/ROUTING.md",
-                        "ROUTING.md is out of sync with capabilities-ledger.json",
-                        "run capability_probe.py render-md --render-routing to regenerate",
-                    )
-        except Exception as exc:
-            _add(blockers, "ledger-invalid", "skills/agent-loop/references/capabilities-ledger.json", str(exc), "fix JSON/schema error")
-        finally:
-            if sys_added and sp in sys.path:
-                sys.path.remove(sp)
-
-    # 6. Tracked junk & oversized file guard (via git ls-files when inside a git repo, else walk)
+    # 5-6. Tracked junk & oversized file guard (via git ls-files when inside a git repo, else walk)
     tracked_files: list[Path] = []
     if (repo / ".git").exists():
-        proc = subprocess.run(["git", "-C", str(repo), "ls-files"], capture_output=True, text=True)
+        proc = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True, encoding="utf-8", check=True)
         if proc.returncode == 0:
-            for line in proc.stdout.splitlines():
+            for line in proc.stdout.split("\0"):
                 if not line.strip():
                     continue
                 p = repo / line.strip()
@@ -574,6 +520,16 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
         for p in repo.rglob("*"):
             if p.is_file() and ".git" not in p.parts and ".evals" not in p.parts:
                 tracked_files.append(p)
+
+    meta = tuple(f"skills/{name}/" for name in ("agent-loop", "skill-creator", "council", "invert"))
+    stats["meta_bytes"] = sum(
+        p.stat().st_size for p in tracked_files
+        if p.relative_to(repo).as_posix().startswith(meta + ("evals/roles.md",))
+        and not p.name.startswith(("LICENSE", "NOTICE"))
+    )
+    if stats["meta_bytes"] > 30_000:
+        _add(blockers, "meta-budget", "skills", f"meta skills and roles: {stats['meta_bytes']} B > 30000 B",
+             "trim meta guidance or delete obsolete machinery")
 
     for p in tracked_files:
         rel = p.relative_to(repo).as_posix()
@@ -681,7 +637,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
                         "bump the active default to the current flagship model or unhide it",
                     )
 
-            # Ban hidden/deprecated model slugs from drifting into active rules/skills (non-ledger markdown)
+            # Ban hidden/deprecated model slugs from drifting into active rules/skills
             stale_slugs = sorted((s for s in all_hidden_slugs if len(s) >= 6), key=len, reverse=True)
             if stale_slugs:
                 stale_pat = re.compile(r"(?<![A-Za-z0-9._/-])(" + "|".join(re.escape(s) for s in stale_slugs) + r")(?![A-Za-z0-9._-])")
