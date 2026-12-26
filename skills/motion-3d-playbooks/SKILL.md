@@ -18,6 +18,9 @@ Load only the reference that matches the current task.
 | Three.js / WebGL2 modular 3D scroll worlds | [Three.js scroll worlds](references/threejs-scroll-worlds.md) |
 | Fixed-FPS reference motion reconstruction (Reanimate) | [Reanimate motion reconstruction](references/reanimate-motion-cloning.md) |
 
+For public showcases or demo reels, see `C:\Users\E\Documents\Projects\which-ai\scripts\motion\framekit\cli.mjs`: deterministic 60fps web/WebGL capture calls `window.renderAt(t)` on a frozen clock and sends each frame to FFmpeg.
+For side-by-side comparisons, use `which-ai\scripts\reel\render.mjs` (60fps, 2x supersampling).
+
 ## Shared boundaries
 
 - Use [frontend-ui-engineering](../frontend-ui-engineering/SKILL.md) for accessibility and reduced-motion baselines and its [physical craft reference](../frontend-ui-engineering/references/physical-craft.md) for shared rendering, compositing, and anti-clipping invariants.
