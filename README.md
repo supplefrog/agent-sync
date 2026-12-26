@@ -1,37 +1,42 @@
 # agent-sync
 
-Lean personal skill and agent instruction repository, wired directly into local harnesses via Windows NTFS junctions.
+Shared instructions, skills and Windows harness defaults. Edit the repo sources, not generated files.
 
-## Layout
+## Apply
 
-- `AGENTS.md` — Shared behavioral rules (verification, Git-first workflow, workspace hygiene).
-- `skills/<name>/SKILL.md` — Reusable workflow skills shared across hosts.
-- `skills-codex/<name>/SKILL.md`, `skills-antigravity/<name>/SKILL.md` — Optional harness-exclusive skills (created only when needed).
-- `overrides/<harness>.md` — Harness-specific operational guardrails (`antigravity.md`, `codex.md`).
-- `mcps.json` & `tools/sync_codex_mcps.py` — Shared MCP server manifest (`exa`, `parallel`, `learnharness`), synced into `~/.codex/config.toml` and `~/.pi/agent/mcp.json` (with `exposure: "codemode"`) by `setup-links.ps1` while preserving harness-only entries; mirror shared entries into T3 Code via `t3_mcp_server_update`.
-- `harness-defaults.json` & `tools/sync_harness_defaults.py` — Single source of truth for portable lean defaults across Claude (`~/.claude/settings.json`), Pi (`~/.pi/agent/settings.json`), Codex (`~/.codex/config.toml` lean flags), and sanitized T3 Code prefs (opt-in snapshot/restore via `-ExportT3` / `-RestoreT3`, never touching secrets or `mcpServers`).
-- `tools/codex_workspace_mcp.py` — Codex-only gap adapter for Codex Cloud environment creation/publication, ChatGPT project creation, durable cloud threads, and private cloud-file export; runs on system Python 3.12 + `~/.local/share/codex-workspace-mcp/deps` with auto-resolved `codex.exe` (no repo `.venv`).
-- `tools/lint_agent_sync.py` — Pure-stdlib anti-bloat & hygiene linter (enforces `AGENTS.md`/`SKILL.md` and total always-loaded system-prompt budgets, non-blocking skill-sprawl warnings, zero orphaned/versioned playbook dumps, zero project/scratch leaks, ledger sync, and Python syntax; auto-run by `setup-links.ps1` and installed as `.git/hooks/pre-commit`).
-- `setup-links.ps1` — Idempotent Windows script that wires:
-  - `~/.agents/skills` -> `skills/` (NTFS junction)
-  - `~/.gemini/config/skills` -> `skills/` (NTFS junction; or per-skill junctions overlaying `skills-antigravity/` when non-empty) and `~/.t3/userdata/providers/antigravity/*/config/skills` -> `~/.gemini/config/skills`
-  - `~/.codex/skills/<name>` -> `skills-codex/<name>` (per-skill NTFS junctions when `skills-codex/` is non-empty, leaving unmanaged Codex skills untouched)
-  - `~/.gemini/config/AGENTS.md` and `~/.t3/userdata/providers/antigravity/*/config/AGENTS.md` <- composed from `AGENTS.md` + `overrides/antigravity.md`
-  - `~/.pi/agent/AGENTS.md` -> `AGENTS.md` (hardlink), `~/.pi/agent/settings.json` <- `harness-defaults.json`, and `~/.pi/agent/mcp.json` <- `mcps.json` (`exposure: "codemode"`); Pi discovers `~/.agents/skills/` natively
-  - `~/.claude/CLAUDE.md` -> `AGENTS.md` (hardlink), `~/.claude/skills/<name>` -> `skills/<name>` (per-skill NTFS junctions leaving unmanaged Claude entries intact), and `~/.claude/settings.json` <- `harness-defaults.json`
-  - `~/.codex/AGENTS.md` <- composed from `AGENTS.md` + `overrides/codex.md`, `~/.codex/config.toml` <- shared MCPs from `mcps.json` + lean flags from `harness-defaults.json` (pass `-SkipCodex` to skip)
-  - Optional T3 Code portable prefs backup/restore (`-ExportT3` / `-RestoreT3` -> `harness-defaults.json`)
-
-## Usage
-
-Run once (or anytime you edit `AGENTS.md`, `overrides/*.md`, or `mcps.json`, or a harness directory resets):
+Run from the repo root with Python 3.11+ and Node available:
 
 ```powershell
 .\setup-links.ps1
 ```
 
-Edits under `skills/` take effect immediately via NTFS junctions; re-run `.\setup-links.ps1` after editing `AGENTS.md`, `overrides/*.md`, or `mcps.json` to refresh composed instructions and Codex MCP entries (and apply `mcps.json` shared servers in T3 Code via `t3_mcp_server_update`).
+Strict lint runs before destination writes. Setup refreshes the Git pre-commit check, links skills and atomically replaces each generated file. Re-run after editing rules, overrides, models, defaults, hook registration or MCPs. Existing shared skill junctions reflect edits immediately. Use `-SkipCodex` to leave Codex alone. For isolated testing use a disposable checkout and an explicit temporary `-HomeDir`.
 
-## History
+## Rules and routing
 
-Pre-reboot harness tooling and meta-skills are preserved at Git tag `archive/codex-era-2026`.
+- `AGENTS.md` holds shared behavior and adaptive effort. Choose effort for the job, not a fixed delegation default: low for obvious chores, medium for bounded tested edits, high for interacting parts or retained craft, xhigh for reviews and high-risk decisions. Persistent is for long, verifiable Codex work, never signoff.
+- `models.json` owns role routes, council, new threads, standalone Pi and Codex defaults, and known model IDs. Change matching entries together for a fleet upgrade; changing the builder role alone must not silently retarget standalone tools. Keep model names out of rules, examples and portable defaults.
+- `tools/model_routes.py` renders the Live models table and Known line. Setup composes them with the shared rules and applicable `overrides/<harness>.md` into `~/.pi/agent/AGENTS.md`, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/config/AGENTS.md` and existing T3 Antigravity provider config directories. Old hardlinks are replaced without writing through them.
+- [Role probes](evals/roles.md) run only after the current task in top-level threads, using already observed models. Revert adoption separately from its discovery claim, then run setup again.
+
+## Settings and skills
+
+- `harness-defaults.json` and `tools/sync_harness_defaults.py` manage portable Pi and Claude settings and lean flags in existing Codex TOML. Each run replaces only T3's new-thread and title selections, including options. Project pins are reported, not overwritten. Hidden models, custom models, MCPs and unrelated UI preferences remain local. `-ExportT3` and `-RestoreT3` additionally snapshot or merge portable preferences; neither owns model selections or visibility.
+- `skills/<name>/SKILL.md` is shared via `~/.agents/skills`, Claude per-skill junctions and Antigravity links. Use `skills-codex/` or `skills-antigravity/` only for exclusive skills. Unmanaged Claude and Codex entries remain untouched.
+- `mcps.json` feeds Pi codemode and Codex through the sync scripts. Mirror shared entries to T3 with `t3_mcp_server_update`. `tools/codex_workspace_mcp.py` handles Codex-only workspace and cloud operations.
+
+## Destructive command guard
+
+`tools/hooks/destructive_guard.js` checks shell commands for protected-root deletion and destructive disk operations. It is an accident guard, not a sandbox: it does not execute or fully interpret shell code. Parser/runtime faults fail open.
+
+Setup registers Pi's `tool_call` extension (including nested bash and powershell calls), merges Claude's shell PreToolUse hook and updates Codex's Bash hook in `config.toml`. Verify the local Node path in the sync tool. Review and trust changed hooks in the host; setup never manufactures trust hashes. Antigravity's stdin adapter is tested but not installed pending fresh-session verification. Restart hosts after registration.
+
+## Verify
+
+```powershell
+python -B tools/lint_agent_sync.py --strict
+python -B -m unittest discover -s tests
+node --test tests/test_destructive_guard.js
+```
+
+Lint caps the largest composed prompt plus skill descriptions at 16,000 bytes and the four meta-skills plus `evals/roles.md` at 30,000 tracked bytes excluding license and notice files. Reader tests require the optional packages and browser listed in `tests/test_learn_from_video_reader.py`. Earlier tooling is preserved at Git tag `archive/codex-era-2026`.

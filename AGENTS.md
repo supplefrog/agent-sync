@@ -19,6 +19,7 @@
 - Install reusable skills only in `skills/<name>/SKILL.md` (lean, no harness-dir installs; `skills-codex/` or `skills-antigravity/` only when harness-exclusive). Keep model routes in `models.json`, universal rules in `AGENTS.md`, harness rules in `overrides/<harness>.md`, shared MCPs in `mcps.json` (mirror to T3 via `t3_mcp_server_update`). Re-run `.\setup-links.ps1` after editing those files (`README.md`).
 
 ## Model Routing & Verification
+- **Top-level only:** After the user's task, if an already needed `orchestrator_capabilities` result includes IDs absent from `Known:` (ignore provider prefixes), follow `evals/roles.md` in agent-sync. Never pass it to delegates.
 - **Lead / lead_dense:** Own intent, coordination, gates and user communication. Delegate implementation, design and performance work. Use lead_dense for complex coordination.
 - **Builder:** Default for engineering, debugging, UI, 2D/3D craft, Blender, shaders, audio and foley. Pair with lead for intent or native WAV listening if needed. Reserve builder_codex for Codex-only runtimes (`cua_repl`, `codex-workspace`, `leanrea`) or hard-edit fallback.
 - **Partner:** Leads performance work, profiling and bottleneck removal. Consult on design and bloat cuts. **Critic:** Independent signoff, blind comparisons and high-stakes QA.
