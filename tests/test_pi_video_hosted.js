@@ -256,6 +256,7 @@ test('preserves only stage, recognized provider codes and categories through JSO
   await rejected(mock([created, new Response(secret, { status: 403 })]).client.upload(file), /upload failed: PUT HTTP 403/);
   for (const [reply, pattern] of [
     [failure('INVALID_ARGUMENT'), /video_view failed: MCP INVALID_ARGUMENT: invalid request/],
+    [rpc({ content, structuredContent: { status: 'failed', error_message: 'Decode error ' + secret } }), /MCP media format or decoding error/],
     [failure('INVALID_TIME_RANGE'), /MCP INVALID_TIME_RANGE: invalid request or range/],
     [new Response(`data: ${JSON.stringify(failure(undefined, `Failed to decode ${secret}`))}\n\n`), /MCP media format or decoding error/],
     [rpc({ content, structuredContent: { error_code: 'SOURCE_EXPIRED' } }), /MCP SOURCE_EXPIRED/],
@@ -276,6 +277,43 @@ test('unknown error fingerprints are opaque, bounded and comparable within a run
   for (const code of [987654321, '-32602', -32001.5, secret]) {
     await unknown({ jsonrpc: '2.0', id: 1, error: { code, message: secret } });
   }
+});
+
+test('timestamp labels are not HTTP errors; embedded refusals still stop a nominal success', async () => {
+  const text = text => ({ type: 'text', text });
+  const timed = [content[0], text('Frame at 401.000000000 seconds.'), content[2], text('403.000s'), content[2],
+    text('Audio [403.000s, 406.000s]'), content[4]];
+  assert.deepEqual(await mock([rpc({ content: timed })]).client.view(args), timed);
+  for (const reply of [
+    rpc({ content: timed, policy_denied: true }),
+    rpc({ content: timed, structuredContent: { status: 403 } }),
+    rpc({ content: timed, structuredContent: { status: 'permission_denied' } }),
+    rpc({ content: [text('{"audio_status":"blocked","next_cursor":"more"}')] }),
+    ...['HTTP 401', 'HTTP 403', 'Access denied', 'Blocked by policy'].map(message =>
+      rpc({ content: [...timed, text(message + ' ' + secret)] })),
+  ]) {
+    const { client, requests } = mock([reply, rpc({ content })]);
+    await rejected(client.view(args), /restriction; do not retry/);
+    assert.equal(requests.length, 1);
+  }
+});
+
+test('streaming response limit cancels an oversized page before its body is fully read', async () => {
+  let cancelled = false;
+  const chunk = new Uint8Array(1024 * 1024);
+  const body = new ReadableStream({
+    pull(controller) { controller.enqueue(chunk); },
+    cancel() { cancelled = true; },
+  });
+  await rejected(mock([new Response(body)]).client.view(args), /exceeds 16 MiB/);
+  assert.equal(cancelled, true);
+});
+
+test('rechecks authorization before a permitted rate retry', async t => {
+  const fetch = t.mock.fn(async () => Response.json(rate(0.001)));
+  const client = createClient({ token, fetch, beforeRetry: async () => { throw new Error(secret); } });
+  await rejected(client.view(args), /unexpected request failure/);
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test('policy, denial, ambiguous and text-only throttles never retry', async () => {

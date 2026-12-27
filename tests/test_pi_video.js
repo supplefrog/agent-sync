@@ -23,7 +23,7 @@ function setup(sessionManager) {
   register(pi);
   const ctx = { sessionManager, cwd: process.cwd(), model: { ...model }, hasUI: false,
     modelRegistry: { isUsingOAuth: () => true, getApiKeyAndHeaders: async () => ({ ok: true, apiKey: token('first') }) } };
-  const run = (args, signal) => pi.tool.execute('call_1|fc_a', args, signal, undefined, ctx);
+  const run = (args, signal, id = 'call_1|fc_a') => pi.tool.execute(id, args, signal, undefined, ctx);
   return { pi, ctx, events, run };
 }
 
@@ -68,7 +68,7 @@ test('an upload requires exact approval; only active matching calls receive medi
   const { pi, ctx, events, run } = setup();
   const hosted = require('../tools/pi/video/hosted.js');
   const upload = t.mock.fn(async () => 'ref');
-  const view = t.mock.fn(async () => [{ type: 'text', text: '{"next_cursor":"p2"}' },
+  const view = t.mock.fn(async ({ cursor }) => [{ type: 'text', text: cursor ? '{}' : '{"next_cursor":"p2"}' },
     { type: 'audio', mimeType: 'audio/wav', data: 'YWJj' }]);
   t.mock.method(hosted, 'createClient', () => ({ upload, view }));
   pi.allowed = path + '.mp4';
@@ -120,7 +120,7 @@ function recoveryFixture(t, session) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'fixture.mp4');
   fs.writeFileSync(path, 'fixture, never sent');
-  const { pi, run } = setup(session);
+  const { pi, ctx, events, run } = setup(session);
   pi.allowed = path;
   const hosted = require('../tools/pi/video/hosted.js');
   const upload = t.mock.fn(async () => 'sediment://service-private');
@@ -130,7 +130,7 @@ function recoveryFixture(t, session) {
     return [{ type: 'text', text: '{"duration_seconds":20}' }];
   });
   t.mock.method(hosted, 'createClient', () => ({ upload, view }));
-  return { pi, run, path, upload, view };
+  return { pi, ctx, events, run, path, upload, view };
 }
 
 async function firstFailure(run, path, scope) {
@@ -214,6 +214,221 @@ if (process.platform === 'win32') {
     assert.equal(upload.mock.callCount(), 1);
   });
 }
+
+test('oversize courses must be split before confirmation, even with CLI preapproval', async t => {
+  const { ctx, pi, run, path, upload } = recoveryFixture(t);
+  ctx.hasUI = true;
+  ctx.ui = { confirm: t.mock.fn(assert.fail) };
+  t.mock.method(require('node:fs/promises'), 'lstat', async () => ({ isFile: () => true, size: 512 * 1024 * 1024 + 1 }));
+  for (const allowed of [undefined, path]) {
+    pi.allowed = allowed;
+    await assert.rejects(run({ path }), /512 MiB.*Split/);
+  }
+  assert.equal(ctx.ui.confirm.mock.callCount(), 0);
+  assert.equal(upload.mock.callCount(), 0);
+});
+
+const text = text => ({ type: 'text', text });
+const head = meta => text(JSON.stringify(meta));
+const image = { type: 'image', mimeType: 'image/png', data: 'AQID' };
+const audio = { type: 'audio', mimeType: 'audio/wav', data: 'BAU=' };
+const receipt = result => JSON.parse(result.content[0].text.split('\n')[0]);
+const output = (result, call_id = 'call_1') => ({ type: 'function_call_output', call_id, output: result.content[0].text });
+
+test('source cadence uses only native metadata; pages and exact A/V labels reach one authorized result', async t => {
+  const { ctx, events, run, path, upload, view } = recoveryFixture(t);
+  const common = { duration_seconds: 2, video_duration_seconds: 2, source_fps: 12, width: 320, height: 180,
+    window_seconds: [0, 1.5], has_audio: true, timestamp_basis: 'research_fps_grid' };
+  const frames = Array.from({ length: 18 }, (_, i) => [text('Frame at ' + (i / 12).toFixed(9) + ' seconds.'), image]).flat();
+  const sound = text('Audio [0.000s, 1.500s]');
+  const replies = [
+    [head({ source_fps: 12 })],
+    [head({ ...common, frame_count: 12, audio_status: 'pending', next_cursor: 'page-2' }), ...frames.slice(0, 24)],
+    [head({ ...common, frame_count: 6, audio_status: 'present', next_cursor: null }), ...frames.slice(24), sound, audio],
+  ];
+  view.mock.mockImplementation(async () => replies.shift());
+  const result = await run({ path, start: 0, end: 1.5, fps: 'source', resolution: 180 });
+  const source_ref = 'sediment://service-private';
+  const actual = { source_ref, start: 0, end: 1.5, fps: 12, resolution: 180, modalities: ['frames', 'audio'] };
+  assert.deepEqual(view.mock.calls.map(c => c.arguments[0]), [
+    { source_ref, modalities: [] }, { ...actual, cursor: undefined }, { ...actual, cursor: 'page-2' },
+  ]);
+  assert.equal(upload.mock.callCount(), 1);
+  assert.doesNotMatch(JSON.stringify(result), /page-2|sediment|service-private|test\.|AQID|BAU=|Frame at|Audio \[/);
+  const meta = receipt(result);
+  assert.equal(meta.frame_count, 18);
+  assert.equal(meta.next_cursor, null);
+  assert.equal(meta.timestamp_basis, 'research_fps_grid');
+  assert.equal(meta.coverage.partial, false);
+  assert.equal(meta.coverage.pages, 2);
+  assert.equal(meta.coverage.resolved_fps, 12);
+  assert.equal(meta.coverage.frames.first_seconds, 0);
+  assert.equal(meta.coverage.frames.last_seconds, 1.416666667);
+  assert.ok(Math.abs(meta.coverage.frames.max_gap_seconds - 1 / 12) < 1e-9);
+  assert.equal(meta.coverage.frames.grid_gaps, 0);
+  assert.equal(meta.coverage.frames.source_frames_verified, false);
+  assert.deepEqual(meta.coverage.audio.intervals_seconds, [[0, 1.5]]);
+  assert.equal(meta.coverage.audio.status, 'present');
+  const payload = { model: model.id, input: [output(result)] };
+  const restored = await events.before_provider_request({ payload }, ctx);
+  assert.deepEqual(restored.input[0].output, [
+    { type: 'input_text', text: JSON.stringify(meta) },
+    ...frames.map(item => item.type === 'text' ? { type: 'input_text', text: item.text }
+      : { type: 'input_image', detail: 'auto', image_url: 'data:image/png;base64,AQID' }),
+    { type: 'input_text', text: sound.text }, { type: 'input_audio', audio_url: 'data:audio/wav;base64,BAU=' },
+  ]);
+});
+
+test('invalid source requests fail before upload; unknown native rates preserve the approved alias', async t => {
+  const { run, path, upload, view } = recoveryFixture(t);
+  for (const args of [{ fps: 'source' }, { fps: 'source', modalities: ['audio'], end: 5 }, { auto_page: true }]) {
+    await assert.rejects(run({ path, ...args }), /requires/);
+  }
+  assert.equal(upload.mock.callCount(), 0);
+  let source_ref;
+  for (const source_fps of [undefined, 0, -1, '30', 60.01]) {
+    view.mock.mockImplementation(async () => [head({ source_fps })]);
+    const source = source_ref ? { source_ref } : { path };
+    await assert.rejects(run({ ...source, end: 1, fps: 'source' }), error => {
+      assert.match(error.message, /source_fps.*No media delivered/);
+      source_ref = JSON.parse(error.message.match(/\{"source_ref":"[a-f0-9-]{36}"\}/)[0]).source_ref;
+      return true;
+    });
+  }
+  assert.equal(upload.mock.callCount(), 1);
+  assert.equal(view.mock.callCount(), 5);
+  assert.ok(view.mock.calls.every(c => c.arguments[0].modalities.length === 0));
+});
+
+test('every page including after a metadata probe rechecks login, route, session and cancellation', async t => {
+  const session = { getSessionId: () => 'initial', getSessionFile: () => undefined };
+  const { ctx, pi, events, run, path, view } = recoveryFixture(t, session);
+  const getAuth = ctx.modelRegistry.getApiKeyAndHeaders;
+  for (const change of [
+    () => { ctx.modelRegistry.getApiKeyAndHeaders = async () => ({ ok: true, apiKey: token('first', 'B') }); },
+    () => { ctx.modelRegistry.getApiKeyAndHeaders = async () => ({ ...await getAuth(), baseUrl: 'https://wrong.invalid' }); },
+    () => { ctx.modelRegistry.getApiKeyAndHeaders = async () => { throw new Error('private-login-error'); }; },
+    () => { ctx.model.id = 'other'; },
+    () => { ctx.model.baseUrl = 'https://wrong.invalid'; },
+    () => { ctx.sessionManager = { ...session, getSessionId: () => 'other' }; },
+    () => { pi.block = true; },
+    ctrl => { ctrl.abort(new Error('private-cancellation')); },
+    () => { events.session_shutdown(); },
+  ]) {
+    const ctrl = new AbortController();
+    const count = view.mock.callCount();
+    const probe = count % 2 === 0;
+    view.mock.mockImplementation(async () => {
+      change(ctrl);
+      return probe ? [head({ source_fps: 30 })] : [head({ next_cursor: 'later' }), image];
+    });
+    await assert.rejects(run({ path, end: 1, fps: probe ? 'source' : 1 }, ctrl.signal), error => {
+      assert.match(error.message, /changed|cancelled/);
+      assert.doesNotMatch(error.message, /private-|AQID|sediment/);
+      return true;
+    });
+    assert.equal(view.mock.callCount(), count + 1);
+    ctx.modelRegistry.getApiKeyAndHeaders = getAuth;
+    ctx.sessionManager = session;
+    ctx.model = { ...model };
+    pi.block = false;
+    assert.equal(await events.before_provider_request({ payload: { model: model.id, input: [] } }, ctx), undefined);
+  }
+});
+
+test('video calls share one turn budget, not an additional replay token cap', async t => {
+  const { ctx, events, run, path, view } = recoveryFixture(t);
+  view.mock.mockImplementation(async () => [head({}), ...Array(56).fill(image)]);
+  const old = await run({ path, end: 60 }, undefined, 'first');
+  const args = { source_ref: receipt(old).source_ref, end: 60 };
+  await assert.rejects(run(args, undefined, 'sibling'), /budget/);
+  events.turn_start();
+  const fresh = await run(args, undefined, 'second');
+  const payload = { model: model.id, input: [output(old, 'first'), output(fresh, 'second')] };
+  const { input } = await events.before_provider_request({ payload }, ctx);
+  assert.equal(input[0].output.length, 57);
+  assert.equal(input[1].output.length, 57);
+});
+
+test('144 small images with audio fit one batch; a forced split retains the entire first return', async t => {
+  const { ctx, events, run, path, view } = recoveryFixture(t);
+  const common = { duration_seconds: 12, source_fps: 12, width: 320, height: 180, frame_count: 12,
+    window_seconds: [0, 12], has_audio: true, timestamp_basis: 'research_fps_grid' };
+  view.mock.mockImplementation(async ({ cursor = '0', modalities }) => {
+    if (!modalities.length) return [head({ source_fps: 12 })];
+    const page = Number(cursor);
+    const frames = Array.from({ length: 12 }, (_, i) =>
+      [text('Frame at ' + (page + i / 12).toFixed(9) + ' seconds.'), image]).flat();
+    return page === 11
+      ? [head({ ...common, next_cursor: null, audio_status: 'present' }), ...frames, text('Audio [0.000s, 12.000s]'), audio]
+      : [head({ ...common, next_cursor: String(page + 1), audio_status: 'pending' }), ...frames];
+  });
+  const args = { fps: 'source', resolution: 180, end: 12 };
+  ctx.getContextUsage = () => ({ contextWindow: 128000, tokens: 20000 });
+  const full = await run({ path, ...args });
+  const { source_ref, coverage } = receipt(full);
+  assert.equal(coverage.pages, 12);
+  assert.equal(coverage.frames.count, 144);
+  assert.equal(coverage.audio.status, 'present');
+  assert.equal(coverage.partial, false);
+  events.agent_settled();
+  ctx.getContextUsage = () => ({ contextWindow: 128000, tokens: 78000 });
+  const first = await run({ source_ref, ...args }, undefined, 'first');
+  const { next_cursor: cursor, coverage: partial } = receipt(first);
+  assert.equal(partial.frames.count, 96);
+  assert.equal(partial.stop, 'context_budget');
+  assert.equal(partial.audio.status, 'pending');
+  assert.equal(partial.partial, true);
+  assert.equal(cursor, '8');
+  events.turn_start();
+  const last = await run({ source_ref, ...args, cursor }, undefined, 'last');
+  assert.equal(receipt(last).coverage.frames.count, 48);
+  assert.equal(receipt(last).coverage.continued, true);
+  assert.equal(receipt(last).next_cursor, null);
+  const payload = { model: model.id, input: [output(first, 'first'), output(last, 'last')] };
+  const { input } = await events.before_provider_request({ payload }, ctx);
+  const all = input.flatMap(item => item.output);
+  assert.equal(all.filter(block => block.type === 'input_image').length, 144);
+  const labels = all.filter(item => item.text?.startsWith('Frame at ')).map(item => item.text);
+  assert.deepEqual(labels, Array.from({ length: 144 }, (_, i) => 'Frame at ' + (i / 12).toFixed(9) + ' seconds.'));
+  assert.equal(all.at(-1).type, 'input_audio');
+});
+
+test('when replay bytes fill, retire only the oldest prior attachments to their text receipt', async t => {
+  const { ctx, events, run, path, view } = recoveryFixture(t);
+  const large = { ...image, data: 'A'.repeat(1024 * 1024) };
+  view.mock.mockImplementation(async () => [head({}), ...Array(13).fill(large)]);
+  const input = [];
+  let source = { path };
+  for (const id of ['a', 'b', 'c', 'd']) {
+    events.turn_start();
+    const result = await run({ ...source, end: 10 }, undefined, id);
+    input.push(output(result, id));
+    source = { source_ref: receipt(result).source_ref };
+  }
+  const payload = { model: model.id, input };
+  const replay = await events.before_provider_request({ payload }, ctx);
+  assert.match(replay.input[0].output, /No media is available.*retire/);
+  assert.deepEqual(replay.input.slice(1).map(item => item.output.length), [14, 14, 14]);
+});
+
+test('later technical errors discard all media, report the failed window and keep the alias', async t => {
+  const { ctx, events, run, path, view, upload } = recoveryFixture(t);
+  view.mock.mockImplementation(async ({ cursor }) => {
+    if (cursor) throw new Error('private-error https://example.invalid/?sig=secret');
+    return [head({ next_cursor: 'internal-later' }), image];
+  });
+  let source_ref;
+  await assert.rejects(run({ path, end: 4 }), error => {
+    assert.match(error.message, /failed.*Window \[0, 4\).*No media delivered/);
+    assert.doesNotMatch(error.message, /internal-later|AQID|private-error|secret/);
+    source_ref = JSON.parse(error.message.match(/\{"source_ref":"[a-f0-9-]{36}"\}/)[0]).source_ref;
+    return true;
+  });
+  assert.equal(await events.before_provider_request({ payload: { model: model.id, input: [] } }, ctx), undefined);
+  await run({ source_ref, auto_page: false, end: 4 });
+  assert.equal(upload.mock.callCount(), 1);
+});
 
 test('replacing the file while the dialog is open blocks even the first network request', async t => {
   const fs = require('node:fs');

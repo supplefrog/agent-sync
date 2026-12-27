@@ -2,7 +2,7 @@
 const { createHash } = require('node:crypto');
 
 // Pi serializes content on every route. Only the authorized request hook may unpack details.
-function page(blocks, ref, modalities) {
+function inspectPage(blocks, ref, modalities) {
   if (typeof ref !== 'string' || !ref.trim() || !Array.isArray(modalities) ||
       !modalities.every(m => m === 'frames' || m === 'audio')) {
     throw new Error('Invalid video_view source_ref or modalities.');
@@ -16,16 +16,11 @@ function page(blocks, ref, modalities) {
       (Object.hasOwn(metadata, 'source_ref') && metadata.source_ref !== ref)) {
     throw new Error('Missing or invalid video_view metadata.');
   }
-  const header = JSON.stringify({ source_ref: ref, ...metadata });
-  // Bind even pages with identical metadata to their exact labels and bytes, without
-  // serializing another full copy of the base64 data. This is not authorization.
-  const hash = createHash('sha256').update(JSON.stringify(modalities));
   let frames = 0, clips = 0;
   const media = [];
   for (const block of blocks.slice(1)) {
     const { type, text, data, mimeType } = block ?? {};
     if (type === 'text' && typeof text === 'string') {
-      hash.update(JSON.stringify(text));
       media.push({ type, text });
       continue;
     }
@@ -38,11 +33,23 @@ function page(blocks, ref, modalities) {
       throw new Error('Invalid or unrequested video_view media block.');
     }
     if (image) frames++; else clips++;
-    hash.update(mimeType).update(':').update(data).update(';');
     media.push({ type, mimeType, data });
   }
+  return { metadata, media, frames, clips };
+}
+
+function page(blocks, ref, modalities) {
+  const { metadata, media, frames, clips } = inspectPage(blocks, ref, modalities);
+  const header = JSON.stringify({ source_ref: ref, ...metadata });
+  // Bind even pages with identical metadata to their exact labels and bytes, without
+  // serializing another full copy of the base64 data. This is not authorization.
+  const hash = createHash('sha256').update(JSON.stringify(modalities));
+  for (const block of media) {
+    if (block.type === 'text') hash.update(JSON.stringify(block.text));
+    else hash.update(block.mimeType).update(':').update(block.data).update(';');
+  }
   const summary = `${header}\nvideo_view: ${frames} frames, ${clips} audio clips. ` +
-    'Metadata only here. No media is available unless attached on a supported route.';
+    'Metadata only here. No media is available unless attached on a supported route. Older attachments retire at replay limits.';
   const placeholder = frames || clips ? `${summary} [${hash.digest('hex')}]` : summary;
   return { header, placeholder, media, hasMedia: !!(frames || clips) };
 }
@@ -105,4 +112,4 @@ function injectMedia(payload, messages) {
   if (input) return { ...payload, input };
 }
 
-module.exports = { makeResult, injectMedia };
+module.exports = { inspectPage, makeResult, injectMedia };

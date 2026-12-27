@@ -10,6 +10,7 @@ const { setTimeout: wait } = require('node:timers/promises');
 
 const API = 'https://chatgpt.com/backend-api';
 const MAX_BYTES = 512 * 1024 * 1024;
+const MAX_PAGE_BYTES = 16 * 1024 * 1024;
 const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const identifier = v => typeof v === 'string' && /^[a-zA-Z0-9_-]+$/.test(v);
 
@@ -108,9 +109,12 @@ const knownCodes = new Set([
   'UNSUPPORTED_FORMAT', 'INVALID_VIDEO', 'DECODE_ERROR', 'TIMEOUT', 'INTERNAL_ERROR', 'UNAVAILABLE',
   'PERMISSION_DENIED', 'UNAUTHORIZED', 'FORBIDDEN', 'CONTENT_POLICY_VIOLATION', 'POLICY_VIOLATION',
 ]);
+const restrictions = [
+  [/\b(policy|safety|moderation|content filter|unsafe|blocked|refused|refusal)\b/i, 'policy or safety restriction; do not retry'],
+  [/\b(denied|forbidden|unauthori[sz]ed|not (?:allowed|permitted|authorized)|access restricted)\b|(?:^|\b(?:http|status|error|code)[: ]+)(?:401|403)(?=$|[\s:])/im, 'access denied; do not retry'],
+];
 const categories = [
-  [/\b(policy|safety|moderation|content filter|unsafe|blocked|refused)\b/i, 'policy or safety restriction; do not retry'],
-  [/\b(denied|forbidden|unauthori[sz]ed|not (?:allowed|permitted|authorized)|access restricted|401|403)\b/i, 'access denied; do not retry'],
+  ...restrictions,
   [/\b(expired|not found|no such (?:file|source))\b/i, 'source missing or expired'],
   [/\b(decode|decoding|codec|unsupported (?:format|video|media)|invalid video)\b/i, 'media format or decoding error'],
   [/\b(too (?:large|long|many frames)|(?:frame|size|duration) limit|exceeds? (?:the )?(?:maximum|limit))\b/i, 'size or duration limit'],
@@ -130,6 +134,17 @@ function providerError(info, content = [], layer = 'MCP') {
   const detail = [label, category].filter(Boolean).join(': ') ||
     'unrecognized error #' + createHmac('sha256', fingerprintKey).update(text).digest('hex').slice(0, 12);
   return videoError(`${layer} ${detail}.`);
+}
+
+// A nominal success must not turn an embedded refusal into another page request.
+function checkAccess(info, content = []) {
+  const fields = [info?.status, info?.code, info?.audio_status, info?.message, info?.error_message,
+    ...content.filter(item => item?.type === 'text').map(item => item.text)];
+  const denied = fields.some(value => value === 401 || value === 403 || (typeof value === 'string' &&
+    restrictions.some(([pattern]) => pattern.test(value.replace(/[_-]/g, ' ')))));
+  check(!denied && !info?.policy_denied && !info?.access_denied && !info?.blocked && !info?.refusal,
+    'Video access or policy restriction; do not retry.');
+  if (info?.error_message || info?.isError || ['error', 'failed'].includes(info?.status)) throw providerError(info, content);
 }
 
 // Only an unambiguous server throttle can authorize retry, never prose or a mixed denial.
@@ -180,6 +195,7 @@ function page(content, safe) {
   const metadata = parse(content[0].text);
   check(record(metadata));
   if ('error' in metadata || 'error_code' in metadata) throw providerError(metadata);
+  checkAccess(metadata, content.slice(1));
   check(safe(JSON.stringify(metadata)));
   return content.map(item => {
     check(record(item));
@@ -213,7 +229,7 @@ async function snapshot(handle, stat, signal) {
   })();
 }
 
-function createClient({ token, signal, fetch: send = globalThis.fetch }) {
+function createClient({ token, signal, beforeRetry, fetch: send = globalThis.fetch }) {
   const { account } = login(token);
   const safe = s => typeof s === 'string' && s.trim() && !s.includes(token) && !/https?:|[?&]sig=/i.test(s);
   const headers = new Headers({
@@ -246,7 +262,16 @@ function createClient({ token, signal, fetch: send = globalThis.fetch }) {
     const http = Number.isInteger(status) && status >= 100 && status <= 599 ? `HTTP ${status}` : 'invalid HTTP status';
     const denied = status === 401 || status === 403 ? '; access denied, do not retry' : '';
     check(response.ok && !response.redirected, `${init.method} ${http}${denied}.`);
-    if (init.method !== 'PUT') return response.text();
+    if (init.method === 'PUT') return;
+    // Limit decoded bytes as they arrive, even with compression or no Content-Length.
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      check(size <= MAX_PAGE_BYTES, 'Response exceeds 16 MiB. Use a smaller video window.');
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks, size).toString('utf8');
   }
 
   const post = (endpoint, body, active) => request(`${API}/${endpoint}`, {
@@ -260,7 +285,11 @@ function createClient({ token, signal, fetch: send = globalThis.fetch }) {
     for (let attempt = 0; ; attempt++) {
       const result = rpcResult(await post('ps/mcp', rpc, active));
       const info = result.structuredContent;
-      if (!result.isError && (!info || (!('error_code' in info) && !('error' in info)))) return decode(result);
+      if (!result.isError && (!info || (!('error_code' in info) && !('error' in info)))) {
+        checkAccess(result);
+        checkAccess(info);
+        return decode(result);
+      }
       if (!result.isError || !throttle(result)) throw providerError(info, result.content);
       const seconds = info.retry_after_seconds;
       const delay = Number.isFinite(seconds) ? Math.ceil(seconds * 1000) : 0;
@@ -268,6 +297,7 @@ function createClient({ token, signal, fetch: send = globalThis.fetch }) {
         `MCP RATE_LIMITED: rate limit exceeded (retries ${attempt}/5, maximum 60s total wait, valid delay required).`);
       remaining -= delay;
       await wait(delay, undefined, { signal: active });
+      await beforeRetry?.();
     }
   });
 
@@ -304,10 +334,10 @@ function createClient({ token, signal, fetch: send = globalThis.fetch }) {
       const ref = window.source_ref;
       const encoded = encodeURIComponent(ref);
       const publicText = text => safe(text) && !text.includes(ref) && !text.includes(encoded)
-        && !/sediment:(?:\\?\/){2}/i.test(text);
+        && !/(?:sediment:(?:\\?\/){2}|data:(?:image|audio|video)\/)/i.test(text);
       return call('video_view', window, result => page(result.content, publicText));
     },
   };
 }
 
-module.exports = { login, createClient, diagnostic };
+module.exports = { login, createClient, diagnostic, check, MAX_BYTES, MAX_PAGE_BYTES };
