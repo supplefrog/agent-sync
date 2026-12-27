@@ -19,7 +19,7 @@ from bs4 import BeautifulSoup  # noqa: E402
 from PIL import Image  # noqa: E402
 import yaml  # noqa: E402
 
-from media_common import probe_media  # noqa: E402
+from video_tools import probe  # noqa: E402
 from render_lesson import render  # noqa: E402
 
 
@@ -56,6 +56,15 @@ class ReaderTests(unittest.TestCase):
         self.assertIn('Fixture, not course evidence.',soup.figcaption.text)
         self.assertEqual(soup.select_one('details:not(.contents) summary').text,'Reveal')
         self.assertEqual(before,self.source.read_bytes())
+
+    def test_command_clocks_and_ports_are_not_badges(self):
+        commands = ['SET TIMEOUT 00:00:30', 'set timeout 00:00:30', 'sleep 0:30',
+                    'kubectl port-forward pod/x 2222:22', '2222:22']
+        self.write('# Commands\n\n' + ' '.join(f'`{cmd}`' for cmd in commands) + ' `Talk A 0:10-1:30`')
+        render(self.source, self.output)
+        soup = BeautifulSoup(self.output.read_text(encoding='utf-8'), 'html.parser')
+        self.assertEqual([node.text for node in soup.select('main code')], commands)
+        self.assertEqual([node.text for node in soup.select('.ts-badge')], ['Talk A 0:10–1:30'])
 
     def test_active_source_markup_cannot_execute(self):
         self.write('# Fixture\n\n<script>alert(1)</script><p onclick="alert(2)">Read</p><a href="java&#10;script:alert(3)">Unsafe link</a>')
@@ -119,7 +128,7 @@ class ReaderTests(unittest.TestCase):
             '# शीर्षक\n\n'
             '## Reading\n\n'
             '## सिद्धांत\n\n'
-            'Ratio `1:10` stays code while timestamp `01:02:03` becomes a badge [1][2].\n\n'
+            'Ratio `1:100` stays code while timestamps `1:10` and `01:02:03` become badges [1][2].\n\n'
             '<math display="block"><mfrac><mi>x</mi><mn>2</mn></mfrac></math>\n\n'
             '```python\nx = 1\n```\n\n'
             '<table><thead><tr><th>Metric</th><th style="text-align:right">Value</th></tr></thead>'
@@ -141,9 +150,9 @@ class ReaderTests(unittest.TestCase):
         self.assertIsNotNone(soup.find('h2', id='section-reading'))
         # Devanagari heading preserves Unicode slug rather than collapsing to _1.
         self.assertIsNotNone(soup.find('h2', id='सिद्धांत'))
-        # Ratio `1:10` stays <code>; timestamp `01:02:03` becomes .ts-badge.
-        self.assertIn('1:10', [c.get_text() for c in soup.find_all('code')])
-        self.assertEqual([b.get_text() for b in soup.select('.ts-badge')], ['01:02:03'])
+        # M:SS is a timestamp; an invalid clock stays literal.
+        self.assertIn('1:100', [c.get_text() for c in soup.find_all('code')])
+        self.assertEqual([b.get_text() for b in soup.select('.ts-badge')], ['1:10', '01:02:03'])
         # Presentation MathML preserved; language-python class preserved.
         self.assertIsNotNone(soup.find('mfrac'))
         self.assertIn('language-python', soup.find('pre').find('code').get('class', []))
@@ -283,34 +292,36 @@ class PortableCopyTests(unittest.TestCase):
         else:
             subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=10',
                             '-t', '4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(clip)], check=True, timeout=40)
-        cls.duration = float(probe_media(clip)['format']['duration'])
+        cls.duration = float(probe(clip)['format']['duration'])
 
     def run_cli(self, script, *args, expect=0):
         result = subprocess.run([sys.executable, '-B', str(self.toolkit / 'scripts' / script), *map(str, args)],
                                 cwd=self.work, env={**os.environ, 'PYTHONPATH': ''}, capture_output=True,
                                 text=True, encoding='utf-8', timeout=220)
         self.assertEqual(result.returncode, expect, f'{script}: {result.stderr[-1800:]}{result.stdout[-1800:]}')
+        return result.stdout
 
     def load(self, name):
         return json.loads((self.work / name).read_text(encoding='utf-8'))
 
     def test_clip_to_illustrated_reader(self):
-        self.run_cli('source_ready.py', 'segment.mp4', '--duration', self.duration, '--receipt', 'ready.json')
-        self.run_cli('capture_frames.py', 'segment.mp4', '--output', 'frames', '--times', 0, self.duration / 2,
-                     '--reason', 'Portability probe, not semantic coverage')
-        self.run_cli('frame_sheet.py', 'segment.mp4', '--end', min(self.duration, 4), '--tiles', 6,
-                     '--output', 'preview.jpg')
+        stills = json.loads(self.run_cli('video_tools.py', 'still', 'segment.mp4', '--output', 'frames',
+                                         '--times', 0, self.duration / 2))
+        self.assertEqual(len(stills['frames']), 2)
+        self.run_cli('video_tools.py', 'frames', 'segment.mp4', '--end', min(self.duration, 4),
+                     '--tiles', 6, '--output', 'preview.jpg')
+        end = int(self.duration + 0.5)
         (self.work / 'lesson.md').write_text(
             '# From a frame to an explanation\n\n## Observe before interpreting\n\n'
+            f'Fixture interval: `0:00-{end // 60}:{end % 60:02}`.\n\n'
             '![An unreviewed frame from the supplied clip](frames/frame-001.png)\n\n'
             '*Source capture; semantic review pending.*\n\n## What has been established?\n\n'
             '<details markdown="1"><summary>Check your answer</summary>\n\n'
             'Only that the source decoded and this reader works.\n\n</details>\n', encoding='utf-8')
+        self.run_cli('lint_lesson.py', 'lesson.md', '--coverage', self.duration, '--strict')
         self.run_cli('render_lesson.py', 'lesson.md', 'reader.html')
         self.run_cli('check_reader.py', 'reader.html', '--output', 'browser')
-        self.assertTrue(self.load('ready.json')['full_decode_passed'])
-        self.assertEqual(len(self.load('frames/capture.json')['frames']), 2)
-        self.assertTrue(self.load('frames/capture.json')['source_size_mtime_unchanged'])
+        self.assertEqual(self.load('browser/checks.json')['structure']['image_count'], 1)
         self.assertEqual(self.load('browser/checks.json')['answer_count'], 1)
         with Image.open(self.work / 'browser/reader-1440.jpg') as shot:
             self.assertEqual((shot.format, shot.size), ('JPEG', (1440, 1000)))

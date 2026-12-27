@@ -12,7 +12,7 @@ Use this skill when standard search/fetch (`exa` / `parallel`) misses replies, f
 
 | Source | Primary path (free / fast) | Fallback / deeper capture |
 | :--- | :--- | :--- |
-| **YouTube** | `yt-dlp --skip-download --write-subs --write-auto-subs --sub-lang en` or `--dump-json` (installed). For study/learning goals, use `learn-from-video`. | `yt-dlp --write-comments --skip-download` for top comments. |
+| **YouTube** | `yt-dlp --skip-download --write-subs --write-auto-subs --sub-langs en "<URL>"` for captions, or `--dump-json` for metadata (installed). Only if picture or sound is needed: `yt-dlp -t mp4 -f "bv*[height<=1080]+ba/b" "<URL>"`. For study or workflow tasks, then hand the local captions/media to `learn-from-video`. | `yt-dlp --write-comments --skip-download` for top comments. |
 | **Docs, articles & public forums (e.g. NTLite)** | Try shared `parallel` `web_fetch` (objective-filtered) or `exa` `web_fetch_exa` first. For full verbatim Markdown: `curl -sL "https://r.jina.ai/<URL>"`. | Install/run `defuddle` or `scrapling` on demand (see below). |
 | **X / Twitter** | Single post/quote JSON in ~0.4s: `curl -sL "https://api.fxtwitter.com/<user>/status/<id>"`. | Replies and auth-walled timelines/feeds: signed-in local Chrome via `chrome-devtools` CLI. |
 | **Instagram** | `gallery-dl` (installed) for media. | Login-walled pages or interactive browsing: signed-in local Chrome via `chrome-devtools` CLI. |

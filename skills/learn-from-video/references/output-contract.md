@@ -1,30 +1,23 @@
-# Markdown lessons and offline readers
+# Lessons and offline readers
 
-For standalone Markdown lessons, coursebooks and self-contained offline HTML readers. `S` is this skill’s `scripts` directory and `W` is your output directory.
+`S` = this skill's `scripts`. `OUT` = permanent deliverables (`lesson.md`, `figures/`, `lesson.html`). `TMP` = disposable scratch outside repos; never put deliverables there.
 
-## Editorial & cross-channel quality bar
+## Editorial bar
 
-- **Preserve distinct substance at proportional density:** Teach every distinct mechanism, numerical value, table/chart reading, worked example, speaker caveat, audience Q&A insight, and no-slide verbal explanation **once** in its strongest format. Cut filler and duplicate recap tables, never distinct claims or caveats.
-- **Cross-check speech against visuals:** Read on-screen bullets, tables, axis directions, units, scales, and legends alongside speech to catch live spoken slips, reversed definitions, and slide-vs-speech contradictions.
-- **Audit evidence & verify consequential claims:** Check what demos, polls, derivations, or experiments actually control for (missing control arms, baselines, confounds, unstated assumptions) and verify consequential domain claims or material updates against current primary sources.
-- **Clean epistemic boundaries, zero boilerplate:** Keep *source presentation*, *direct corrections / design limits*, and *modern updates* distinct in prose or callouts. State genuine inferential or safety limits sharply once where they change understanding; never emit generic CYA disclaimers (*"for educational purposes only"*, *"as an AI"*).
-- **Honest partial-channel provenance:** If any chapter relied on audio+stills or captions+stills instead of full video, include one plain-language closing sentence naming the channels used and any unrecovered motion or audio intervals.
+- **Teach each distinct idea once, in its strongest form.** Keep mechanisms, numbers, worked examples, caveats, Q&A insights and explanations given without a slide. Cut filler and duplicate recaps.
+- **Cross-check speech against the screen.** Verify labels, units, axes, scales and final states. Catch spoken slips and slide contradictions.
+- **Audit claims.** Check what a demo or experiment controls for: baselines, confounds, unstated assumptions. Verify consequential or dated claims against primary sources.
+- **Separate the source from your additions.** Put these beside the claim: `> **Correction:**`, `> **Design limit:**`, `> **Modern update:**`. State a real limit once. Never add generic disclaimers.
+- **Be honest about partial channels.** If any part lacked full video + audio, close with one sentence naming the channels used and what was not recovered.
+- **Keep the pipeline out of the prose:** no local paths, clip-relative times, frame counts or script names.
 
-## Author a Markdown file
+## Markdown structure
 
-- **Structure:** Use a single `#` title (0–1 per file in multi-file coursebooks, at least 1 across the set), distinct headings, and a blank line before every list.
-- **Dense source timestamps:** Anchor every coherent passage (`<=10 min`), Q&A, no-slide explanation, and session tail with original source time ranges in inline code, e.g., `` `14:22–18:40` `` or `` `Day 1 01:40:15–01:45:40` ``. Identify the recording when covering multiple videos. Avoid overbroad umbrella ranges (`>10 min`); `--coverage` credits only their endpoints.
-- **Epistemic callouts & citations:** Place corrections, design limits, and updates beside the claim using `> **Correction:**`, `> **Design limit:**`, `> **Modern update:**` (or `> [!CORRECTION]`, `> [!LIMIT]`, `> [!UPDATE]`). Match every inline citation `[1]` to a numbered entry (`- [1] [Title](https://example.org/)`) under `## Sources` or `## References`, renumbered consistently across chapters.
-- **Zero pipeline leakage:** Keep local file paths (`C:\...`, `/Users/...`), clip-local offsets (`at 01:20 in the clip`), frame/packet counts (`extracted 12 frames`), and script names (`slice_clip.py`, `frame_sheet.py`, etc.) out of learner prose.
-- **Figures:** Prefer matching PDF originals; capture the recording (`capture_frames.py`) for live annotations, cursor context, or states absent from slides. Verify labels, scales, axes, and legends at reading size. Preserve original bytes/credits; label added teaching diagrams clearly and link them as local `.svg` files (never paste raw inline `<svg>`). Keep figures inside the lesson directory with alt text and an italic caption explaining *what to notice*:
-
-```markdown
-![Two runs on the same axes](figures/runs.png)
-
-*The curves separate only after the intervention. Source at `04:20`.*
-```
-
-- **Equations & retrieval checks:** Use Unicode or Presentation MathML (`<math>`) for equations, never raw `$...$` or `$$...$$` LaTeX, active HTML, or literal strikethrough. Place answers in collapsible disclosures (2–3 quick checks for short clips; deeper application problems for full lectures):
+- One `#` title, distinct headings, and a blank line before every list.
+- Backtick original source times on every coherent passage, Q&A and tail: `` `0:00-4:00` `` or `` `00:00-04:00` ``. For several recordings, prefix the label: `` `Talk B 0:00-6:00` ``. Keep ranges to 10 minutes or less; coverage credits only the endpoints of wider ones.
+- Add `## Sources` only when citing `[N]`. Number entries from 1: `- [1] [Title](https://example.org/)`.
+- Use Unicode or Presentation MathML (`<math>`), never raw `$...$`.
+- Put retrieval checks in `<details>`: 2-3 for a short clip, applied problems for a lecture.
 
 ```markdown
 <details markdown="1"><summary>Check your answer</summary>
@@ -34,26 +27,40 @@ Explain why the answer follows and where it would change.
 </details>
 ```
 
+**Figures:** use the original slide or PDF when it matches; otherwise capture a clean still. Check legibility at reading size. Rename kept images by content, and give each alt text and an italic caption saying what to notice.
+
+```text
+python S/video_tools.py still SOURCE.mp4 --output OUT/figures --times 260 415.5
+```
+
+```markdown
+![Two runs on the same axes](figures/runs.png)
+
+*The curves separate only after the intervention. Source at `04:20`.*
+```
+
 ## Verify and render
 
-Run the deterministic linter before delivering Markdown or rendering HTML. Resolve all errors and review warnings. For a complete lesson, add `--coverage` with the recording's duration and `--strict`:
+Lint with the real duration. Fix every error and review every warning:
 
 ```text
-python S/lint_lesson.py W/lesson.md
-python S/lint_lesson.py W/lesson.md --coverage 00:08:30 --strict
+python S/lint_lesson.py OUT/lesson.md --coverage 00:08:30 --strict
+python S/lint_lesson.py OUT/lesson.md --coverage "Talk A=10:00" --coverage "Talk B=08:30" --strict
 ```
 
-When you watched the recording directly, the duration is enough: no timeline or slices. Add `--allow-gaps` only for a verified break. The check flags uncovered gaps of 120s or more (lower `--min-gap` for short clips) and any lesson with no source timestamps. It is a backstop, not proof that every passage was watched or understood. If you mapped a [long recording](long-recordings.md), pass its timeline and any verified gaps instead:
+Coverage auto-scales its gap limit for short clips (30-120 s; override with `--min-gap`). Reopen each flagged window, then teach what was missed. Never add a timestamp for a passage you did not inspect. For a break you confirmed by watching and listening, pass `--allow-gaps TMP/gaps.json`:
+
+```json
+[{"start": "00:45:00", "end": "00:52:00", "reason": "coffee break", "source": "Talk A"}]
+```
+
+Omit `source` for a single recording. A pass shows where timestamps fall, not that the lesson is right.
+
+For an offline HTML reader (requires `markdown`, `beautifulsoup4` and Pillow to render; `websockets` and Chromium or Edge to check), set the language with `--lang`:
 
 ```text
-python S/lint_lesson.py W/lesson.md --coverage W/timeline.json --allow-gaps W/gaps.json --strict
+python S/render_lesson.py OUT/lesson.md OUT/lesson.html --lang en
+python S/check_reader.py OUT/lesson.html --output TMP/render-check
 ```
 
-For a self-contained offline HTML reader, use fresh output paths and set the BCP 47 language via `--lang` or frontmatter `lang:` (rendering needs `markdown`, `beautifulsoup4`, and `Pillow`; browser checks also need `websockets` and Chromium/Edge):
-
-```text
-python S/render_lesson.py W/lesson.md W/reader.html --lang en
-python S/check_reader.py W/reader.html --output W/render-check
-```
-
-Inspect the rendered output for readable figures, equations, and tables, and resolve any browser-check failures before delivery.
+Look at the rendered figures, equations and tables, and fix any check failure before delivery.

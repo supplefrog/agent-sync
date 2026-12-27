@@ -15,13 +15,15 @@ SOURCE_DEF_LINE_RE = re.compile(
 # Ignore Markdown links like [2024](https://...), ref-defs [1]:, escapes \[1], and image alts ![1].
 INLINE_CITE_RE = re.compile(r'(?<![\\!\[])\[(\d+)\](?![(:])')
 
-# Timestamps: HH:MM:SS / H:MM:SS or two-digit MM:SS (avoids ratios like 1:10 or 8:00).
-TS_PART = r'(?:\d{1,2}:[0-5]\d:[0-5]\d|\d{2,}:[0-5]\d)'
+# Groups 1 and 2 must stay the clocks: the reader uses their offsets to retain the label.
+TS_PART = r'\d{1,3}:[0-5]\d(?::[0-5]\d)?'
+# Labels are words or identifiers, not paths, options, dates or SQL-style commands.
+TS_LABEL = r'(?![A-Z]{2,}\s+[A-Z]{2,}\b)[^\W\d_][\w.-]*(?:[ \t]+[\w][\w.-]*)*:?'
 TS_SPAN_RE = re.compile(
-    rf'^\s*(?:~?\s*(?:Day\s+\d+\s+)?)?({TS_PART})(?:\s*[-–—]\s*(?:~?\s*)?({TS_PART}))?\s*$'
+    # Lowercase words followed by a lone clock look like shell commands, not citations.
+    rf'^\s*(?!(?:[a-z]+[ \t]+)+{TS_PART}\s*$)(?:{TS_LABEL}\s+)?'
+    rf'~?\s*({TS_PART})(?:\s*[-–\u2014]\s*~?\s*({TS_PART}))?\s*$'
 )
-TS_INLINE_RE = re.compile(rf'(?<![\d:])({TS_PART})(?![\d:])')
-TS_RANGE_RE = re.compile(rf'(?<![\d:])({TS_PART})\s*[-–—]\s*({TS_PART})(?![\d:])')
 
 # Quiet epistemic marginalia labels shared across docs, lint, and reader.
 EPISTEMIC_MAP = {
@@ -53,31 +55,11 @@ MATHML_ATTRS = {
     'maxsize', 'separator',
 }
 
-# Prose-only pipeline leakage (skipped inside fenced code blocks and inline code spans).
+# Only unmistakable local or clip-specific references, not ordinary media vocabulary.
 PROSE_LEAK_RE = re.compile(
-    r'(?<![A-Za-z0-9_])[A-Za-z]:[\\/]|'
-    r'(?<![A-Za-z0-9_])/(?:Users|home|tmp|var/folders)/[^\s)\]]+|'
-    r'file:///|'
-    r'\bd\d+_p\d+\.(?:mp4|wav|m4a|opus|mp3|ogg|flac)\b|'
-    r'\bpacket-\d+\.(?:mp4|wav|m4a|opus|mp3|ogg|flac)\b|'
-    r'\bframe-\d+\.(?:png|jpe?g|webp)\b|'
-    r'\b(?:scout[_-]?manifest|capture|readiness)\.json\b|'
-    r'\b(?:capture_frames|check_reader|clean_vtt|frame_sheet|lesson_grammar|lint_lesson|map_timeline|'
-    r'media_common|render_lesson|scout_video|slice_clip|source_ready)\.py\b|'
-    r'\b(?:at|around)\s+\d{1,2}:[0-5]\d(?::[0-5]\d)?\s+(?:in|of)\s+(?:the\s+)?(?:clip|packet|slice)\b|'
-    r'\b(?:extracted|captured|inspected|sampled)\s+\d+\s+(?:frames?|tiles?|keyframes?)\b',
-    re.I,
-)
-
-# Generic CYA disclaimer phrases (non-blocking warning unless --strict).
-BOILERPLATE_RE = re.compile(
-    r'\b(?:'
-    r'this (?:lesson|article|guide|content|material) is (?:for )?(?:educational|informational) purposes only|'
-    r'this is not (?:medical|clinical|legal|financial|professional) advice|'
-    r'not intended (?:to|as a) (?:diagnose|treat|substitute for professional)|'
-    r'as an ai(?: language model)?'
-    r')\b',
-    re.I,
+    r'(?<![\w/])[A-Za-z]:[\\/]|(?<![\w/])/(?:Users|home|tmp|var/folders|mnt|Volumes)/\S+|'
+    r'file:///|\b(?:video_tools|lint_lesson|render_lesson)\.py\b|'
+    rf'\bat\s+{TS_PART}\s+in\s+the\s+clip\b', re.I,
 )
 
 # Frontmatter extractor (optional leading YAML block for lang: etc.).
@@ -148,7 +130,7 @@ def plain_heading_text(raw):
 
 
 def slugify_heading(value, separator='-'):
-    """Unicode-aware heading slugger shared by render_lesson.py (toc) and lint_lesson.py."""
+    """Unicode-aware heading slugger for the reader table of contents."""
     text = unicodedata.normalize('NFKC', value).strip().lower()
     cleaned = []
     for ch in text:
