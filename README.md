@@ -29,7 +29,7 @@ Strict lint runs before destination writes. Setup refreshes the Git pre-commit c
 
 `tools/hooks/destructive_guard.js` checks shell commands for protected-root deletion and destructive disk operations. It is an accident guard, not a sandbox: it does not execute or fully interpret shell code. Parser/runtime faults fail open.
 
-Setup registers Pi's `tool_call` extension (including nested bash and powershell calls), merges Claude's shell PreToolUse hook and updates Codex's Bash hook in `config.toml`. Verify the local Node path in the sync tool. Review and trust changed hooks in the host; setup never manufactures trust hashes. Antigravity's stdin adapter is tested but not installed pending fresh-session verification. Restart hosts after registration.
+Setup registers Pi's `tool_call` extension (including nested bash and powershell calls), merges Claude's shell PreToolUse hook and updates Codex's Bash hook in `config.toml`. For Antigravity, setup replaces only the named `destructive-guard` entry (`PreToolUse` on `run_command`) in `~/.gemini/config/hooks.json` and each existing `~/.t3/userdata/providers/antigravity/*/config/` directory's `hooks.json`. Verify the local Node path in the sync tool. Review and trust changed hooks in the host; setup never manufactures trust hashes. Restart hosts after registration.
 
 ## Verify
 

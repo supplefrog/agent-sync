@@ -96,10 +96,15 @@ test('Codex and Claude: exit zero and PreToolUse denial', () => {
     assert.ok(out.permissionDecisionReason);
   }
 });
-test('Antigravity: exit zero and top-level denial', () => {
-  const out = cli({ hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { CommandLine: 'ri ~' } } });
+test('Antigravity: explicit allow and deny using the event cwd', () => {
+  const event = { hookEventName: 'PreToolUse', cwd: require('node:os').homedir(),
+    toolCall: { name: 'run_command', args: { CommandLine: 'git status' } } };
+  assert.deepEqual(cli(event), { decision: 'allow' });
+  event.toolCall.args.CommandLine = 'ri *';
+  const out = cli(event);
   assert.equal(out.decision, 'deny');
   assert.ok(out.reason);
+  assert.equal(cli({ ...event, cwd: {} }), undefined);
 });
 test('silent on safe, unrelated and malformed input', () => {
   for (const input of ['oops', {}, { tool_input: { command: 'git status' } }]) assert.equal(cli(input), undefined);

@@ -192,11 +192,13 @@ if ($hasAntigravitySkills) {
     $verifiedJunctions += $geminiSkills
 }
 
+$antigravityHooks = @((Join-Path $HomeDir '.gemini\config\hooks.json'))
 $t3AgyRoot = Join-Path $HomeDir '.t3\userdata\providers\antigravity'
 if (Test-Path -LiteralPath $t3AgyRoot -PathType Container) {
     Get-ChildItem -LiteralPath $t3AgyRoot -Directory | ForEach-Object {
         $cfgDir = Join-Path $_.FullName 'config'
         if (Test-Path -LiteralPath $cfgDir -PathType Container) {
+            $antigravityHooks += Join-Path $cfgDir 'hooks.json'
             $t3SkillsLink = Join-Path $cfgDir 'skills'
             Ensure-DirectoryJunction -LinkPath $t3SkillsLink -TargetPath $geminiSkills
             $verifiedJunctions += $t3SkillsLink
@@ -230,6 +232,9 @@ $defaultArgs = @('--defaults', $harnessDefaults, '--rules-home', $HomeDir)
 if ($SkipCodex) { $defaultArgs += '--skip-codex' }
 if (Test-Path -LiteralPath $mcpsManifest -PathType Leaf) {
     $defaultArgs += @('--mcps', $mcpsManifest)
+}
+foreach ($hooksPath in $antigravityHooks) {
+    $defaultArgs += @('--antigravity-hooks', $hooksPath)
 }
 $defaultArgs += @('--claude-settings', (Join-Path $claudeDir 'settings.json'))
 $defaultArgs += @('--pi-settings', (Join-Path $piAgentDir 'settings.json'), '--pi-mcp', (Join-Path $piAgentDir 'mcp.json'))

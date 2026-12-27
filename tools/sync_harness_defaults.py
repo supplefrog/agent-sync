@@ -1,6 +1,7 @@
 """Sync portable harness defaults and Pi MCPs from agent-sync.
 
 Single source of truth for:
+- Antigravity named guard in Gemini and T3 provider hooks.json files
 - Claude Code managed defaults (~/.claude/settings.json)
 - Pi managed defaults (~/.pi/agent/settings.json) + codemode MCPs (~/.pi/agent/mcp.json from mcps.json)
 - Codex managed lean toggles (~/.codex/config.toml, preserving all unrelated tables/comments)
@@ -86,6 +87,11 @@ def _guard_settings(config: dict, host: str) -> None:
             raise HarnessSyncError("Expected Pi extensions array")
         if not any(isinstance(e, str) and Path(e) == path for e in extensions):
             extensions.append(path.as_posix())
+    elif host == "antigravity":
+        config["destructive-guard"] = {"PreToolUse": [{
+            "matcher": "run_command",
+            "hooks": [{"type": "command", "command": GUARD_COMMAND, "timeout": 5}],
+        }]}
     elif host == "claude":
         hooks = config.setdefault("hooks", {})
         groups = hooks.setdefault("PreToolUse", [])
@@ -464,6 +470,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Sync portable harness defaults from agent-sync.")
     parser.add_argument("--defaults", type=Path, required=True, help="Path to harness-defaults.json")
     parser.add_argument("--mcps", type=Path, help="Path to mcps.json (for Pi codemode MCP sync)")
+    parser.add_argument("--antigravity-hooks", type=Path, action="append", default=[])
     parser.add_argument("--claude-settings", type=Path)
     parser.add_argument("--pi-settings", type=Path)
     parser.add_argument("--pi-mcp", type=Path)
@@ -487,6 +494,10 @@ def main(argv: list[str] | None = None) -> int:
     defaults["pi"].update(defaultProvider=pi["provider"], defaultModel=pi["model"], defaultThinkingLevel=pi["effort"])
     defaults["codex"].update(model=codex["model"], model_reasoning_effort=codex["effort"])
     statuses: list[str] = []
+
+    for path in args.antigravity_hooks:
+        st = sync_json_file(path, {}, host="antigravity")
+        statuses.append(f"antigravity-hooks({path})={st}")
 
     if args.claude_settings and isinstance(defaults.get("claude"), dict):
         st = sync_json_file(args.claude_settings, defaults["claude"], host="claude")

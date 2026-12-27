@@ -141,8 +141,9 @@ function decision(input) {
   const args = ag ? ag.args : input.tool_input;
   const command = ag ? args?.CommandLine : typeof args === 'string' ? args : args?.command;
   const why = reason(command, args?.Cwd || input.cwd || undefined);
+  if (ag) return why ? { decision: 'deny', reason: why } : { decision: 'allow' };
   if (!why) return;
-  return ag ? { decision: 'deny', reason: why } : {
+  return {
     hookSpecificOutput: {
       hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why,
     },

@@ -160,8 +160,27 @@ trusted_hash = "unchanged"
             self.assertEqual(hooks["state"], {"keep": {"trusted_hash": "unchanged"}})
             self.assertEqual(hooks["PreToolUse"], [{"matcher": "^Bash$", "hooks": [other, {
                 "type": "command", "command": "& " + cmd, "timeout": 13, "statusMessage": "Keep this"}]}])
-            for path in (".gemini/config/hooks.json", ".codex/hooks.json"):
-                self.assertFalse((self.home / path).exists())
+            self.assertFalse((self.home / ".codex/hooks.json").exists())
+
+    def test_antigravity_named_guard_in_all_configs(self):
+        providers = self.home / ".t3/userdata/providers/antigravity"
+        paths = [self.home / ".gemini/config/hooks.json",
+                 providers / "one/config/hooks.json", providers / "two/config/hooks.json"]
+        other = {"audit": {"PreToolUse": [{"matcher": "run_command", "hooks": []}]}}
+        for path in paths:
+            path.parent.mkdir(parents=True)
+            if path != paths[-1]:
+                path.write_text(json.dumps({**other, "destructive-guard": {"stale": True}}))
+        cmd = f'"{shd.NODE}" "{(self.repo / "tools/hooks/destructive_guard.js").as_posix()}"'
+        guard = {"destructive-guard": {"PreToolUse": [{"matcher": "run_command",
+                 "hooks": [{"type": "command", "command": cmd, "timeout": 5}]}]}}
+        self.setup_links()
+        for path in paths:
+            expected = guard if path == paths[-1] else {**other, **guard}
+            self.assertEqual(json.loads(path.read_bytes()), expected)
+        before = [(p.read_bytes(), p.stat().st_mtime_ns) for p in paths]
+        self.setup_links()
+        self.assertEqual([(p.read_bytes(), p.stat().st_mtime_ns) for p in paths], before)
 
 
 class SyncHarnessDefaultsTests(unittest.TestCase):
