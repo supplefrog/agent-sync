@@ -25,6 +25,16 @@ Strict lint runs before destination writes. Setup refreshes the Git pre-commit c
 - `skills/<name>/SKILL.md` is shared via `~/.agents/skills`, Claude per-skill junctions and Antigravity links. Use `skills-codex/` or `skills-antigravity/` only for exclusive skills. Unmanaged Claude and Codex entries remain untouched.
 - `mcps.json` feeds Pi codemode and Codex through the sync scripts. Mirror shared entries to T3 with `t3_mcp_server_update`. `tools/codex_workspace_mcp.py` handles Codex-only workspace and cloud operations.
 
+## Native video in Pi
+
+After setup, start a fresh Pi session or use `/reload`. Ask: “Use native video on this MP4 and tell me when the sound changes.” Pi can discover `video_view` via `tool_search`. Call it directly, not through codemode. No default tool declaration, MCP server, npm install or local decoder is required. The declaration remains on that branch once discovered.
+
+This uses the existing ChatGPT Codex login and OpenAI's hosted Video Understanding service. It requires a supported audio-capable model. **Approval uploads the entire local MP4 or WebM (up to 512 MiB) to OpenAI**, even for a short window. The upload stays on the account. Pi holds a file-sized snapshot in memory while uploading so concurrent edits cannot change the outgoing stream. In a UI, confirm the canonical path. A person starting headless Pi can authorize a specific absolute path with `--video-upload <path>` for that process. Never relaunch Pi to bypass a denial.
+
+The model chooses windows, cadence and modalities. Reuse `source_ref` within the session and follow `next_cursor` with the same parameters for pending pages. A timestamped sample is not proof of a frame-exact edit. The extension keeps media in memory for the current run; Pi history can retain paths, references, metadata and answers. Don't switch private sessions to other providers. Service availability and limits can change; failures do not trigger local sampling or paid API calls.
+
+Adapted only the video path from [pi-openai-codex-compat](https://github.com/2h2d-co/pi-openai-codex-compat/tree/6f9f28098bd7200706e7c01cd9361099d281f88e) ([MIT](tools/pi/video/LICENSE)).
+
 ## Destructive command guard
 
 `tools/hooks/destructive_guard.js` checks shell commands for protected-root deletion and destructive disk operations. It is an accident guard, not a sandbox: it does not execute or fully interpret shell code. Parser/runtime faults fail open.
@@ -36,7 +46,7 @@ Setup registers Pi's `tool_call` extension (including nested bash and powershell
 ```powershell
 python -B tools/lint_agent_sync.py --strict
 python -B -m unittest discover -s tests
-node --test tests/test_destructive_guard.js
+node --test tests/test_destructive_guard.js tests/test_pi_video*.js
 ```
 
 Lint caps the largest composed prompt plus skill descriptions at 16,000 bytes and the four meta-skills plus `evals/roles.md` at 30,000 tracked bytes excluding license and notice files. Reader tests require the optional packages and browser listed in `tests/test_learn_from_video_reader.py`. Earlier tooling is preserved at Git tag `archive/codex-era-2026`.

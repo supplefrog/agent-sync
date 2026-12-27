@@ -150,7 +150,11 @@ trusted_hash = "unchanged"
         for _ in range(2):
             self.setup_links()
             self.assertEqual(json.loads(pi.read_text())["extensions"], [
-                "other.js", (self.repo / "tools/hooks/pi_destructive_guard.js").as_posix()])
+                "other.js", (self.repo / "tools/hooks/pi_destructive_guard.js").as_posix(),
+                (self.repo / "tools/pi/video/index.js").as_posix()])
+            defaults = json.loads(pi.read_text())["defaultTools"]
+            self.assertIn("tool_search", defaults)
+            self.assertNotIn("video_view", defaults)
             cmd = f'"{shd.NODE}" "{(self.repo / "tools/hooks/destructive_guard.js").as_posix()}"'
             hooks = json.loads(claude.read_text())["hooks"]
             self.assertEqual(hooks["Stop"], [keep])

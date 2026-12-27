@@ -74,19 +74,21 @@ def _deep_merge(base: dict, overlay: dict) -> dict:
     return result
 
 
-HOOKS = Path(__file__).resolve().parent / "hooks"
+TOOLS = Path(__file__).resolve().parent
+HOOKS = TOOLS / "hooks"
+PI_EXTENSIONS = (HOOKS / "pi_destructive_guard.js", TOOLS / "pi/video/index.js")
 NODE = "C:/Users/E/AppData/Roaming/fnm/aliases/default/node.exe"
 GUARD_COMMAND = f'"{NODE}" "{(HOOKS / "destructive_guard.js").as_posix()}"'
 
 
-def _guard_settings(config: dict, host: str) -> None:
+def _register_integrations(config: dict, host: str) -> None:
     if host == "pi":
-        path = HOOKS / "pi_destructive_guard.js"
         extensions = config.setdefault("extensions", [])
         if not isinstance(extensions, list):
             raise HarnessSyncError("Expected Pi extensions array")
-        if not any(isinstance(e, str) and Path(e) == path for e in extensions):
-            extensions.append(path.as_posix())
+        for path in PI_EXTENSIONS:
+            if not any(isinstance(e, str) and Path(e) == path for e in extensions):
+                extensions.append(path.as_posix())
     elif host == "antigravity":
         config["destructive-guard"] = {"PreToolUse": [{
             "matcher": "run_command",
@@ -119,7 +121,7 @@ def sync_json_file(target_path: Path, overlay: dict, *, host: str = "") -> str:
                 raise HarnessSyncError(f"Expected JSON object in {target_path}")
             current = parsed
     merged = _deep_merge(current, overlay)
-    _guard_settings(merged, host)
+    _register_integrations(merged, host)
     next_text = json.dumps(merged, indent=2) + "\n"
     if existing_text == next_text:
         return "unchanged"

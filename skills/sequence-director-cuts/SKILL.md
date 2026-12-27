@@ -14,6 +14,8 @@ description: Text-only source-footage cut lists and keep-interval comparisons on
 - For a with/without comparison, get the baseline in a fresh context with the same source, brief, permissions and evidence budget but no editorial guidance or candidate lists. Freeze both lists before comparing. Disclose any prior exposure and distinguish direct use of guidance from a full editor run. For comparison alone, use the supplied lists without claiming independent review.
 - Identify the source and clock. Check decode errors, missing or corrupt audio/video, PTS discontinuities and A/V drift across the source. State what was checked and whether native playback and listening were available. Stills, transcripts and metadata are not playback. Separate supplied notes and estimates from confirmed edges: inspect consecutive decoded source frames across both edges (or verify a file endpoint), retain timestamp evidence, and flag gaps or uncertain boundaries.
 
+In Pi, search for `video_view` with `tool_search` and call it directly for native video if hosted analysis is allowed. This uploads the entire file to OpenAI, even for a short window. Reuse the source reference, follow pending pages and verify which times and modalities arrived. Do not claim continuous playback, exact boundaries or audio evidence from incomplete coverage. If native-only was requested and unavailable, stop rather than substitute stills.
+
 ## Mechanical check
 
 One UTF-8 JSON file per source and version, exactly these fields (synthetic example, replace the digest):
