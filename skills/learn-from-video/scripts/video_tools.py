@@ -537,6 +537,9 @@ def verify_timeline(path, info, duration, anchors=(), mux_tick=None):
     zero = round(Fraction(info['format']['start_time']) / tick)
     offset = float(zero * tick)
     skew = float(mux_tick / 2) if mux_tick and mux_tick > tick else 0
+    # Some ffprobe builds intermittently return no packets for a bare TIME%.
+    # Use an explicit packet count to read to EOF without clipping high PTS.
+    to_eof = f'+#{sys.maxsize}'
     seeks = []
     for i, (expected, _, _, last_gop) in enumerate(anchors):
         at = f'{offset + expected / 1e6 + skew:.6f}' if i else ''
@@ -545,14 +548,14 @@ def verify_timeline(path, info, duration, anchors=(), mux_tick=None):
             # Fragment indexes use DTS. Seeking just before the next PTS can
             # return the next GOP. Start at the actual copied anchor instead,
             # checking for omitted keyframes through the cut (or EOF).
-            stop = ''
+            stop = to_eof
             if i + 1 < len(anchors):
                 next_start = anchors[i + 1][0]
                 stop = f'{offset + (next_start - 1) / 1e6 - skew:.6f}'
         seeks.append(f'{at}%{stop}')
     extra_tail = not anchors or not anchors[-1][3]
     if extra_tail:
-        seeks.append(f'{offset + duration / 1e6:.6f}%')
+        seeks.append(f'{offset + duration / 1e6:.6f}%{to_eof}')
     packets = probe(path, ','.join(seeks))['packets']
     if not packets or (extra_tail and len(packets) <= len(anchors)):
         raise ValueError('Cannot verify final picture timestamps; use an indexed stream copy')
