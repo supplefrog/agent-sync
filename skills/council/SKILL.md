@@ -5,39 +5,48 @@ description: Trigger when the user says 'council', or when escalating a deadlock
 
 # Council
 
-Before an audit, address outstanding PR comments, fix known issues, and run
-relevant checks. Give council the updated implementation; do not defer known
-fixes until reviews return. If the user wants to discard the implementation
-and explore new ideas, skip fixes to code being replaced.
+Fix known issues and run relevant checks before an audit only when keeping the
+current architecture. If the premise itself may be wrong or the user wants to
+explore a cleaner approach, run the premise check first instead of patching
+code you may delete.
 
 Bring in three delegates when the user invokes `council`, or when escalating a
 genuine deadlock or high-stakes multi-family architecture fork (keep routine
-reviews on a single fresh-context `xhigh` blind critic per `AGENTS.md`). Use one strong model from each of three
-different model families at `xhigh` reasoning effort. Two models may share a
-provider or gateway as long as they come from different families. If the user's
-instructions name council members, use those. Otherwise use the Council roles in the generated Live models table, each through its assigned provider.
+reviews on a single fresh-context `xhigh` blind critic per `AGENTS.md`). Use one
+strong model from each of three different model families at `xhigh` reasoning
+effort. Two models may share a provider or gateway as long as they come from
+different families. If the user's instructions name council members, use those.
+Otherwise use the Council roles in the generated Live models table, each through
+its assigned provider.
 
 In T3 Code, use `orchestrator_capabilities` to resolve the models, then
 `delegate_task` to start one delegate per model in parallel. Elsewhere, use
 the harness's subagent tools. If you cannot reach three model families, or a
 named member is unavailable, report it instead of substituting.
 
-Give each delegate the request and relevant context. For review or feedback,
-keep their work read-only. Collect their responses and summarize the useful
-findings, disagreements, and recommended next steps.
+Give each delegate the request, relevant context, and the target runtime's real
+tool capabilities (so delegates on different harnesses do not assume only their
+own tools exist). For review or feedback, keep their work read-only and require
+a **premise check before line-level review**:
+- Verify the deliverable against actual target runtime and platform capabilities
+  (not just the deliverable's assumed constraints). Ask whether the layer solves
+  the real goal or wraps an obsolete workaround.
+- If the architecture is fit for purpose, state that in one line and focus on
+  blocking defects; never invent a rewrite for clean, right-sized code.
+- If the premise is wrong or a major layer should be deleted or inverted, flag
+  that as the top blocker ahead of line-level bugs, and pause incremental
+  patching until the architecture fork is resolved.
 
-Do not wait idle. When a result arrives, check its findings against the code
-at once and decide what to fix while the other delegates run. Do not edit
-files while a delegate still reviews the same checkout. If the user's
-instructions mark a delegate as non-blocking, do not wait for it; treat a
-late result as feedback and do not record its score.
+Collect their responses and summarize the useful findings, disagreements, and
+recommended next steps. Do not wait idle: check each result against the code as
+it arrives, without editing files while another delegate still reviews the same
+checkout. If the user marks a delegate non-blocking, do not wait for it; treat a
+late result as feedback and omit its score.
 
-For a code review, ask each delegate for a score out of 10.
-Count each full review pass as one round.
-A fresh review after fixes starts a new round.
-
-If the work ends in a pull request, put the results in the PR description.
-Put this section before the model and harness line at the end:
+For a review, ask each delegate for a score out of 10. Count each full pass as
+one round; a fresh review after fixes starts a new round. Put the table in the
+PR description (before the model/harness line, never as a comment), or in the
+final reply when there is no PR:
 
 ```markdown
 ## Council review
@@ -51,12 +60,7 @@ Rounds: 2
 | Lead | 7/10 | 9/10 |
 ```
 
-If a delegate gives no score, write `no score`. Do not invent one.
-If the PR is open, edit the description. Do not post a comment for this.
-If there is no PR, put the same results in the final reply only.
-
-Fix agreed blocking defects (or adopt genuine step-function insights) and
-request a fresh review until no blocking defects remain. Follow `AGENTS.md`'s
-nit-immunity rule strictly: whenever a council runs for review or a second
-opinion, ignore non-blocking nits: they never trigger another round, widen
-scope, or drag the thread into micro-polish death loops.
+Write `no score` if a delegate omits one; never invent it. Fix agreed blocking
+defects (or adopt genuine step-function inversions) and re-review until none
+remain. Follow `AGENTS.md`'s nit-immunity rule: ignore non-blocking nits so they
+never trigger extra rounds, widen scope, or drag the thread into micro-polish.
