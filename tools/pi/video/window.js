@@ -137,7 +137,11 @@ function coverage(header, media, request, pages, stop, unknown) {
     // A research grid is not a source frame clock. Flag holes relative to the request,
     // not a synthetic count of missing source frames. Allow nanosecond label rounding.
     const step = rate ? 1 / rate : Infinity;
-    check(!(first < start - 1e-8 || last >= end), 'Hosted frame timestamp outside requested window.');
+    const edgeUncertain = first < start || last >= end;
+    // A decimal 1 ns offset can round up by a floating-point unit on either clock.
+    const tolerance = seconds => 1e-9 + Number.EPSILON * Math.max(1, seconds);
+    check(!(start - first > tolerance(start) || last - end > tolerance(end)),
+      'Hosted frame timestamp outside requested window.');
     for (let i = 1; i < times.length; i++) {
       const gap = times[i] - times[i - 1];
       check(gap > 0, 'Repeated or out-of-order hosted frame timestamps.');
@@ -146,9 +150,9 @@ function coverage(header, media, request, pages, stop, unknown) {
     }
     if (!cursor && first - start >= step - 1e-8) gaps++;
     if (!header.next_cursor && end - last > step + 1e-8) gaps++;
-    const incomplete = !rate || uncertain || unknown.has('frame_count') || unlabeled || gaps;
+    const incomplete = !rate || uncertain || edgeUncertain || unknown.has('frame_count') || unlabeled || gaps;
     const status = !count ? (header.next_cursor ? 'pending' : 'missing') : incomplete ? 'partial' : 'sampled';
-    result.frames = { status, count, unlabeled, first_seconds: first, last_seconds: last,
+    result.frames = { status, count, unlabeled, edge_uncertain: edgeUncertain, first_seconds: first, last_seconds: last,
       max_gap_seconds: times.length > 1 ? maxGap : null, grid_gaps: rate ? gaps : null, source_frames_verified: false };
     if (status !== 'sampled') result.partial = true;
   }

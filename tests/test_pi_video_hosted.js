@@ -315,10 +315,18 @@ test('auto-paging stops on a denial inside a later error or success, not on exac
 
   const limited = rate(0.001).result.structuredContent;
   const messages = ['Request failed with HTTP 403.', '(HTTP 403)', 'HTTP/1.1 403', '{"status_code":403}',
-    'code=401', '401', '403', 'Frame at 401 seconds. Extra text', '401.000s (HTTP 403)'];
+    'code=401', '401', '403', 'Frame at 401 seconds. Extra text', '401.000s (HTTP 403)',
+    'HTTP403', 'You do not have permission to view this recording.'];
   for (const denial of [
     ...messages.map(message => ({ content: [...second, text(message)] })),
     { content: [head({ next_cursor: 'page3', status_code: 403 })] },
+    { content: [head({ next_cursor: 'page3', http_status: 403 })] },
+    { content: [head({ next_cursor: 'page3', warning: 'Access denied' })] },
+    ...[{ http_status: 403, message: 'Access denied' }, ['HTTP 401']].flatMap(warning => [
+      { content: [head({ next_cursor: 'page3', warning })] },
+      { content: second, structuredContent: { warning } },
+      { content: second, warning },
+    ]),
     { content: second, status_code: '401' },
     { content: second, structuredContent: { status_code: 403 } },
     { content: second, structuredContent: { message: 'HTTP/1.1 403' } },

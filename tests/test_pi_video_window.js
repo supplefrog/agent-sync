@@ -149,6 +149,28 @@ test('4K source metadata does not overcharge smaller hosted PNGs or discount a f
   assert.equal(explicit.coverage.partial, false);
 });
 
+test('an end label rounded to nine decimals retains evidence but cannot prove inclusion', async () => {
+  const args = { end: 0.666666667, fps: 3, modalities: ['frames'] };
+  const page = [head({}), ...frame(0), ...frame(0.333333333)];
+  const exact = await batch([page], args);
+  assert.equal(exact.coverage.partial, false);
+  const rounded = await batch([[...page, ...frame(0.666666667)]], args);
+  assert.equal(rounded.frame_count, 3);
+  assert.equal(rounded.coverage.frames.status, 'partial');
+  assert.equal(rounded.coverage.frames.edge_uncertain, true);
+  await assert.rejects(batch([[...page, ...frame(0.666666669)]], args), /outside/);
+  for (const [start, end, first, last] of [[0.5, 0.7, 0.5, 0.700000001],
+    [0.8, 1, 0.799999999, 0.9], [28799.8, 28800, 28799.799999999, 28800.000000001]]) {
+    const opts = { start, end, fps: 5, modalities: ['frames'] };
+    const edge = await batch([[head({}), ...frame(first), ...frame(last)]], opts);
+    assert.equal(edge.frame_count, 2);
+    assert.equal(edge.coverage.frames.edge_uncertain, true);
+    assert.equal(edge.coverage.partial, true);
+    await assert.rejects(batch([[head({}), ...frame(start - 2e-9)]], opts), /outside/);
+    await assert.rejects(batch([[head({}), ...frame(end + 2e-9)]], opts), /outside/);
+  }
+});
+
 test('reject cycles, inconsistent pages, mismatched counts, labels and invalid continuations', async () => {
   const page = next_cursor => [head({ next_cursor })];
   await assert.rejects(batch([page('a'), page('b'), page('a')]), /cycle/);

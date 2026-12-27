@@ -112,7 +112,7 @@ const knownCodes = new Set([
 ]);
 const restrictions = [
   [/\b(policy|safety|moderation|content filter|unsafe|blocked|refused|refusal)\b/i, 'policy or safety restriction; do not retry'],
-  [/\b(denied|forbidden|unauthori[sz]ed|not (?:allowed|permitted|authorized)|access restricted|401|403)\b/i, 'access denied; do not retry'],
+  [/\b(denied|forbidden|unauthori[sz]ed|not (?:allowed|permitted|authorized)|access restricted|do not have permission|(?:http)?40[13])\b/i, 'access denied; do not retry'],
 ];
 const categories = [
   ...restrictions,
@@ -129,9 +129,15 @@ const categories = [
 // (dimensions, source times, cursors) as prose or exempt merely label-like text.
 function providerText(info, content, envelope) {
   const fields = [];
-  for (const data of [info, info?.error, info?.data, envelope]) {
-    if (record(data)) fields.push(data.status, data.status_code, data.code, data.error_code, data.audio_status,
-      data.message, data.error_message, data.error, data.detail);
+  for (const data of [info, info?.data, envelope]) {
+    if (!record(data)) continue;
+    for (const key of ['status', 'status_code', 'http_status', 'code', 'warning', 'warnings', 'error_code',
+      'audio_status', 'message', 'error_message', 'error', 'errors', 'detail', 'details']) {
+      const value = data[key];
+      // Diagnostic fields can be arrays or structured objects. Inspect the whole field,
+      // never the media, request cursor, or unrelated numerical metadata.
+      fields.push(value && typeof value === 'object' ? JSON.stringify(value) : value);
+    }
   }
   for (const item of content) {
     if (item?.type === 'text' && typeof item.text === 'string' && !frameLabel.test(item.text) && !audioLabel.test(item.text)) {
