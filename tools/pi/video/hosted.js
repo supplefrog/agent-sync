@@ -2,6 +2,7 @@
 
 // Adapted from 2h2d-co/pi-openai-codex-compat (MIT), 6f9f28098bd7200706e7c01cd9361099d281f88e:
 // video-view-client.ts and codex-transport/codex-transport-request-headers.ts.
+const { createHmac, randomBytes } = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -11,9 +12,19 @@ const API = 'https://chatgpt.com/backend-api';
 const MAX_BYTES = 512 * 1024 * 1024;
 const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const identifier = v => typeof v === 'string' && /^[a-zA-Z0-9_-]+$/.test(v);
-class VideoError extends Error {}
+
+// Only messages constructed here are safe for a transcript. Never read a caught object's fields.
+const diagnostics = new WeakMap();
+function videoError(message) {
+  const error = new Error(message);
+  diagnostics.set(error, message);
+  return error;
+}
+function diagnostic(error) {
+  return diagnostics.get(error) ?? 'OpenAI video request failed.';
+}
 function check(ok, message = 'Invalid response from OpenAI Video Understanding.') {
-  if (!ok) throw new VideoError(message);
+  if (!ok) throw videoError(message);
 }
 
 function login(token) {
@@ -28,7 +39,7 @@ function login(token) {
       }
     }
   } catch { /* Never expose token parsing errors. */ }
-  throw new VideoError('A current OpenAI Codex ChatGPT login is required.');
+  throw videoError('A current OpenAI Codex ChatGPT login is required.');
 }
 
 // Never let an upload response select an arbitrary destination or supply credentials.
@@ -85,7 +96,51 @@ async function localVideo(file, approved, use) {
 }
 
 function parse(text) {
-  try { return JSON.parse(text); } catch { throw new VideoError('Invalid JSON from OpenAI Video Understanding.'); }
+  try { return JSON.parse(text); } catch { throw videoError('Invalid JSON from OpenAI Video Understanding.'); }
+}
+
+// Classify provider text, never quote it. Key unknown fingerprints per process so they
+// distinguish repeated failures without publishing a stable hash of potentially private data.
+const fingerprintKey = randomBytes(32);
+const knownCodes = new Set([
+  'RATE_LIMITED', 'INVALID_ARGUMENT', 'INVALID_REQUEST', 'INVALID_PARAMS', 'INVALID_TIME_RANGE', 'OUT_OF_RANGE',
+  'INVALID_SOURCE_REF', 'SOURCE_NOT_FOUND', 'SOURCE_EXPIRED', 'INVALID_CURSOR', 'NOT_FOUND',
+  'UNSUPPORTED_FORMAT', 'INVALID_VIDEO', 'DECODE_ERROR', 'TIMEOUT', 'INTERNAL_ERROR', 'UNAVAILABLE',
+  'PERMISSION_DENIED', 'UNAUTHORIZED', 'FORBIDDEN', 'CONTENT_POLICY_VIOLATION', 'POLICY_VIOLATION',
+]);
+const categories = [
+  [/\b(policy|safety|moderation|content filter|unsafe|blocked|refused)\b/i, 'policy or safety restriction; do not retry'],
+  [/\b(denied|forbidden|unauthori[sz]ed|not (?:allowed|permitted|authorized)|access restricted|401|403)\b/i, 'access denied; do not retry'],
+  [/\b(expired|not found|no such (?:file|source))\b/i, 'source missing or expired'],
+  [/\b(decode|decoding|codec|unsupported (?:format|video|media)|invalid video)\b/i, 'media format or decoding error'],
+  [/\b(too (?:large|long|many frames)|(?:frame|size|duration) limit|exceeds? (?:the )?(?:maximum|limit))\b/i, 'size or duration limit'],
+  [/\b(invalid (?:arguments?|request|params?|parameters?|cursor|source ref|time range|fps|resolution)|out of (?:range|bounds))\b/i, 'invalid request or range'],
+  [/\b(timeout|timed out|deadline exceeded)\b/i, 'request timed out'],
+  [/\b(rate limit(?:ed| exceeded)?|too many requests|429)\b/i, 'unconfirmed rate limit; do not retry'],
+  [/\b(internal (?:server )?error|unavailable|overloaded)\b/i, 'service failure'],
+];
+
+function providerError(info, content = [], layer = 'MCP') {
+  const code = info?.error_code ?? info?.data?.error_code ?? info?.code;
+  const fields = [code, info?.message, info?.error_message, info?.error, info?.error?.code, info?.error?.message, info?.data?.message,
+    ...content.filter(item => item?.type === 'text').map(item => item.text)].filter(v => typeof v === 'string');
+  const text = fields.join('\n').replace(/[_-]/g, ' ');
+  const category = categories.find(([pattern]) => pattern.test(text))?.[1];
+  const label = knownCodes.has(code) ? code : undefined;
+  const detail = [label, category].filter(Boolean).join(': ') ||
+    'unrecognized error #' + createHmac('sha256', fingerprintKey).update(text).digest('hex').slice(0, 12);
+  return videoError(`${layer} ${detail}.`);
+}
+
+// Only an unambiguous server throttle can authorize retry, never prose or a mixed denial.
+function throttle(result) {
+  const { structuredContent: info, content } = result;
+  const rate = text => typeof text === 'string' && /^(?:rate[ _]limit(?:ed| exceeded)?|too many requests)[.!]?$/i.test(text);
+  return info?.error_code === 'RATE_LIMITED'
+    && Object.keys(result).every(key => ['isError', 'structuredContent', 'content'].includes(key))
+    && Object.keys(info).every(key => ['error_code', 'retry_after_seconds', 'message'].includes(key))
+    && (info.message === undefined || rate(info.message))
+    && content.every(item => item?.type === 'text' && rate(item.text) && Object.keys(item).length === 2);
 }
 
 // The sessionless MCP endpoint responds with JSON or one JSON-RPC reply via SSE.
@@ -95,7 +150,13 @@ function rpcResult(body) {
   ).filter(Boolean);
   check(messages.length === 1);
   const rpc = parse(messages[0]);
-  check(record(rpc) && rpc.jsonrpc === '2.0' && rpc.id === 1 && !('error' in rpc), 'OpenAI rejected the video request.');
+  check(record(rpc) && rpc.jsonrpc === '2.0' && rpc.id === 1, 'OpenAI rejected the video request.');
+  if ('error' in rpc) {
+    const code = rpc.error?.code;
+    const standard = Number.isInteger(code) && (code === -32700 || (code >= -32603 && code <= -32600)
+      || (code >= -32099 && code <= -32000));
+    throw providerError(rpc.error, [], standard ? `JSON-RPC ${code}` : 'JSON-RPC');
+  }
   const { result } = rpc;
   check(record(result) && Array.isArray(result.content) && !('error' in result)
     && (result.isError === undefined || typeof result.isError === 'boolean')
@@ -117,7 +178,9 @@ function viewArgs({ source_ref, start, end, fps, resolution, modalities, cursor 
 function page(content, safe) {
   check(content[0]?.type === 'text' && typeof content[0].text === 'string');
   const metadata = parse(content[0].text);
-  check(record(metadata) && !('error' in metadata) && !('error_code' in metadata) && safe(JSON.stringify(metadata)));
+  check(record(metadata));
+  if ('error' in metadata || 'error_code' in metadata) throw providerError(metadata);
+  check(safe(JSON.stringify(metadata)));
   return content.map(item => {
     check(record(item));
     const { type, text, data, mimeType } = item;
@@ -160,7 +223,7 @@ function createClient({ token, signal, fetch: send = globalThis.fetch }) {
   });
 
   // Fetch exceptions, abort reasons, HTTP bodies and service messages can all contain secrets.
-  async function limited(ms, work) {
+  async function limited(stage, ms, work) {
     const timeout = AbortSignal.timeout(ms);
     const active = signal ? AbortSignal.any([signal, timeout]) : timeout;
     try {
@@ -170,9 +233,8 @@ function createClient({ token, signal, fetch: send = globalThis.fetch }) {
       return value;
     } catch (error) {
       if (signal?.aborted) throw new DOMException('Video request cancelled.', 'AbortError');
-      if (timeout.aborted) throw new VideoError('OpenAI video request timed out.');
-      if (error instanceof VideoError) throw error;
-      throw new VideoError('OpenAI video request failed.');
+      const detail = timeout.aborted ? 'request timed out.' : diagnostics.get(error) ?? 'unexpected request failure.';
+      throw videoError(`OpenAI ${stage} failed: ${detail}`);
     }
   }
 
@@ -180,7 +242,10 @@ function createClient({ token, signal, fetch: send = globalThis.fetch }) {
     init.signal.throwIfAborted();
     const response = await send(url, { ...init, redirect: 'error', credentials: 'omit' });
     if (init.method === 'PUT' || !response.ok) await response.body?.cancel();
-    check(response.ok && !response.redirected, `OpenAI video ${init.method} failed (HTTP ${response.status}).`);
+    const status = response.status;
+    const http = Number.isInteger(status) && status >= 100 && status <= 599 ? `HTTP ${status}` : 'invalid HTTP status';
+    const denied = status === 401 || status === 403 ? '; access denied, do not retry' : '';
+    check(response.ok && !response.redirected, `${init.method} ${http}${denied}.`);
     if (init.method !== 'PUT') return response.text();
   }
 
@@ -188,21 +253,19 @@ function createClient({ token, signal, fetch: send = globalThis.fetch }) {
     method: 'POST', headers, body: JSON.stringify(body), signal: active,
   });
 
-  const call = (name, args) => limited(120_000, async active => {
+  const call = (name, args, decode) => limited(name, 120_000, async active => {
     const rpc = { jsonrpc: '2.0', id: 1, method: 'tools/call',
       params: { name: `video_understanding.${name}`, arguments: args } };
     let remaining = 60_000;
     for (let attempt = 0; ; attempt++) {
       const result = rpcResult(await post('ps/mcp', rpc, active));
       const info = result.structuredContent;
-      if (!result.isError) {
-        check(!info || (!('error_code' in info) && !('error' in info)));
-        return result;
-      }
-      check(info?.error_code === 'RATE_LIMITED', `OpenAI ${name} failed.`);
+      if (!result.isError && (!info || (!('error_code' in info) && !('error' in info)))) return decode(result);
+      if (!result.isError || !throttle(result)) throw providerError(info, result.content);
       const seconds = info.retry_after_seconds;
-      const delay = Math.ceil(seconds * 1000);
-      check(attempt < 5 && Number.isFinite(seconds) && delay > 0 && delay <= remaining, 'OpenAI video rate limit exceeded.');
+      const delay = Number.isFinite(seconds) ? Math.ceil(seconds * 1000) : 0;
+      check(attempt < 5 && delay > 0 && delay <= remaining,
+        `MCP RATE_LIMITED: rate limit exceeded (retries ${attempt}/5, maximum 60s total wait, valid delay required).`);
       remaining -= delay;
       await wait(delay, undefined, { signal: active });
     }
@@ -210,7 +273,7 @@ function createClient({ token, signal, fetch: send = globalThis.fetch }) {
 
   return {
     async upload(file, approved) {
-      const fileId = await limited(300_000, active => localVideo(file, approved, async (handle, stat, ext) => {
+      const fileId = await limited('upload', 300_000, active => localVideo(file, approved, async (handle, stat, ext) => {
         const { size } = stat;
         const created = parse(await post('files', { file_name: `video${ext}`, file_size: size, use_case: 'codex' }, active));
         check(record(created) && !('error' in created) && identifier(created.file_id));
@@ -220,25 +283,31 @@ function createClient({ token, signal, fetch: send = globalThis.fetch }) {
         await request(url, { method: 'PUT', headers: putHeaders, body, duplex: 'half', signal: active });
         return created.file_id;
       }));
-      const download = await limited(30_000, async active => {
+      const download = await limited('upload finalization', 30_000, async active => {
         for (;;) {
           const response = parse(await post(`files/${fileId}/uploaded`, {}, active));
           check(record(response) && !('error' in response));
           if (response.status === 'success') return storageUrl(response.download_url, token);
-          check(response.status === 'retry', 'OpenAI did not accept the uploaded video.');
+          check(response.status === 'retry' && !('error_code' in response), 'OpenAI did not accept the uploaded video.');
           await wait(250, undefined, { signal: active });
         }
       });
-      const result = await call('get_metadata', { path: { file_id: fileId, download_url: download } });
-      const ref = result.structuredContent?.source_ref;
-      check(safe(ref), 'OpenAI did not return a valid video source_ref.');
-      return ref;
+      return call('get_metadata', { path: { file_id: fileId, download_url: download } }, result => {
+        const ref = result.structuredContent?.source_ref;
+        check(safe(ref), 'OpenAI did not return a valid video source_ref.');
+        return ref;
+      });
     },
     async view(args) {
-      const result = await call('video_view', viewArgs(args, safe));
-      return page(result.content, safe);
+      const window = viewArgs(args, safe);
+      // Even a success can contain diagnostics or a serialized cursor echoing the private ref.
+      const ref = window.source_ref;
+      const encoded = encodeURIComponent(ref);
+      const publicText = text => safe(text) && !text.includes(ref) && !text.includes(encoded)
+        && !/sediment:(?:\\?\/){2}/i.test(text);
+      return call('video_view', window, result => page(result.content, publicText));
     },
   };
 }
 
-module.exports = { login, createClient };
+module.exports = { login, createClient, diagnostic };

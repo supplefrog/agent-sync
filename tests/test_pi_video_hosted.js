@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { createClient } = require('../tools/pi/video/hosted.js');
+const { createClient, diagnostic } = require('../tools/pi/video/hosted.js');
 
 const api = 'https://chatgpt.com/backend-api';
 const claims = { sub: 'fixture', 'https://api.openai.com/auth': {
@@ -193,6 +193,23 @@ test('redirects, network errors, service failures and signed URL echoes cannot e
   }
 });
 
+test('even a successful page must not echo the raw hosted reference', async () => {
+  const text = text => ({ type: 'text', text });
+  for (const page of [
+    [text(JSON.stringify({ message: 'Failed to decode ' + source_ref }))],
+    [text(JSON.stringify({ nested: { source_ref } }))],
+    [text(JSON.stringify({ next_cursor: JSON.stringify({ id: source_ref }) }))],
+    [text(JSON.stringify({ next_cursor: encodeURIComponent(source_ref) }))],
+    [...content, text('source: ' + source_ref)],
+  ]) {
+    await assert.rejects(mock([rpc({ content: page })]).client.view(args), error => {
+      assert.ok(!error.stack.includes(source_ref));
+      return privateError(error);
+    });
+  }
+  assert.deepEqual(await mock([rpc({ content })]).client.view(args), content);
+});
+
 test('fails closed on ambiguous or malformed JSON-RPC, metadata and blocks', async () => {
   const valid = rpc({ content });
   const event = `data: ${JSON.stringify(valid)}\n\n`;
@@ -206,13 +223,92 @@ test('fails closed on ambiguous or malformed JSON-RPC, metadata and blocks', asy
 });
 
 const rate = seconds => rpc({ isError: true, content: [], structuredContent: { error_code: 'RATE_LIMITED', retry_after_seconds: seconds } });
+const secret = `OPAQUE_CODE_AA123 ${token} ${download} ${source_ref} C:\\private-name.mp4 sk-test-key`;
+const failure = (error_code, text = secret) => rpc({ isError: true,
+  structuredContent: { error_code }, content: [{ type: 'text', text }, content[2]] });
+
+async function rejected(request, pattern) {
+  let message;
+  await assert.rejects(request, error => {
+    privateError(error);
+    message = diagnostic(error);
+    assert.equal(message, error.message);
+    assert.match(message, pattern);
+    assert.doesNotMatch(message, /OPAQUE|file_test|sediment|sk-test-key|AAAA|page2|987654321/i);
+    error.message = secret;
+    assert.equal(diagnostic(error), message);
+    return true;
+  });
+  return message;
+}
+
+test('diagnostic never trusts foreign exceptions, prototypes, getters or causes', () => {
+  for (const error of [null, secret, new Error(secret, { cause: secret }),
+    { name: 'VideoError', get message() { assert.fail(); } }, new Proxy({}, { getPrototypeOf: assert.fail, get: assert.fail })]) {
+    assert.equal(diagnostic(error), 'OpenAI video request failed.');
+  }
+});
+
+test('preserves only stage, recognized provider codes and categories through JSON and SSE', async t => {
+  const file = await clip(t);
+  await rejected(mock([created, stored(), success, failure('UNSUPPORTED_FORMAT')]).client.upload(file),
+    /^OpenAI get_metadata failed: MCP UNSUPPORTED_FORMAT: media format or decoding error\.$/);
+  await rejected(mock([created, new Response(secret, { status: 403 })]).client.upload(file), /upload failed: PUT HTTP 403/);
+  for (const [reply, pattern] of [
+    [failure('INVALID_ARGUMENT'), /video_view failed: MCP INVALID_ARGUMENT: invalid request/],
+    [failure('INVALID_TIME_RANGE'), /MCP INVALID_TIME_RANGE: invalid request or range/],
+    [new Response(`data: ${JSON.stringify(failure(undefined, `Failed to decode ${secret}`))}\n\n`), /MCP media format or decoding error/],
+    [rpc({ content, structuredContent: { error_code: 'SOURCE_EXPIRED' } }), /MCP SOURCE_EXPIRED/],
+    [rpc({ content: [{ type: 'text', text: JSON.stringify({ error_code: 'INVALID_CURSOR', message: secret }) }] }), /MCP INVALID_CURSOR/],
+    [{ jsonrpc: '2.0', id: 1, error: { code: -32602, message: `Invalid params: ${secret}` } }, /video_view failed: JSON-RPC -32602 invalid request/],
+    [new Response(secret, { status: 429 }), /video_view failed: POST HTTP 429/],
+    [() => ({ ok: false, status: secret }), /invalid HTTP status/],
+    [() => { throw new Error(secret, { cause: secret }); }, /video_view failed: unexpected request failure/],
+  ]) await rejected(mock([reply]).client.view(args), pattern);
+});
+
+test('unknown error fingerprints are opaque, bounded and comparable within a run', async () => {
+  const unknown = reply => rejected(mock([reply]).client.view(args), /^OpenAI video_view failed: (MCP|JSON-RPC) unrecognized error #[a-f0-9]{12}\.$/);
+  const first = await unknown(failure('OPAQUE_CODE_AA123'));
+  assert.equal(await unknown(failure('OPAQUE_CODE_AA123')), first);
+  assert.notEqual(await unknown(failure('OPAQUE_CODE_AA124')), first);
+  await unknown(failure(`INVALID_ARGUMENTSXYZ\n${secret}`));
+  for (const code of [987654321, '-32602', -32001.5, secret]) {
+    await unknown({ jsonrpc: '2.0', id: 1, error: { code, message: secret } });
+  }
+});
+
+test('policy, denial, ambiguous and text-only throttles never retry', async () => {
+  const limited = rate(0.001).result;
+  for (const [reply, pattern] of [
+    [failure('PERMISSION_DENIED'), /access denied; do not retry/],
+    [failure('CONTENT_POLICY_VIOLATION'), /policy or safety restriction; do not retry/],
+    [failure(undefined, `Too many requests. ${secret}`), /rate limit/],
+    [rpc({ ...limited, isError: false }), /RATE_LIMITED/],
+    [rpc({ ...limited, content: [{ type: 'text', text: `Rate limited; blocked by policy ${secret}` }] }), /do not retry/],
+    [rpc({ ...limited, structuredContent: { ...limited.structuredContent, error: { message: 'Access denied' } } }), /do not retry/],
+    [rpc({ ...limited, content: [content[2]] }), /RATE_LIMITED/],
+    [rpc({ ...limited, policy_denied: true }), /do not retry/],
+    [rpc({ ...limited, structuredContent: { ...limited.structuredContent, error_message: 'Forbidden' } }), /do not retry/],
+    [new Response(secret, { status: 403 }), /HTTP 403.*do not retry/],
+  ]) {
+    const { client, requests } = mock([reply, rpc({ content })]);
+    await rejected(client.view(args), pattern);
+    assert.equal(requests.length, 1);
+  }
+});
+
 test('retries only a bounded number of server-specified short waits', async () => {
   const { client, requests } = mock([rate(0.001), rpc({ content })]);
   assert.deepEqual(await client.view(args), content);
   assert.deepEqual(requests[0].body, requests[1].body);
-  for (const seconds of [0, 61, -1, '1', 0.001]) {
+  const withText = rpc({ ...rate(0.001).result, content: [{ type: 'text', text: 'Rate limited.' }] });
+  const overBudget = mock([withText, rate(60)]);
+  await rejected(overBudget.client.view(args), /retries 1\/5, maximum 60s total wait/);
+  assert.equal(overBudget.requests.length, 2);
+  for (const seconds of [0, 61, -1, '1', { toString: secret }, 0.001]) {
     const limited = mock(Array(7).fill(rate(seconds)));
-    await assert.rejects(limited.client.view(args), /rate limit/);
+    await rejected(limited.client.view(args), /RATE_LIMITED: rate limit exceeded .*retries [05]\/5, maximum 60s total wait/);
     assert.equal(limited.requests.length, seconds === 0.001 ? 6 : 1);
   }
 });

@@ -11,7 +11,7 @@ function token(account, user = 'A', sub = 'A') {
   return 'test.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.test';
 }
 
-function setup() {
+function setup(sessionManager) {
   const events = {};
   const pi = {
     on: (name, callback) => { events[name] = callback; },
@@ -21,9 +21,9 @@ function setup() {
     getFlag: name => name === pi.flag.name && pi.allowed,
   };
   register(pi);
-  const ctx = { cwd: process.cwd(), model: { ...model }, hasUI: false,
+  const ctx = { sessionManager, cwd: process.cwd(), model: { ...model }, hasUI: false,
     modelRegistry: { isUsingOAuth: () => true, getApiKeyAndHeaders: async () => ({ ok: true, apiKey: token('first') }) } };
-  const run = args => pi.tool.execute('call_1|fc_a', args, undefined, undefined, ctx);
+  const run = (args, signal) => pi.tool.execute('call_1|fc_a', args, signal, undefined, ctx);
   return { pi, ctx, events, run };
 }
 
@@ -112,6 +112,108 @@ test('an upload requires exact approval; only active matching calls receive medi
   await run({ path });
   assert.equal(upload.mock.callCount(), 2);
 });
+
+function recoveryFixture(t, session) {
+  const fs = require('node:fs');
+  const { join } = require('node:path');
+  const dir = realpathSync(fs.mkdtempSync(join(require('node:os').tmpdir(), 'pi-resume-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'fixture.mp4');
+  fs.writeFileSync(path, 'fixture, never sent');
+  const { pi, run } = setup(session);
+  pi.allowed = path;
+  const hosted = require('../tools/pi/video/hosted.js');
+  const upload = t.mock.fn(async () => 'sediment://service-private');
+  const view = t.mock.fn(async ({ source_ref, start }) => {
+    assert.equal(source_ref, 'sediment://service-private');
+    if (start === 440) throw new Error('private-service-body https://example.invalid/?sig=secret');
+    return [{ type: 'text', text: '{"duration_seconds":20}' }];
+  });
+  t.mock.method(hosted, 'createClient', () => ({ upload, view }));
+  return { pi, run, path, upload, view };
+}
+
+async function firstFailure(run, path, scope) {
+  let alias;
+  await assert.rejects(run({ path, start: 440, end: 495 }), error => {
+    assert.match(error.message, /Window \[440, 495\)/);
+    assert.match(error.message, scope);
+    assert.doesNotMatch(error.stack, /private|secret|sediment|example\.invalid/);
+    alias = JSON.parse(error.message.match(/\{"source_ref":"[a-f0-9-]{36}"\}/)[0]).source_ref;
+    return true;
+  });
+  return alias;
+}
+
+test('a failed first window returns a usable alias without trusting error text or reuploading', async t => {
+  const { run, path, upload } = recoveryFixture(t);
+  const source_ref = await firstFailure(run, path, /current process only/);
+  await run({ source_ref, start: 2, end: 5 });
+  assert.equal(upload.mock.callCount(), 1);
+  await assert.rejects(setup().run({ source_ref }), /Unknown video reference/);
+});
+
+test('cancellation never forwards caller-supplied abort reasons', async t => {
+  const { run, path, view } = recoveryFixture(t);
+  const ctrl = new AbortController();
+  view.mock.mockImplementation(async () => {
+    ctrl.abort(new Error('synthetic-sensitive-reason'));
+    throw new DOMException('Video request cancelled.', 'AbortError');
+  });
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(run({ path }, ctrl.signal), error => {
+      assert.equal(error.name, 'AbortError');
+      assert.doesNotMatch(error.stack, /synthetic-sensitive-reason/);
+      return true;
+    });
+  }
+  assert.equal(view.mock.callCount(), 1);
+});
+
+if (process.platform === 'win32') {
+  test('resumes a failed window only from the original protected Pi branch and principal', async t => {
+    let branch = [];
+    const session = { getSessionFile: () => 'test.jsonl', getSessionId: () => 'session', getBranch: () => branch };
+    const { pi, run, path, upload, view } = recoveryFixture(t, session);
+    pi.appendEntry = (customType, data) => branch.push({ type: 'custom', customType, data });
+    const source_ref = await firstFailure(run, path, /saved session/);
+    assert.equal(branch.length, 1);
+    const serialized = JSON.stringify(branch);
+    assert.doesNotMatch(serialized, /sediment:|service-private|fixture\.mp4|test\.|"first"|\.signature/);
+    const [entry] = JSON.parse(serialized);
+    const restored = setup(session);
+    await restored.run({ source_ref, start: 0 });
+    branch = [];
+    await assert.rejects(restored.run({ source_ref }), /Unknown video reference/);
+    branch = [entry, entry];
+    await assert.rejects(setup(session).run({ source_ref }), /Unknown video reference/);
+    branch = [entry];
+    for (const change of [{ getSessionId: () => 'other' }, { getSessionFile: () => 'other.jsonl' }]) {
+      await assert.rejects(setup({ ...session, ...change }).run({ source_ref }), /Unknown video reference/);
+    }
+    const switched = setup(session);
+    switched.ctx.modelRegistry.getApiKeyAndHeaders = async () => ({ ok: true, apiKey: token('first', 'B') });
+    await assert.rejects(switched.run({ source_ref }), /Unknown video reference/);
+    branch = [{ ...entry, data: { ...entry.data, sealed: 'AAAA' + entry.data.sealed.slice(4) } }];
+    await assert.rejects(setup(session).run({ source_ref }), /Unknown video reference/);
+    const fake = require('node:crypto').randomUUID();
+    branch = [{ ...entry, data: { ...entry.data, alias: fake } }];
+    await assert.rejects(setup(session).run({ source_ref: fake }), /Unknown video reference/);
+    assert.equal(upload.mock.callCount(), 1);
+    assert.equal(view.mock.callCount(), 2);
+  });
+
+  test('failure to persist keeps the alias usable only in memory', async t => {
+    const session = { getSessionFile: () => 'test.jsonl', getSessionId: () => 'session', getBranch: () => [] };
+    const { pi, run, path, upload } = recoveryFixture(t, session);
+    pi.appendEntry = t.mock.fn(() => { throw new Error('private persistence error'); });
+    const source_ref = await firstFailure(run, path, /current process only/);
+    assert.equal(pi.appendEntry.mock.callCount(), 1);
+    await run({ source_ref });
+    await assert.rejects(setup(session).run({ source_ref }), /Unknown video reference/);
+    assert.equal(upload.mock.callCount(), 1);
+  });
+}
 
 test('replacing the file while the dialog is open blocks even the first network request', async t => {
   const fs = require('node:fs');

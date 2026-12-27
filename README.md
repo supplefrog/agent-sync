@@ -33,6 +33,10 @@ This uses the existing ChatGPT Codex login and OpenAI's hosted Video Understandi
 
 The model chooses windows, cadence and modalities. Reuse `source_ref` within the session and follow `next_cursor` with the same parameters for pending pages. A timestamped sample is not proof of a frame-exact edit. The extension keeps media in memory for the current run; Pi history can retain paths, references, metadata and answers. Don't switch private sessions to other providers. Service availability and limits can change; failures do not trigger local sampling or paid API calls.
 
+If a window fails after upload, use the `source_ref` from the error, not the file path. Errors identify the stage and window and classify recognized service failures without copying raw responses. Stop on denial or policy errors. There is no automatic reupload. A failed read is not evidence about the video.
+
+On Windows, new uploads can survive a restart. Resume the same saved Pi session and branch under the same Windows user and Codex login. The extension saves the hosted reference in a Windows-protected (DPAPI) custom entry outside model context, not the media or sign-in token. Only the local alias is shown. References can expire at OpenAI. Other platforms, unsaved sessions or failed protection keep references in memory only. References from before this change cannot be restored.
+
 Adapted only the video path from [pi-openai-codex-compat](https://github.com/2h2d-co/pi-openai-codex-compat/tree/6f9f28098bd7200706e7c01cd9361099d281f88e) ([MIT](tools/pi/video/LICENSE)).
 
 ## Destructive command guard
