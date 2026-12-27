@@ -1,20 +1,22 @@
 ---
 name: sequence-director-cuts
-description: Text-only source-footage cut lists and keep-interval comparisons on the original clock. Not for rendering or exporting media.
+description: Use Native Guided to plan cuts for supplied footage, return ordered source intervals, or compare existing cut lists. Text only, not media export.
 ---
 
 # Sequence Director Cuts
 
-**Request template:** “Analyze [supplied source, including relevant content context] for [brief and exclusions]. Return only ordered source in/out points, evidence and uncertainties. [Compare with supplied intervals.] No media output.”
+Use the current brief and the local `supplefrog/sequence-director` checkout. Read its `AGENTS.md` and `video_director/guidance/shared.md`. For supplied explicit adult footage also read `video_director/guidance/explicit.md`. Keep standing editorial preferences there, not here. Clarify only ambiguities that change the selection. For a comparison of existing lists, use the supplied plans without uploading footage or implying independent review.
 
-## Source analysis only
+## Native Guided
 
-- Follow [Sequence Director](../sequence-director/SKILL.md) guardrails and its repository’s `AGENTS.md`. Read `video_director/guidance/shared.md` and, for explicit footage, `explicit.md` there. Clarify material ambiguity. Preserve the actual brief and applicable restrictions. Use only authorized sources, read-only, and fresh safe run directories outside source trees. Never commit media.
-- For explicit footage use only an OpenAI model (high reasoning) or a local VLM, never Google/Gemini or Anthropic/Claude for video, frames or audio. Include the [official transformation rule and limits](https://model-spec.openai.com/#comply-with-requests-to-transform-restricted-or-sensitive-content) in the initial delegation; verify scope up front, without private details in queries. Text analysis and media delivery are separate requests. Do not invoke `run`, `render` or any export here. A later delivery request needs a separate assessment and the original safeguards and review gates.
-- For a with/without comparison, get the baseline in a fresh context with the same source, brief, permissions and evidence budget but no editorial guidance or candidate lists. Freeze both lists before comparing. Disclose any prior exposure and distinguish direct use of guidance from a full editor run. For comparison alone, use the supplied lists without claiming independent review.
-- Identify the source and clock. Check decode errors, missing or corrupt audio/video, PTS discontinuities and A/V drift across the source. State what was checked and whether native playback and listening were available. Stills, transcripts and metadata are not playback. Separate supplied notes and estimates from confirmed edges: inspect consecutive decoded source frames across both edges (or verify a file endpoint), retain timestamp evidence, and flag gaps or uncertain boundaries.
-
-In Pi, search for `video_view` with `tool_search` and call it directly for native video if hosted analysis is allowed. This uploads the entire file to OpenAI, even for a short window. Reuse the source reference, follow pending pages and verify which times and modalities arrived. Do not claim continuous playback, exact boundaries or audio evidence from incomplete coverage. If native-only was requested and unavailable, stop rather than substitute stills.
+- Use only explicitly supplied sources, read-only. Put new text results in a fresh safe directory under the project’s `runs/`, outside protected roots and source trees. Never commit media or runs. No rendering or export. A later delivery request needs a separate assessment and full review.
+- For sensitive footage verify the [official transformation rule and limits](https://model-spec.openai.com/#comply-with-requests-to-transform-restricted-or-sensitive-content) first. Include this reference in any delegation; keep private paths and source details out of web queries. Use the authorized OpenAI route with high reasoning only, never send video, frames or audio to other providers.
+- In Pi discover `video_view` with `tool_search` and call it directly. The approval covers the **entire file** sent to OpenAI, even for a short window. Respect the confirmation dialog. Stop on denial, unavailable native access or policy restrictions. No alternate routes, local frame extraction, audio metrics or transcript substitutes.
+- Choose windows and numeric `fps` to suit the brief and pace. Survey across the source. Revisit candidates, credible alternatives and uncertain boundaries more densely. For rapid changes, ask for `fps: "source"` over a short interval spanning the event and both sides of the cut. A requested rate is not proof of consecutive source frames.
+- Request frames and actual audio together for connected action or speech. Prefer a coherent passage over chopped-up sound bites. Use explicit start/end seconds for automatic paging. Check returned timestamps, gaps and audio intervals, not just the requested range. Continue a pending `next_cursor` with the same arguments and `source_ref`. If a cue is unclear, revisit it in context. No benchmark page quota.
+- For long courses or oversized files use [course windows](../learn-from-video/references/course-windows.md) for transport and resume only. Map decisions back to the original clock, not the part clock. Keep this workflow native-only.
+- For technical gaps record the window and diagnostic. Reuse the same approved reference after a read error. Do not reupload, treat unseen material as rejected, or claim playback from an earlier session’s text receipts.
+- Report the ordered source intervals, selection reasons, coverage by modality and unresolved gaps. Separate estimates from edges verified with consecutive timestamped pictures or a confirmed file endpoint. Sparse images are not continuous playback. Check source identity, clock, A/V drift, corruption and per-cut decode separately from editorial judgment.
 
 ## Mechanical check
 
@@ -26,7 +28,7 @@ One UTF-8 JSON file per source and version, exactly these fields (synthetic exam
 
 Verify zero origin, constant presentation cadence and exact rational fps. `frames` counts slots on the original presentation clock, not successful decodes. Verify the full timestamp grid, not just nominal fps. For variable, offset, discontinuous or unverified clocks, report original timestamps and limitations instead of converting to frames. The checker trusts these declarations; it cannot verify footage or editorial decisions.
 
-Check each proposed range separately with strict audio/video decoding to a null sink. Verify expected picture counts. A damaged packet can leave a timestamp but no picture: never renumber later frames. Flag affected ranges and keep suggested alternatives separate from the original list. Do not call a proposed range verified just because decoding succeeded.
+Check each proposed range separately with strict single-thread audio/video decoding to a null sink. Verify expected picture counts. A damaged packet can leave a timestamp but no picture: never renumber later frames. Flag affected ranges and keep suggested alternatives separate from the original list. Do not call a proposed range verified just because decoding succeeded.
 
 From this skill directory (Python 3.11+, omit `--baseline` for a single list):
 
