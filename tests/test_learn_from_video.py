@@ -167,6 +167,42 @@ class Media(Workspace):
         self.assertEqual(list(self.root.iterdir()), [source])
         self.assertEqual(source.read_bytes(), before)
 
+    def test_course_windows_reject_unreachable_reordered_vfr_tail(self):
+        source = self.encode('tail.mp4', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=15:d=12',
+                             '-f', 'lavfi', '-i', 'sine=d=12:r=16000',
+                             '-vf', "setpts='if(eq(N,179),28801/TB,N)'", '-fps_mode', 'vfr',
+                             '-c:v', 'libx264', '-preset', 'veryfast', '-g', '30', '-c:a', 'aac')
+        self.assertEqual(float(self.probe(source)['format']['duration']), 12)
+        raw = self.cli('clip', source, '--output', 'parts', '--split-mb', source.stat().st_size / 2e6)
+        parts = json.loads(raw)['parts']
+        self.assertGreater(len(parts), 1)
+        decoded = [h for p in parts for h in self.frame_hashes(self.root / p['output'])]
+        self.assertEqual(len(decoded), 180)
+        self.assertEqual(decoded, self.frame_hashes(source))
+        for args in [(), ('--receipt', self.write('parts.json', raw))]:
+            with self.subTest(split=bool(args)):
+                error = self.cli('windows', source, *args, ok=False)
+                self.assertIn('Unreachable picture at 28801', error)
+
+    def test_course_windows_fragmented_mp4_matches_actual_last_gop(self):
+        for rate in (25, 30):
+            with self.subTest(fps=rate):
+                source = self.encode(f'frag-{rate}.mp4', '-f', 'lavfi', '-i', f'testsrc2=s=160x90:r={rate}:d=12',
+                                     '-f', 'lavfi', '-i', 'sine=d=12:r=48000',
+                                     '-c:v', 'libx264', '-g', '60', '-c:a', 'aac',
+                                     '-movflags', '+frag_keyframe+empty_moov+default_base_moof')
+                raw = self.cli('clip', source, '--output', str(rate), '--split-mb', source.stat().st_size / 2e6)
+                plan = json.loads(self.cli('windows', source, '--receipt', self.write('parts.json', raw),
+                                           '--limit', 10))
+                windows = plan['windows']
+                self.assertGreater(len(windows), 1)
+                self.assertEqual(windows[0]['source_end'], round(122 / rate, 6))
+                self.assertEqual(windows[-1]['source_end'], plan['duration_seconds'])
+                self.assertEqual(plan['gaps'], [])
+                decoded = [h for w in windows for h in self.frame_hashes(w['path'])]
+                self.assertEqual(len(decoded), 12 * rate)
+                self.assertEqual(decoded, self.frame_hashes(source))
+
     def test_course_windows_reject_oversize_before_probe(self):
         source = self.root / 'large.mp4'
         with source.open('wb') as f:
@@ -201,6 +237,59 @@ class Media(Workspace):
         self.assertTrue(any(w['tail_overlap']['end'] - w['end'] > .05 for w in plan['windows'][:-1]))
         self.assertEqual(sum(w['end'] - w['start'] for w in plan['windows']), 12)
 
+    def test_vfr_b_frames_separate_ownership_from_held_pictures_and_audio(self):
+        for ext, rate in [('mp4', 48000), ('mkv', 16000)]:
+            with self.subTest(container=ext):
+                # Holds of 2, 5 and 3 seconds vary the PTS-DTS delay at each cut.
+                source = self.encode('held.' + ext, '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=10:d=4',
+                                     '-f', 'lavfi', '-i', f'sine=d=19:r={rate}',
+                                     '-vf', "setpts='N+20*gte(N,10)+50*gte(N,20)+30*gte(N,30)'",
+                                     '-fps_mode', 'vfr', '-c:v', 'libx264', '-preset', 'veryfast',
+                                     '-g', '10', '-sc_threshold', '0', '-c:a', 'aac', '-b:a', '64k')
+                raw = self.cli('clip', source, '--output', ext, '--split-mb', source.stat().st_size / 1.9e6)
+                parts = json.loads(raw)['parts']
+                receipt = self.write('parts.json', raw)
+                args = ('windows', source, '--receipt', receipt, '--limit', 10)
+                plan = json.loads(self.cli(*args))
+                windows = plan['windows']
+                self.assertEqual([w['source_start'] for w in windows], [0, 9, 13])
+                self.assertEqual([p['end_seconds'] for p in parts[:-1]], [9, 13])
+                self.assertEqual([w['source_end'] for w in windows[:-1]], [9, 13])
+                tail = windows[1]['tail_overlap']
+                self.assertEqual(tail['source_start'], 13)
+                self.assertGreater(tail['source_end'], 15)
+                delay = float(self.probe(windows[2]['path'])['streams'][1]['start_time'])
+                self.assertAlmostEqual(tail['source_end'] - 13, delay, delta=.001)
+                last, duration = windows[-1]['source_end'], plan['duration_seconds']
+                self.assertEqual(plan['gaps'], [[last, duration]] if last < duration else [])
+                if ext == 'mkv':
+                    self.assertGreater(duration - last, .05)
+                decoded = [h for w in windows for h in self.frame_hashes(w['path'])]
+                self.assertEqual(len(decoded), 40)
+                self.assertEqual(decoded, self.frame_hashes(source))
+                # Even an overhang that reaches past the last keyframe isn't the last part.
+                parts.pop()
+                parts[-1]['end_seconds'] = tail['source_end']
+                self.write('parts.json', json.dumps(dict(parts=parts)))
+                self.assertIn('Source gap', self.cli(*args, ok=False))
+
+    def test_course_windows_bind_first_picture_to_source_and_local_clock(self):
+        source = self.encode('offset.mp4', '-i', self.video, '-c', 'copy', '-output_ts_offset', '7.23')
+        raw = self.cli('clip', source, '--output', 'parts', '--split-mb', .05)
+        receipt = self.write('parts.json', raw)
+        args = ('windows', source, '--receipt', receipt)
+        self.assertEqual(json.loads(self.cli(*args))['windows'][0]['start'], 0)
+        first = json.loads(raw)['parts'][0]
+        # Same keyframe bytes, but a forged local zero. Update even the size and duration claims.
+        path = self.root / first['output']
+        shifted = self.encode('shifted.mp4', '-i', path, '-c', 'copy', '-output_ts_offset', '1')
+        shifted.replace(path)
+        data = json.loads(raw)
+        data['parts'][0].update(bytes=path.stat().st_size,
+                                actual_duration_seconds=float(self.probe(path)['format']['duration']))
+        self.write('parts.json', json.dumps(data))
+        self.assertIn('local time origin', self.cli(*args, ok=False))
+
     def test_course_windows_separate_packet_tail_and_reject_bad_receipts(self):
         raw = self.cli('clip', self.video, '--output', 'parts', '--split-mb', .05)
         receipt = self.write('parts.json', raw)
@@ -225,8 +314,8 @@ class Media(Workspace):
                 data['parts'][1].update(changes)
                 self.write('parts.json', json.dumps(data))
                 self.assertIn(error, self.cli(*args, ok=False))
-        # A forged but still contiguous seam must agree with actual part lengths.
-        for shift, error in [(.2, 'Source gap'), (-.2, 'Unexplained overlap')]:
+        # A contiguous forged seam must match the original keyframe, even inside a packet tail.
+        for shift, error in [(.2, 'Source gap'), (-.2, 'Unexplained overlap'), (-.001, 'Unexplained overlap')]:
             data = json.loads(raw)
             data['parts'][0]['end_seconds'] += shift
             data['parts'][1]['start_seconds'] += shift
@@ -591,6 +680,34 @@ class Media(Workspace):
                     self.assertEqual([s['codec_name'] for s in self.probe(path)['streams']], [video, audio])
                     samples += self.audio_samples(path)
                 self.assertGreaterEqual(samples, self.audio_samples(source))
+
+    def test_hevc_split_rejects_open_gop_but_preserves_closed_gop(self):
+        for opened in (True, False):
+            with self.subTest(open_gop=opened):
+                source = self.encode(f'gop-{opened}.mp4', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=30:d=6',
+                                     '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params',
+                                     f'log-level=error:pools=2:open-gop={int(opened)}:keyint=60:'
+                                     'min-keyint=60:scenecut=0:bframes=4:b-adapt=0')
+                args = ('clip', source, '--output', 'parts', '--split-mb', source.stat().st_size / 1.8e6)
+                if opened:
+                    # The segment muxer copies every packet, but independent decoders
+                    # skip the B pictures leading into the CRA.
+                    self.encode('unchecked-%d.mp4', '-i', source, '-c', 'copy', '-f', 'segment',
+                                '-segment_time', '2', '-reset_timestamps', '1', '-avoid_negative_ts', 'disabled')
+                    unchecked = sorted(self.root.glob('unchecked-*.mp4'))
+                    self.assertEqual(sum(int(self.probe(p)['streams'][0]['nb_frames']) for p in unchecked), 180)
+                    self.assertLess(sum(len(self.frame_hashes(p)) for p in unchecked), 180)
+                    self.assertIn('open GOP', self.cli(*args, ok=False))
+                    self.assertFalse((self.root / 'parts').exists())
+                else:
+                    raw = self.cli(*args)
+                    parts = json.loads(raw)['parts']
+                    self.assertGreater(len(parts), 1)
+                    decoded = [h for p in parts for h in self.frame_hashes(self.root / p['output'])]
+                    self.assertEqual(len(decoded), 180)
+                    self.assertEqual(decoded, self.frame_hashes(source))
+                    plan = json.loads(self.cli('windows', source, '--receipt', self.write('parts.json', raw)))
+                    self.assertEqual(plan['gaps'], [])
 
     def test_lossless_segments_preserve_decoded_video_and_source_times(self):
         def audio_packets(path):

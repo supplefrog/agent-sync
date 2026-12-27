@@ -1,6 +1,7 @@
 """Local caption, frame and clip tools. Inputs stay read-only; outputs must be new."""
 import argparse
 import csv
+from fractions import Fraction
 import hashlib
 import html
 import json
@@ -98,10 +99,11 @@ def captions(a):
         transcript(cues, left, right)
 
 
-def run(*args, cwd=None, stdout=subprocess.PIPE, timeout=180):
+def run(*args, cwd=None, stdout=subprocess.PIPE, timeout=180, binary=False):
     try:
         proc = subprocess.run(list(map(str, args)), cwd=cwd, stdout=stdout, stderr=subprocess.PIPE,
-                              encoding='utf-8', errors='replace', timeout=timeout)
+                              encoding=None if binary else 'utf-8', errors=None if binary else 'replace',
+                              timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise ValueError(f'{args[0]} timed out after {timeout:g}s') from exc
     if proc.returncode:
@@ -109,9 +111,13 @@ def run(*args, cwd=None, stdout=subprocess.PIPE, timeout=180):
     return proc
 
 
-def probe(path):
+def probe(path, intervals=None):
+    options = []
+    if intervals:
+        options = ['-select_streams', 'V:0', '-read_intervals', intervals, '-show_data_hash', 'sha256',
+                   '-show_entries', 'packet=pts,flags,data_hash']
     return json.loads(run('ffprobe', '-v', 'error', '-show_format', '-show_streams',
-                          '-of', 'json', path.resolve()).stdout)
+                          *options, '-of', 'json', path.resolve()).stdout)
 
 
 def media_duration(info):
@@ -361,6 +367,34 @@ def audio_at_cut(path):
     return bool(packets) and float(packets[0].get('pts_time', math.inf)) <= .1
 
 
+def require_idr(path, codec):
+    if codec not in ('h264', 'hevc'):
+        return
+    # A sync flag also marks open-GOP recovery points. Decoding there can silently
+    # discard leading pictures even though every packet survived the stream copy.
+    data = run('ffmpeg', '-nostdin', '-v', 'error', '-i', path.resolve(), '-map', '0:V:0',
+               '-c', 'copy', '-frames:v', 1, '-bsf:v', f'{codec}_mp4toannexb',
+               '-f', 'data', '-', binary=True).stdout
+    for unit in data.split(b'\x00\x00\x01')[1:]:
+        if not unit:
+            continue
+        if codec == 'hevc':
+            kind = (unit[0] >> 1) & 63
+            if kind > 31:
+                continue
+            if kind in (19, 20):
+                return
+        else:
+            kind = unit[0] & 31
+            if not 1 <= kind <= 5:
+                continue
+            if kind == 5:
+                return
+        break
+    raise ValueError(f'{path.name}: open GOP or unverified {codec} cut (no IDR); independent playback '
+                     'may drop frames. Use the intact original or a closed-GOP source.')
+
+
 def split(a, tmp, info):
     if a.start or a.duration is not None or a.audio_only or a.height:
         raise ValueError('--split-mb copies the entire recording, not a bounded clip')
@@ -391,6 +425,9 @@ def split(a, tmp, info):
     index = (picture or audio[0])['index']
     cuts, preload = plan_cuts(a.media, index, budget)
     options = ['-segment_frames', ','.join(map(str, cuts))] if cuts else ['-segment_time', media_duration(info) + 1]
+    if suffix == '.mp4':
+        # The default millisecond edit list truncates delayed stream starts.
+        options += ['-segment_format_options', 'movie_timescale=1000000']
     maps = ['-map', '0:V:0'] if picture else []
     ffmpeg(a.media, info, *maps, '-map', '0:a?', '-c', 'copy', '-avoid_negative_ts', 'disabled',
            '-audio_preload', preload, '-f', 'segment', *options, '-segment_list', 'parts.csv',
@@ -398,18 +435,18 @@ def split(a, tmp, info):
     parts, files = [], []
     with (tmp / 'parts.csv').open() as listing:
         rows = list(csv.reader(listing))
-    for i, (name, begin, stop) in enumerate(rows):
+    for i, (name, begin, _) in enumerate(rows):
         src, dest = tmp / name, a.output / name
-        start, end = float(begin), float(stop)
-        if i + 1 < len(rows):
-            # A held slide can outlast its packet duration until the next cut.
-            end = max(end, float(rows[i + 1][1]))
+        start = float(begin)
+        # Packet durations can run past the next picture or stop short of it.
+        # Only the start of the next GOP determines ownership.
+        end = float(rows[i + 1][1]) if i + 1 < len(rows) else None
         origin = start
         if i and preroll and audio_at_cut(src):
             # Copy a short overlap so independent decoders can prime without eating speech.
             lead = min(.1, start)
             origin -= lead
-            bound = ['-t', end - origin] if i + 1 < len(rows) else []
+            bound = ['-t', end - origin] if end is not None else []
             primed = tmp / ('primed-' + name)
             primed_a = tmp / f'primed-audio-{i:03}.mka' if picture else primed
             # Output seeking must not drop the opening video GOP when B-frames give it negative DTS.
@@ -419,10 +456,12 @@ def split(a, tmp, info):
                 run('ffmpeg', '-nostdin', '-v', 'error', '-n', '-itsoffset', lead, '-i', src, '-i', primed_a,
                     '-map', '0:v', '-map', '1:a', '-c', 'copy', primed, timeout=scan_timeout(src))
             src = primed
+        if i and picture:
+            require_idr(src, codec)
         item = receipt(src, dest, origin, limit)
-        if i + 1 == len(rows):
-            # Earlier stops are cut points. The last video packet can precede the audio tail.
-            end = min(media_duration(info), max(end, round(origin + item['actual_duration_seconds'], 6)))
+        if end is None:
+            # The last video packet can precede the audio tail.
+            end = min(media_duration(info), round(origin + item['actual_duration_seconds'], 6))
         parts.append(dict(item, start_seconds=start, end_seconds=end))
         files.append((src, dest))
     if not files:
@@ -491,16 +530,58 @@ def unique_fields(pairs):
     return fields
 
 
-# Match the splitter's packet-scale seam allowance. Report even sub-ms shortfalls.
-SEAM_US = 50_000
+def verify_timeline(path, info, duration, anchors=(), mux_tick=None):
+    # Match the splitter's -start_at_zero shift in source ticks. WebM rounds
+    # PTS to milliseconds; seek at the end of that bin, then check exact PTS.
+    tick = Fraction(video(info)['time_base'])
+    zero = round(Fraction(info['format']['start_time']) / tick)
+    offset = float(zero * tick)
+    skew = float(mux_tick / 2) if mux_tick and mux_tick > tick else 0
+    seeks = []
+    for i, (expected, _, _, last_gop) in enumerate(anchors):
+        at = f'{offset + expected / 1e6 + skew:.6f}' if i else ''
+        stop = '+#1'
+        if last_gop:
+            # Fragment indexes use DTS. Seeking just before the next PTS can
+            # return the next GOP. Start at the actual copied anchor instead,
+            # checking for omitted keyframes through the cut (or EOF).
+            stop = ''
+            if i + 1 < len(anchors):
+                next_start = anchors[i + 1][0]
+                stop = f'{offset + (next_start - 1) / 1e6 - skew:.6f}'
+        seeks.append(f'{at}%{stop}')
+    extra_tail = not anchors or not anchors[-1][3]
+    if extra_tail:
+        seeks.append(f'{offset + duration / 1e6:.6f}%')
+    packets = probe(path, ','.join(seeks))['packets']
+    if not packets or (extra_tail and len(packets) <= len(anchors)):
+        raise ValueError('Cannot verify final picture timestamps; use an indexed stream copy')
+    # A B-frame stream can advertise a decode duration of seconds while
+    # presenting a final picture hours later. The last packet need not be it.
+    latest = (max(p['pts'] for p in packets) - zero) * tick
+    if round(latest * 1_000_000) >= duration:
+        raise ValueError(f'Unreachable picture at {float(latest):.6f}s outside reported duration '
+                         f'{duration / 1e6}s; verify the source clock before planning')
+    anchor_packets = packets[:len(anchors)] if extra_tail else packets
+    keys = [p for p in anchor_packets if 'K' in p['flags']]
+    if len(keys) != len(anchors):
+        raise ValueError('Source gap or unverified keyframes; use an indexed stream copy')
+    for (expected, digest, error, _), packet in zip(anchors, keys):
+        stamp_ticks = (packet['pts'] - zero) * tick / mux_tick
+        pts = round(int(stamp_ticks + Fraction(1, 2)) * mux_tick * 1_000_000)
+        if packet['data_hash'] != digest or pts != expected:
+            raise ValueError(f'{error}: split picture does not match original at {expected / 1e6}s')
 
 
-def course_parts(receipt_path, source, duration, gaps):
+def course_parts(receipt_path, media, original, duration, gaps):
+    source = video(original)
+    anchors, frame_counts = [], []
+    mux_tick = None
     data = json.loads(receipt_path.read_bytes(), object_pairs_hook=unique_fields)
     parts = data['parts']
     if not isinstance(parts, list) or not parts:
         raise ValueError('Expected a nonempty clip --split-mb receipt')
-    cursor = 0
+    cursor = file_end = 0
     for i, part in enumerate(parts, 1):
         start, end, origin, length = (micros(part[k]) for k in (
             'start_seconds', 'end_seconds', 'source_origin_seconds', 'actual_duration_seconds'))
@@ -512,33 +593,52 @@ def course_parts(receipt_path, source, duration, gaps):
         size = native_size(path)
         if path.stem != f'part-{i:03}' or type(part['bytes']) is not int or size != part['bytes']:
             raise ValueError(f'Wrong part order or byte size at part {i}')
-        info = probe(path)
+        # With no sample count, match the last indexed GOP too, so
+        # an omitted part cannot masquerade as a held slide or short file.
+        check_last = 'nb_frames' not in source or path.suffix.lower() == '.webm'
+        intervals = '%+#1' + (f',{length / 1e6:.6f}%+#1' if check_last else '')
+        info = probe(path, intervals)
         picture = video(info)
         if length != micros(media_duration(info)) or any(
                 picture[k] != source[k] for k in ('codec_name', 'width', 'height')):
             raise ValueError(f'Media differs from split receipt or source at part {i}')
+        part_tick = Fraction(picture['time_base'])
+        if mux_tick is not None and part_tick != mux_tick:
+            raise ValueError(f'Inconsistent split time base at part {i}')
+        mux_tick = part_tick
+        packets = info['packets']
+        if (len(packets) != 1 + check_last or 'K' not in packets[0]['flags'] or
+                packets[0]['pts'] != picture['start_pts'] or float(info['format']['start_time']) != 0):
+            raise ValueError(f'Unverified local time origin at part {i}')
         # Only the splitter's priming pass moves a later GOP away from local zero.
-        lead = start - origin
-        if i > 1 and (lead not in (0, min(start, 100_000)) or
-                      micros(float(picture['start_time'])) != lead):
-            raise ValueError(f'Incorrect preroll at part {i}')
-        # Packet tails can straddle a cut. Never read beyond the file or count an overhang twice.
+        local = micros(float(picture['start_time']))
+        if i > 1:
+            if local != start - origin or local not in (0, min(start, 100_000)):
+                raise ValueError(f'Incorrect preroll at part {i}')
+            require_idr(path, picture['codec_name'])
+        error = 'Unexplained overlap' if file_end > start else 'Source gap'
+        anchors.append((origin + local, packets[0]['data_hash'], error, False))
+        if check_last:
+            last = round(packets[-1]['pts'] * mux_tick * 1_000_000)
+            anchors.append((origin + last, packets[-1]['data_hash'], 'Source gap', True))
+        else:
+            frame_counts.append(int(picture['nb_frames']))
+        # Never read beyond the file or count an overhang twice.
         file_end = origin + length
         available = min(end, file_end)
-        # Low-rate AAC can overhang by >50 ms. Accept that only at a verified picture cut.
-        if file_end > end + SEAM_US:
-            if 'duration' not in picture or abs(micros(float(picture['duration'])) - (end - start)) > 1000:
-                raise ValueError(f'Unexplained overlap at part {i}')
-        if available <= start or end - available > SEAM_US:
+        if available <= start:
             raise ValueError(f'Source gap [{available / 1e6}, {end / 1e6}) at part {i}')
         if available < end:
             gaps.append([available / 1e6, end / 1e6])
         yield path, start, available, origin, min(duration, file_end)
         cursor = end
+    if cursor != min(duration, file_end):
+        raise ValueError(f'Source gap [{cursor / 1e6}, {duration / 1e6})')
     if cursor < duration:
-        if duration - cursor > SEAM_US or cursor != file_end:
-            raise ValueError(f'Source gap [{cursor / 1e6}, {duration / 1e6})')
         gaps.append([cursor / 1e6, duration / 1e6])
+    if frame_counts and sum(frame_counts) != int(source['nb_frames']):
+        raise ValueError('Source gap or duplicate pictures: split frame count differs from original')
+    verify_timeline(media, original, duration, anchors, mux_tick)
 
 
 def interval(left, right, origin):
@@ -554,11 +654,16 @@ def windows(a):
     if not a.receipt:
         native_size(path)
     info = probe(path)
-    source, duration = video(info), micros(media_duration(info))
+    video(info)
+    duration = micros(media_duration(info))
     if resume > duration:
         raise ValueError('Resume outside source')
     gaps, work = [], []
-    parts = course_parts(a.receipt, source, duration, gaps) if a.receipt else [(path, 0, duration, 0, duration)]
+    if a.receipt:
+        parts = course_parts(a.receipt, path, info, duration, gaps)
+    else:
+        verify_timeline(path, info, duration)
+        parts = [(path, 0, duration, 0, duration)]
     total = remaining = 0
     for path, start, end, origin, tail in parts:
         count = (end - start + span - 1) // span
