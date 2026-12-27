@@ -142,6 +142,102 @@ class Media(Workspace):
         self.assertEqual(len(first), len(expected))
         self.assertLess(sum(abs(a - b) for a, b in zip(first, expected)) / len(first), 8)
 
+    def test_course_windows_resume_on_original_grid_and_keep_eight_hour_tail(self):
+        # Ten frames on a sparse clock exercise the real container without an eight-hour encode.
+        source = self.encode('course.mp4', '-f', 'lavfi', '-i', 'color=s=64x64:r=10:d=1',
+                             '-vf', "setpts='if(eq(N,9),28801.2/TB,N)'", '-fps_mode', 'vfr',
+                             '-c:v', 'libx264', '-bf', '0')
+        before = source.read_bytes()
+        args = ('windows', source)
+        first = json.loads(self.cli(*args, isolated=True))
+        self.assertEqual(first['duration_seconds'], 28801.3)
+        self.assertEqual((first['total_windows'], first['remaining_windows']), (481, 481))
+        self.assertEqual(first['windows'], [dict(path=str(source.resolve()), start=0, end=60,
+                                                 source_start=0, source_end=60)])
+        self.assertEqual(first['next_resume'], 60)
+        tail = json.loads(self.cli(*args, '--resume', 28799.125, '--limit', 3))
+        self.assertEqual((tail['total_windows'], tail['remaining_windows']), (481, 2))
+        self.assertEqual([(w['start'], w['end']) for w in tail['windows']],
+                         [(28799.125, 28800), (28800, 28801.3)])
+        done = json.loads(self.cli(*args, '--resume', tail['next_resume']))
+        self.assertEqual((done['windows'], done['remaining_windows'], done['next_resume']), ([], 0, None))
+        for flag, value in [('--resume', -1), ('--resume', 'nan'), ('--resume', 28802),
+                            ('--window', 0), ('--window', 1e-7), ('--limit', 0)]:
+            self.cli(*args, flag, value, ok=False)
+        self.assertEqual(list(self.root.iterdir()), [source])
+        self.assertEqual(source.read_bytes(), before)
+
+    def test_course_windows_reject_oversize_before_probe(self):
+        source = self.root / 'large.mp4'
+        with source.open('wb') as f:
+            f.truncate(512 * 1024**2 + 1)
+        message = self.cli('windows', source, ok=False)
+        self.assertIn('512 MiB', message)
+        self.assertIn('clip MEDIA --output PARTS --split-mb 500', message)
+
+    def test_course_windows_skip_preroll_and_resume_across_parts(self):
+        source, parts = self.split_mp3_video('-i', 'sine=d=10')
+        receipt = self.write('parts.json', json.dumps(dict(parts=parts)))
+        args = ('windows', source, '--receipt', receipt, '--window', .75)
+        seam = parts[1]['start_seconds']
+        self.assertEqual(parts[1]['source_origin_seconds'], seam - .1)
+        plan = json.loads(self.cli(*args, '--resume', seam - .125, '--limit', 2))
+        left, right = plan['windows']
+        self.assertEqual((left['source_start'], left['source_end']), (seam - .125, seam))
+        self.assertEqual((right['source_start'], right['source_end']), (seam, seam + .75))
+        self.assertEqual((right['start'], right['end']), (.1, .85))
+        self.assertEqual(right['path'], str((self.root / parts[1]['output']).resolve()))
+        after = json.loads(self.cli(*args, '--resume', plan['next_resume']))
+        self.assertEqual(after['windows'][0]['start'], .85)
+        self.assertEqual(after['remaining_windows'], plan['remaining_windows'] - 2)
+
+    def test_course_windows_low_rate_aac_crosses_cut_by_more_than_50ms(self):
+        source = self.encode('low.mp4', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=15:d=12',
+                             '-f', 'lavfi', '-i', 'sine=d=12:r=8000', '-c:v', 'libx264',
+                             '-g', '30', '-c:a', 'aac')
+        raw = self.cli('clip', source, '--output', 'parts', '--split-mb', .07)
+        receipt = self.write('parts.json', raw)
+        plan = json.loads(self.cli('windows', source, '--receipt', receipt, '--limit', 10))
+        self.assertTrue(any(w['tail_overlap']['end'] - w['end'] > .05 for w in plan['windows'][:-1]))
+        self.assertEqual(sum(w['end'] - w['start'] for w in plan['windows']), 12)
+
+    def test_course_windows_separate_packet_tail_and_reject_bad_receipts(self):
+        raw = self.cli('clip', self.video, '--output', 'parts', '--split-mb', .05)
+        receipt = self.write('parts.json', raw)
+        args = ('windows', self.video, '--receipt', receipt)
+        plan = json.loads(self.cli(*args, '--limit', 10))
+        parts = json.loads(raw)['parts']
+        self.assertEqual(len(plan['windows']), len(parts))
+        first, second = plan['windows'][:2]
+        self.assertEqual(first['source_end'], second['source_start'])
+        self.assertEqual(first['tail_overlap']['start'], first['end'])
+        self.assertEqual(first['tail_overlap']['end'], parts[0]['actual_duration_seconds'])
+        self.assertEqual(second['start'], 0)
+        self.assertEqual(plan['windows'][-1]['source_end'], 6)
+        self.assertEqual(plan['gaps'], [])
+        for changes, error in [({'start_seconds': second['source_start'] + .2}, 'Source gap'),
+                               ({'start_seconds': second['source_start'] - .2}, 'invalid source'),
+                               ({'source_origin_seconds': second['source_start'] - .1}, 'preroll'),
+                               ({'bytes': 1234}, 'byte size'), ({'output': parts[0]['output']}, 'order'),
+                               ({'end_seconds': True}, 'finite'), ({'actual_duration_seconds': 999}, 'differs')]:
+            with self.subTest(changes=changes):
+                data = json.loads(raw)
+                data['parts'][1].update(changes)
+                self.write('parts.json', json.dumps(data))
+                self.assertIn(error, self.cli(*args, ok=False))
+        # A forged but still contiguous seam must agree with actual part lengths.
+        for shift, error in [(.2, 'Source gap'), (-.2, 'Unexplained overlap')]:
+            data = json.loads(raw)
+            data['parts'][0]['end_seconds'] += shift
+            data['parts'][1]['start_seconds'] += shift
+            data['parts'][1]['source_origin_seconds'] += shift
+            self.write('parts.json', json.dumps(data))
+            self.assertIn(error, self.cli(*args, ok=False))
+        self.write('parts.json', json.dumps(dict(parts=parts[:-1])))
+        self.assertIn('Source gap', self.cli(*args, ok=False))
+        self.write('parts.json', '{"parts": [], "parts": []}')
+        self.assertIn('Duplicate field', self.cli(*args, ok=False))
+
     def test_subprocess_deadline(self):
         import runpy
         run = runpy.run_path(str(SCRIPTS / 'video_tools.py'))['run']
@@ -183,12 +279,17 @@ class Media(Workspace):
         self.assertIn('4 frames: 00:00:01.000 00:00:01.500 00:00:02.000 00:00:02.500', text)
 
     def test_last_split_receipt_includes_narration_after_last_slide(self):
-        parts = json.loads(self.cli('clip', self.slides(), '--output', 'parts', '--split-mb', .35))['parts']
+        source = self.slides()
+        raw = self.cli('clip', source, '--output', 'parts', '--split-mb', .35)
+        parts = json.loads(raw)['parts']
         last = parts[-1]
         self.assertEqual(last['start_seconds'], 60)
         self.assertAlmostEqual(last['end_seconds'], 90, delta=.01)
         elapsed = last['source_origin_seconds'] + last['actual_duration_seconds']
         self.assertEqual(last['end_seconds'], min(90, round(elapsed, 6)))
+        plan = json.loads(self.cli('windows', source, '--receipt', self.write('parts.json', raw), '--resume', 75))
+        self.assertEqual(plan['windows'][0]['source_end'], last['end_seconds'])
+        self.assertEqual(plan['gaps'], [[last['end_seconds'], 90]] if last['end_seconds'] < 90 else [])
 
     def test_webm_split_keeps_narration_between_sparse_slides(self):
         source = self.slides(ext='webm')

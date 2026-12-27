@@ -144,7 +144,7 @@ def publish(pairs):
             shutil.copyfileobj(f, out)
 
 
-def ffmpeg(media, info, *args, start=0, cwd=None, verbose=False):
+def ffmpeg(media, info, *args, start=0, cwd=None, verbose=False, timeout=180):
     # TS seeks can land at the next keyframe. Decode from the beginning and
     # pin time zero to the first picture, even when mapping earlier audio too.
     if info['format']['format_name'] == 'mpegts':
@@ -157,7 +157,7 @@ def ffmpeg(media, info, *args, start=0, cwd=None, verbose=False):
             timing += ['-noaccurate_seek', '-ss', f'{start:.6f}']
     return run('ffmpeg', '-nostdin', '-hide_banner', '-nostats', '-n', '-xerror',
                '-v', 'info' if verbose else 'error', '-copyts', *timing,
-               '-i', media.resolve(), *args, cwd=cwd).stderr
+               '-i', media.resolve(), *args, cwd=cwd, timeout=timeout).stderr
 
 
 def render_frames(a, info, path, start, vf, count):
@@ -319,13 +319,18 @@ def receipt(path, output, start, limit):
     return dict(output=str(output), source_origin_seconds=start, actual_duration_seconds=duration, bytes=size)
 
 
+def scan_timeout(path):
+    # Full packet scans and stream copies can run for minutes on slow storage.
+    return 180 + path.stat().st_size // (4 * 1024 * 1024)
+
+
 def plan_cuts(path, index, budget):
     # Accumulate complete GOPs (single packets for audio), not mean bitrate.
     cuts, frame, total, group, first = [], 0, 0, 0, 0
     preload = 0
     with tempfile.TemporaryFile('w+', encoding='utf-8') as packets:
         run('ffprobe', '-v', 'error', '-show_entries', 'packet=stream_index,pts_time,dts_time,size,flags',
-            '-of', 'csv=p=0', path.resolve(), stdout=packets)
+            '-of', 'csv=p=0', path.resolve(), stdout=packets, timeout=scan_timeout(path))
         packets.seek(0)
         for row in csv.reader(packets):
             if len(row) < 5 or not row[0].isdigit():
@@ -389,7 +394,7 @@ def split(a, tmp, info):
     maps = ['-map', '0:V:0'] if picture else []
     ffmpeg(a.media, info, *maps, '-map', '0:a?', '-c', 'copy', '-avoid_negative_ts', 'disabled',
            '-audio_preload', preload, '-f', 'segment', *options, '-segment_list', 'parts.csv',
-           '-reset_timestamps', 1, '-segment_start_number', 1, 'part-%03d' + suffix, cwd=tmp)
+           '-reset_timestamps', 1, '-segment_start_number', 1, 'part-%03d' + suffix, cwd=tmp, timeout=scan_timeout(a.media))
     parts, files = [], []
     with (tmp / 'parts.csv').open() as listing:
         rows = list(csv.reader(listing))
@@ -409,10 +414,10 @@ def split(a, tmp, info):
             primed_a = tmp / f'primed-audio-{i:03}.mka' if picture else primed
             # Output seeking must not drop the opening video GOP when B-frames give it negative DTS.
             run('ffmpeg', '-nostdin', '-v', 'error', '-n', '-ss', origin, '-i', a.media.resolve(),
-                '-ss', 0, *bound, '-map', '0:a', '-c', 'copy', primed_a)
+                '-ss', 0, *bound, '-map', '0:a', '-c', 'copy', primed_a, timeout=scan_timeout(a.media))
             if picture:
                 run('ffmpeg', '-nostdin', '-v', 'error', '-n', '-itsoffset', lead, '-i', src, '-i', primed_a,
-                    '-map', '0:v', '-map', '1:a', '-c', 'copy', primed)
+                    '-map', '0:v', '-map', '1:a', '-c', 'copy', primed, timeout=scan_timeout(src))
             src = primed
         item = receipt(src, dest, origin, limit)
         if i + 1 == len(rows):
@@ -459,10 +464,126 @@ def clip(a, tmp, info, duration):
     print(json.dumps(item))
 
 
+def micros(seconds):
+    if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 0:
+        raise ValueError('Expected finite nonnegative seconds')
+    ticks = round(seconds * 1e6)
+    if abs(seconds - ticks / 1e6) > 1e-10:
+        raise ValueError('Use at most six decimal places for seconds')
+    return ticks
+
+
+def native_size(path):
+    if not path.is_file():
+        raise ValueError(f'Expected a local video file: {path}')
+    size = path.stat().st_size
+    if size > 512 * 1024**2 or path.suffix.lower() not in ('.mp4', '.webm'):
+        raise ValueError('Expected MP4/WebM up to 512 MiB. Split the original without re-encoding: '
+                         'python video_tools.py clip MEDIA --output PARTS --split-mb 500 > parts.json; '
+                         'then use windows MEDIA --receipt parts.json')
+    return size
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError('Duplicate field in split receipt')
+    return fields
+
+
+# Match the splitter's packet-scale seam allowance. Report even sub-ms shortfalls.
+SEAM_US = 50_000
+
+
+def course_parts(receipt_path, source, duration, gaps):
+    data = json.loads(receipt_path.read_bytes(), object_pairs_hook=unique_fields)
+    parts = data['parts']
+    if not isinstance(parts, list) or not parts:
+        raise ValueError('Expected a nonempty clip --split-mb receipt')
+    cursor = 0
+    for i, part in enumerate(parts, 1):
+        start, end, origin, length = (micros(part[k]) for k in (
+            'start_seconds', 'end_seconds', 'source_origin_seconds', 'actual_duration_seconds'))
+        if start > cursor:
+            raise ValueError(f'Source gap [{cursor / 1e6}, {start / 1e6})')
+        if start < cursor or not origin <= start < end <= duration:
+            raise ValueError(f'Overlapping or invalid source interval at part {i}')
+        path = Path(part['output']).resolve()
+        size = native_size(path)
+        if path.stem != f'part-{i:03}' or type(part['bytes']) is not int or size != part['bytes']:
+            raise ValueError(f'Wrong part order or byte size at part {i}')
+        info = probe(path)
+        picture = video(info)
+        if length != micros(media_duration(info)) or any(
+                picture[k] != source[k] for k in ('codec_name', 'width', 'height')):
+            raise ValueError(f'Media differs from split receipt or source at part {i}')
+        # Only the splitter's priming pass moves a later GOP away from local zero.
+        lead = start - origin
+        if i > 1 and (lead not in (0, min(start, 100_000)) or
+                      micros(float(picture['start_time'])) != lead):
+            raise ValueError(f'Incorrect preroll at part {i}')
+        # Packet tails can straddle a cut. Never read beyond the file or count an overhang twice.
+        file_end = origin + length
+        available = min(end, file_end)
+        # Low-rate AAC can overhang by >50 ms. Accept that only at a verified picture cut.
+        if file_end > end + SEAM_US:
+            if 'duration' not in picture or abs(micros(float(picture['duration'])) - (end - start)) > 1000:
+                raise ValueError(f'Unexplained overlap at part {i}')
+        if available <= start or end - available > SEAM_US:
+            raise ValueError(f'Source gap [{available / 1e6}, {end / 1e6}) at part {i}')
+        if available < end:
+            gaps.append([available / 1e6, end / 1e6])
+        yield path, start, available, origin, min(duration, file_end)
+        cursor = end
+    if cursor < duration:
+        if duration - cursor > SEAM_US or cursor != file_end:
+            raise ValueError(f'Source gap [{cursor / 1e6}, {duration / 1e6})')
+        gaps.append([cursor / 1e6, duration / 1e6])
+
+
+def interval(left, right, origin):
+    return dict(start=(left - origin) / 1e6, end=(right - origin) / 1e6,
+                source_start=left / 1e6, source_end=right / 1e6)
+
+
+def windows(a):
+    span, resume = micros(a.window), micros(a.resume)
+    if not span or a.limit < 1:
+        raise ValueError('Choose a positive window and limit')
+    path = a.media.resolve()
+    if not a.receipt:
+        native_size(path)
+    info = probe(path)
+    source, duration = video(info), micros(media_duration(info))
+    if resume > duration:
+        raise ValueError('Resume outside source')
+    gaps, work = [], []
+    parts = course_parts(a.receipt, source, duration, gaps) if a.receipt else [(path, 0, duration, 0, duration)]
+    total = remaining = 0
+    for path, start, end, origin, tail in parts:
+        count = (end - start + span - 1) // span
+        total += count
+        # Keep the original grid on resume, clipping just the first pending window.
+        if resume >= end:
+            continue
+        first = max(0, (resume - start) // span)
+        remaining += count - first
+        for n in range(first, min(count, first + a.limit - len(work))):
+            left = max(resume, start + n * span)
+            right = min(end, start + (n + 1) * span)
+            item = dict(path=str(path), **interval(left, right, origin))
+            if right == end and tail > end:
+                item['tail_overlap'] = interval(end, tail, origin)
+            work.append(item)
+    print(json.dumps(dict(duration_seconds=duration / 1e6, total_windows=total, remaining_windows=remaining,
+                          windows=work, next_resume=work[-1]['source_end'] if work else None, gaps=gaps)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True)
     descriptions = {
+        windows: 'Plan local video_view windows in seconds and original [source_start, source_end) times. No uploads.',
         captions: 'Read VTT, SRT or JSON3 captions with 30-second anchors and gap markers.',
         frames: 'Make a timestamped sheet, using fast seeks for open or >180s windows.',
         still: 'Save clean full-resolution PNGs into a directory and print a JSON receipt.',
@@ -471,6 +592,13 @@ def main():
     for action, desc in descriptions.items():
         cmd = commands.add_parser(action.__name__, help=desc, description=desc)
         cmd.set_defaults(action=action)
+        if action == windows:
+            cmd.add_argument('media', type=Path, help='Original recording')
+            cmd.add_argument('--receipt', type=Path, help='clip --split-mb JSON, run from the split working directory')
+            cmd.add_argument('--window', type=float, default=60, help='Maximum window seconds (default: 60)')
+            cmd.add_argument('--resume', type=float, default=0, help='First unreviewed original second (default: 0)')
+            cmd.add_argument('--limit', type=int, default=1, help='How many upcoming windows to print (default: 1)')
+            continue
         if action != captions:
             cmd.add_argument('media', type=Path)
             cmd.add_argument('--output', type=Path, required=True)
@@ -507,15 +635,15 @@ def main():
         for k, v in vars(a).items():
             if isinstance(v, float) and (v < 0 or not math.isfinite(v) or (k in ('duration', 'split_mb') and not v)):
                 raise ValueError(f'Invalid {k}')
-        if a.action == captions:
-            return captions(a)
+        if a.action in (captions, windows):
+            return a.action(a)
         info = probe(a.media)
         duration = media_duration(info)
         if getattr(a, 'start', 0) >= duration:
             raise ValueError('Start outside media')
         with tempfile.TemporaryDirectory() as folder:
             a.action(a, Path(folder), info, duration)
-    except (ValueError, TypeError, KeyError, OSError, ImportError) as exc:
+    except (ValueError, TypeError, KeyError, OSError, ImportError, OverflowError) as exc:
         parser.error(str(exc))
 
 

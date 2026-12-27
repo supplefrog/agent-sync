@@ -14,6 +14,8 @@ metadata:
 
 ## 1. Check your tool schema first
 
+**Pi + OpenAI:** Discover `video_view` via `tool_search`, call directly. Approval uploads the whole file. Use `path` once then `source_ref`. Set start/end for auto paging; follow remaining cursors and check actual A/V gaps. Vary fps, use `"source"` for fast details. Respect native-only requests. Stop on denial or restrictions.
+
 **Native video/audio reader** (`VideoOptions`/`AudioOptions` or media attach): open the file and watch it directly. Step through long files with `StartTime`/`EndTime`: skim with `ContentLayers` `transcript` or low `FPS`, then use `frames` + `audio` at higher `FPS`/`MediaResolution` on dense spans. Use `python S/video_tools.py` (see `--help`) only for:
 
 - `clip --split-mb`: file exceeds your tool's hard size limit.
@@ -29,7 +31,7 @@ metadata:
 - **Quick Q&A:** inspect, answer with source times, stop. No lesson file or lint.
 - **Operational workflow** (GUI, CLI, automation, agent): [workflow extraction](references/workflow-extraction.md).
 - **Saved lesson or offline reader:** [output contract](references/output-contract.md).
-- **Long (>20 min) or multi-source:** split into continuous `[start, end]` time windows, never slide ranges, so every tail and Q&A has an owner. Merge as text + figures. If choosing among sources, triage by relevance and overlap before watching them all.
+- **Long (>20 min) or multi-source:** use continuous half-open time windows, never slide ranges, so every tail and Q&A has an owner. Merge as text + figures. For Pi, oversized files or resumable course summaries, use [course windows](references/course-windows.md). If choosing among sources, triage by relevance and overlap before watching them all.
 
 ## 3. Keep these true
 
