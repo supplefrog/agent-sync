@@ -1,6 +1,10 @@
 'use strict';
 const { createHash } = require('node:crypto');
 
+// Only these exact service labels can be timestamps rather than diagnostic text.
+const frameLabel = /^(?:Frame at (\d+(?:\.\d+)?) seconds\.|(\d+(?:\.\d+)?)s)$/;
+const audioLabel = /^Audio \[(\d+(?:\.\d+)?)s,\s*(\d+(?:\.\d+)?)s\]$/;
+
 // Pi serializes content on every route. Only the authorized request hook may unpack details.
 function inspectPage(blocks, ref, modalities) {
   if (typeof ref !== 'string' || !ref.trim() || !Array.isArray(modalities) ||
@@ -112,4 +116,4 @@ function injectMedia(payload, messages) {
   if (input) return { ...payload, input };
 }
 
-module.exports = { inspectPage, makeResult, injectMedia };
+module.exports = { frameLabel, audioLabel, inspectPage, makeResult, injectMedia };

@@ -91,6 +91,64 @@ test('unlabeled, missing and still-pending media are distinguished even without 
   assert.deepEqual(coverage.audio.intervals_seconds, []);
 });
 
+test('omitting fps leaves density unknown even when source_fps and some timestamps are available', async () => {
+  const blocks = [head({ source_fps: 30, window_seconds: [0, 60] }), ...frame(0), ...frame(5), ...clip(0, 60)];
+  const { coverage } = await batch([blocks], { end: 60, fps: undefined });
+  assert.equal(coverage.partial, true);
+  assert.equal(coverage.resolved_fps, null);
+  assert.equal(coverage.frames.status, 'partial');
+  assert.equal(coverage.frames.grid_gaps, null);
+  assert.equal(coverage.frames.max_gap_seconds, 5);
+  assert.equal(coverage.audio.status, 'present');
+  const sound = await batch([[head({}), ...clip(0, 4)]], { fps: undefined, modalities: ['audio'] });
+  assert.equal(sound.coverage.partial, false);
+});
+
+test('explicitly unknown metadata keeps labeled evidence without certifying full coverage', async () => {
+  for (const key of ['window_seconds', 'timestamp_basis', 'has_audio', 'audio_status', 'frame_count']) {
+    const { coverage, frame_count } = await batch([[head({ [key]: null }), ...frame(0), ...clip(0, 1)]], { end: 1 });
+    assert.equal(frame_count, 1);
+    assert.equal(coverage.frames.first_seconds, 0);
+    assert.deepEqual(coverage.audio.intervals_seconds, [[0, 1]]);
+    assert.equal(coverage.partial, true, key);
+    assert.deepEqual(coverage.unknown_metadata, [key]);
+  }
+  const { coverage } = await batch([[head({ has_audio: null, audio_status: null }), ...frame(0)]], { end: 1 });
+  assert.equal(coverage.audio.status, 'missing');
+  const metadata = await batch([[head({ has_audio: null })]], { modalities: [] });
+  assert.equal(metadata.coverage.partial, true);
+  const frames = await batch([[head({ audio_status: null }), ...frame(0)]], { end: 1, modalities: ['frames'] });
+  assert.equal(frames.coverage.partial, false);
+  const unbounded = await batch([[head({}), ...frame(0), ...clip(0, 1)]], { end: undefined });
+  assert.equal(unbounded.coverage.partial, true);
+  for (const meta of [{ window_seconds: [1] }, { has_audio: 0 }, { audio_status: false },
+    { frame_count: '1' }, { timestamp_basis: [] }]) {
+    await assert.rejects(batch([[head(meta), ...frame(0)]]));
+  }
+});
+
+test('4K source metadata does not overcharge smaller hosted PNGs or discount a full-size page', async () => {
+  const png = (width, height) => {
+    const prefix = Buffer.from('89504e470d0a1a0a0000000d494844520000000000000000', 'hex');
+    prefix.writeUInt32BE(width, 16);
+    prefix.writeUInt32BE(height, 20);
+    return { ...image, data: prefix.toString('base64') };
+  };
+  const page = block => [head({ width: 3840, height: 2160, frame_count: 12 }),
+    ...Array.from({ length: 12 }, (_, n) => [text(n + 's'), block]).flat()];
+  const args = { modalities: ['frames'], end: 12 };
+  const result = await batch([page(png(640, 360))], args);
+  assert.equal(result.coverage.frames.count, 12);
+  assert.equal(result.coverage.partial, false);
+  for (const block of [png(3840, 2160), image, png(0, 0), { ...png(640, 360), mimeType: 'image/jpeg' }]) {
+    await assert.rejects(batch([page(block)], args), /budget.*resolution/);
+  }
+  await assert.rejects(batch([page(png(640, 360))], args, { ...allowance(), tokens: 2000 }), /budget/);
+  await assert.rejects(batch([page(png(3840, 2160))], { ...args, resolution: 360 }), /budget/);
+  const explicit = await batch([page(image)], { ...args, resolution: 360 });
+  assert.equal(explicit.coverage.partial, false);
+});
+
 test('reject cycles, inconsistent pages, mismatched counts, labels and invalid continuations', async () => {
   const page = next_cursor => [head({ next_cursor })];
   await assert.rejects(batch([page('a'), page('b'), page('a')]), /cycle/);

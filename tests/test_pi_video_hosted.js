@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { createClient, diagnostic } = require('../tools/pi/video/hosted.js');
+const { readWindow, allowance } = require('../tools/pi/video/window.js');
 
 const api = 'https://chatgpt.com/backend-api';
 const claims = { sub: 'fixture', 'https://api.openai.com/auth': {
@@ -296,6 +297,45 @@ test('timestamp labels are not HTTP errors; embedded refusals still stop a nomin
     await rejected(client.view(args), /restriction; do not retry/);
     assert.equal(requests.length, 1);
   }
+});
+
+test('auto-paging stops on a denial inside a later error or success, not on exact A/V time labels', async () => {
+  const text = text => ({ type: 'text', text });
+  const head = meta => text(JSON.stringify(meta));
+  const first = rpc({ content: [head({ window_seconds: [401, 405], next_cursor: 'page2' }),
+    text('401.000s'), content[2], text('Audio [401.000s, 403.000s]'), content[4]] });
+  const second = [head({ next_cursor: 'page3' }), text('Frame at 403.000 seconds.'), content[2]];
+  const last = rpc({ content: [head({}), text('Audio [403.000s, 405.000s]'), content[4]] });
+  const read = client => readWindow(params => client.view({ source_ref, ...params }), 'alias',
+    { start: 401, end: 405, fps: 0.5, modalities: ['frames', 'audio'] }, allowance());
+  const valid = mock([first, rpc({ content: second }), last]);
+  const result = await read(valid.client);
+  assert.equal(valid.requests.length, 3);
+  assert.equal(JSON.parse(result.details.blocks[0].text).coverage.partial, false);
+
+  const limited = rate(0.001).result.structuredContent;
+  const messages = ['Request failed with HTTP 403.', '(HTTP 403)', 'HTTP/1.1 403', '{"status_code":403}',
+    'code=401', '401', '403', 'Frame at 401 seconds. Extra text', '401.000s (HTTP 403)'];
+  for (const denial of [
+    ...messages.map(message => ({ content: [...second, text(message)] })),
+    { content: [head({ next_cursor: 'page3', status_code: 403 })] },
+    { content: second, status_code: '401' },
+    { content: second, structuredContent: { status_code: 403 } },
+    { content: second, structuredContent: { message: 'HTTP/1.1 403' } },
+  ]) {
+    for (const isError of [false, true]) {
+      const reply = rpc({ ...denial, isError, structuredContent: {
+        ...(isError ? limited : {}), message: secret, ...denial.structuredContent,
+      } });
+      const { client, requests } = mock([first, reply, last]);
+      await rejected(read(client), /(?:restriction|access denied); do not retry/);
+      assert.deepEqual(requests.map(r => r.body.params.arguments.cursor), [undefined, 'page2']);
+    }
+  }
+  await rejected(mock([rpc({ isError: true, structuredContent: { error_code: 'INVALID_ARGUMENT' },
+    content: first.result.content.slice(1) })]).client.view(args), /invalid request or range/);
+  await rejected(mock([{ jsonrpc: '2.0', id: 1, error: { code: -32000, data: { status_code: 403 },
+    message: secret } }]).client.view(args), /access denied; do not retry/);
 });
 
 test('streaming response limit cancels an oversized page before its body is fully read', async () => {

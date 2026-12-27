@@ -7,6 +7,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
+const { frameLabel, audioLabel } = require('./media.js');
 
 const API = 'https://chatgpt.com/backend-api';
 const MAX_BYTES = 512 * 1024 * 1024;
@@ -111,7 +112,7 @@ const knownCodes = new Set([
 ]);
 const restrictions = [
   [/\b(policy|safety|moderation|content filter|unsafe|blocked|refused|refusal)\b/i, 'policy or safety restriction; do not retry'],
-  [/\b(denied|forbidden|unauthori[sz]ed|not (?:allowed|permitted|authorized)|access restricted)\b|(?:^|\b(?:http|status|error|code)[: ]+)(?:401|403)(?=$|[\s:])/im, 'access denied; do not retry'],
+  [/\b(denied|forbidden|unauthori[sz]ed|not (?:allowed|permitted|authorized)|access restricted|401|403)\b/i, 'access denied; do not retry'],
 ];
 const categories = [
   ...restrictions,
@@ -124,11 +125,25 @@ const categories = [
   [/\b(internal (?:server )?error|unavailable|overloaded)\b/i, 'service failure'],
 ];
 
-function providerError(info, content = [], layer = 'MCP') {
+// Classify the same fields on success and failure. Don't scan numeric metadata
+// (dimensions, source times, cursors) as prose or exempt merely label-like text.
+function providerText(info, content, envelope) {
+  const fields = [];
+  for (const data of [info, info?.error, info?.data, envelope]) {
+    if (record(data)) fields.push(data.status, data.status_code, data.code, data.error_code, data.audio_status,
+      data.message, data.error_message, data.error, data.detail);
+  }
+  for (const item of content) {
+    if (item?.type === 'text' && typeof item.text === 'string' && !frameLabel.test(item.text) && !audioLabel.test(item.text)) {
+      fields.push(item.text);
+    }
+  }
+  return fields.filter(v => typeof v === 'string' || v === 401 || v === 403).join('\n').replace(/[_-]/g, ' ');
+}
+
+function providerError(info, content = [], layer = 'MCP', envelope) {
   const code = info?.error_code ?? info?.data?.error_code ?? info?.code;
-  const fields = [code, info?.message, info?.error_message, info?.error, info?.error?.code, info?.error?.message, info?.data?.message,
-    ...content.filter(item => item?.type === 'text').map(item => item.text)].filter(v => typeof v === 'string');
-  const text = fields.join('\n').replace(/[_-]/g, ' ');
+  const text = providerText(info, content, envelope);
   const category = categories.find(([pattern]) => pattern.test(text))?.[1];
   const label = knownCodes.has(code) ? code : undefined;
   const detail = [label, category].filter(Boolean).join(': ') ||
@@ -138,10 +153,8 @@ function providerError(info, content = [], layer = 'MCP') {
 
 // A nominal success must not turn an embedded refusal into another page request.
 function checkAccess(info, content = []) {
-  const fields = [info?.status, info?.code, info?.audio_status, info?.message, info?.error_message,
-    ...content.filter(item => item?.type === 'text').map(item => item.text)];
-  const denied = fields.some(value => value === 401 || value === 403 || (typeof value === 'string' &&
-    restrictions.some(([pattern]) => pattern.test(value.replace(/[_-]/g, ' ')))));
+  const text = providerText(info, content);
+  const denied = restrictions.some(([pattern]) => pattern.test(text));
   check(!denied && !info?.policy_denied && !info?.access_denied && !info?.blocked && !info?.refusal,
     'Video access or policy restriction; do not retry.');
   if (info?.error_message || info?.isError || ['error', 'failed'].includes(info?.status)) throw providerError(info, content);
@@ -192,10 +205,12 @@ function viewArgs({ source_ref, start, end, fps, resolution, modalities, cursor 
 
 function page(content, safe) {
   check(content[0]?.type === 'text' && typeof content[0].text === 'string');
+  if (!content[0].text.trimStart().startsWith('{')) throw providerError(undefined, content);
   const metadata = parse(content[0].text);
   check(record(metadata));
-  if ('error' in metadata || 'error_code' in metadata) throw providerError(metadata);
-  checkAccess(metadata, content.slice(1));
+  const body = content.slice(1);
+  if ('error' in metadata || 'error_code' in metadata) throw providerError(metadata, body);
+  checkAccess(metadata, body);
   check(safe(JSON.stringify(metadata)));
   return content.map(item => {
     check(record(item));
@@ -268,7 +283,7 @@ function createClient({ token, signal, beforeRetry, fetch: send = globalThis.fet
     let size = 0;
     for await (const chunk of response.body) {
       size += chunk.length;
-      check(size <= MAX_PAGE_BYTES, 'Response exceeds 16 MiB. Use a smaller video window.');
+      check(size <= MAX_PAGE_BYTES, 'Response exceeds 16 MiB. Use a shorter window or lower resolution.');
       chunks.push(chunk);
     }
     return Buffer.concat(chunks, size).toString('utf8');
@@ -290,7 +305,7 @@ function createClient({ token, signal, beforeRetry, fetch: send = globalThis.fet
         checkAccess(info);
         return decode(result);
       }
-      if (!result.isError || !throttle(result)) throw providerError(info, result.content);
+      if (!result.isError || !throttle(result)) throw providerError(info, result.content, 'MCP', result);
       const seconds = info.retry_after_seconds;
       const delay = Number.isFinite(seconds) ? Math.ceil(seconds * 1000) : 0;
       check(attempt < 5 && delay > 0 && delay <= remaining,
