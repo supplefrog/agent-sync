@@ -433,6 +433,11 @@ function createClient({ token, signal, beforeRetry, fetch: send = globalThis.fet
       return call('get_metadata', { path: { file_id: fileId, download_url: download } }, result => {
         const ref = result.structuredContent?.source_ref;
         check(safe(ref), 'OpenAI did not return a valid video source_ref.');
+        // checkAccess has inspected the structured fields in every JSON mirror.
+        // Unlike video pages, metadata has no legal free text or media blocks.
+        check(result.content.every(item => item?.type === 'text' && typeof item.text === 'string'
+          && item.text.trimStart().startsWith('{')),
+          'Unresolved video metadata; possible restriction, do not retry.');
         return ref;
       });
     },

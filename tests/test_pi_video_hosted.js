@@ -202,6 +202,14 @@ test('mirrored upload metadata is structured evidence, not a warning or HTTP sta
   const ok = mock([created, stored(), success, mirror({})]);
   assert.equal(await ok.client.upload(file), source_ref);
   assert.equal(ok.requests.length, 4);
+  for (const text of ['Warning: HTTP 451 Unavailable For Legal Reasons', 'HTTP 429', 'Unknown message']) {
+    const raw = rpc({ structuredContent: fields, content: [...mirror({}).result.content, { type: 'text', text }] });
+    for (const reply of [raw, new Response('data: ' + JSON.stringify(raw) + '\n\n')]) {
+      const attempt = mock([created, stored(), success, reply]);
+      await rejected(attempt.client.upload(file), /do not retry/);
+      assert.equal(attempt.requests.length, 4);
+    }
+  }
   for (const extra of [{ blocked: true }, { status_code: 403 }, { warning: 'unknown' }]) {
     await rejected(mock([created, stored(), success, mirror(extra)]).client.upload(file), /do not retry/);
   }
