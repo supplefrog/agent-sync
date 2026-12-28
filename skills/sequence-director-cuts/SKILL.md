@@ -13,9 +13,13 @@ Use explicitly supplied sources read-only. Put text results in a fresh safe dire
 
 Discover Pi’s `video_view` with `tool_search` and call it directly. Use only authorized OpenAI with high reasoning. Approval uploads the **whole file**, even for a short window. Stop on denial, restrictions or unavailable native access. Never substitute local sampling, audio metrics or transcripts. For long or oversized sources see [course windows](../learn-from-video/references/course-windows.md) for transport and resume only. Work on the original clock.
 
+Check identity, stream times and the presentation grid before surveying. Stop on a possible restriction or unresolved service warning. For decode warnings or technical read failures, use the project's `diagnose_decode.py` on the affected span for verified zero-based CFR (see project README). Plan reads around independently localized faults. Keep unresolved spans explicit. A clean local decode doesn't promise hosted delivery. Don't retry blind, change settings at random or work around a restriction.
+
 ### Find the cut
 
 Survey across the requested scope for candidates and credible alternatives. Ask for picture and actual sound together with `start`, `end` in seconds and numeric `fps` suited to the pace. Follow the passage across both edges. A breath, an impact or a change of state between samples can point to missed motion. Revisit a short stretch on **both sides** of the cue at `fps: "source"` (reported rate up to 60 fps). Increase `resolution` (short side in pixels) for small details, not missed motion.
+
+On first inspection, note what catches you or loses you before you know the payoff. For a high-impact moment with optional setup, try the direct entry first, then restore the cue against the same preceding shot and ending. What changes for a viewer in anticipation, comprehension, timing or sound? Don't sacrifice requested development for brevity.
 
 Check **only what stays**. A sound heard in a wider window can fall outside the cut. If a required cue is near an edge or its timing is uncertain, listen to the proposed keep alone. If the cue is missing or clipped, widen and recheck; if still uncertain, say so. Don't pin a sound to a nearby picture.
 
@@ -23,7 +27,7 @@ For a consequential join, request the outgoing tail ending at the out point, the
 
 ### Check what arrived
 
-- Check returned sample times, gaps and audio intervals. Bounded requests batch pages. Follow `next_cursor` as `cursor` with the same `source_ref` and settings. Pending audio is not silence. Revisit retired media before comparing; receipts aren't playback. Reuse the approved reference after a read error, never reupload. Record unresolved gaps and diagnostics.
+- Check returned sample times, gaps and audio intervals. Bounded requests batch pages. Follow `next_cursor` as `cursor` with the same `source_ref` and settings. Pending audio is not silence. A page error can leave unread material even without a cursor. Count only delivered intervals. Revisit retired media before comparing; receipts aren't playback. Reuse the approved reference after a read error, never reupload. Record unresolved gaps and diagnostics.
 - Give one ordered proposal unless asked for variants. Lead with source intervals in playback order and why the choices work together. Include actual coverage by modality and uncertainty. Hosted times are sampling-grid labels even at source rate. Mark edges as estimates unless independently matched to consecutive original timestamped pictures across the cut or a verified endpoint. Verify identity, clock, A/V drift, corruption and per-cut decode separately.
 
 ## Mechanical check
