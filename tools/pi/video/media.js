@@ -52,10 +52,17 @@ function page(blocks, ref, modalities) {
     if (block.type === 'text') hash.update(JSON.stringify(block.text));
     else hash.update(block.mimeType).update(':').update(block.data).update(';');
   }
+  // A live replay replaces the entire placeholder, including this warning.
+  const hasMedia = !!(frames || clips);
+  const status = hasMedia
+    ? 'Attachments can retire. Before comparing, revisit with the approved source_ref; do not reupload.'
+    : !modalities.length ? 'Metadata-only request.'
+    : metadata.next_cursor ? 'No media returned on this page. Continue with next_cursor using the same source_ref and settings.'
+    : 'No media returned on this page.';
   const summary = `${header}\nvideo_view: ${frames} frames, ${clips} audio clips. ` +
-    'Metadata only here. No media is available unless attached on a supported route. Older attachments retire at replay limits.';
-  const placeholder = frames || clips ? `${summary} [${hash.digest('hex')}]` : summary;
-  return { header, placeholder, media, hasMedia: !!(frames || clips) };
+    `Receipt only. No media is available here. Never infer sights or sounds from this receipt. ${status}`;
+  const placeholder = hasMedia ? `${summary} [${hash.digest('hex')}]` : summary;
+  return { header, placeholder, media, hasMedia };
 }
 
 function makeResult(blocks, ref, modalities) {

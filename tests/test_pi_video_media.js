@@ -23,9 +23,20 @@ test('Pi sees metadata and a warning, never media or labels in content', () => {
   const { content, details } = makeResult(blocks, ref, modalities);
   assert.deepEqual(content, [text(content[0].text)]);
   assert.deepEqual(JSON.parse(content[0].text.split('\n')[0]), { source_ref: ref, ...metadata });
-  assert.match(content[0].text, /No media is available unless attached/);
+  assert.match(content[0].text, /Receipt only\. No media is available here/);
   assert.doesNotMatch(content[0].text, /AQID|BAU=|Bg==|Audio \[|data:|base64/);
   assert.deepEqual(details.blocks, blocks);
+});
+
+test('only the retired result keeps the receipt warning when the same window is revisited', () => {
+  const retired = result('old'), live = result('new');
+  const { input } = injectMedia({ input: [placeholder(retired), placeholder(live)] }, [live]);
+  assert.match(input[0].output, /Receipt only\. No media is available here/);
+  assert.match(input[0].output, /Never infer .* from this receipt/);
+  assert.match(input[0].output, /Before comparing, revisit .*approved source_ref.*do not reupload/i);
+  assert.deepEqual(input[1].output.filter(block => block.type !== 'input_text').map(block => block.type),
+    ['input_image', 'input_audio', 'input_image']);
+  assert.doesNotMatch(JSON.stringify(input[1].output), /Receipt only|No media is available|reupload/);
 });
 
 test('replays interleaved frames, audio and labels in place, once, after a session round trip', () => {
@@ -59,6 +70,9 @@ test('parallel calls match by ID, not position; metadata-only and pending pages 
   for (const request of [[], ['audio']]) {
     const pending = result('pending', [head], request);
     assert.match(pending.content[0].text, /next_cursor/);
+    assert.match(pending.content[0].text, request.length ? /No media returned/ : /Metadata-only request/);
+    assert.doesNotMatch(pending.content[0].text, /retire|evict|revisit/i);
+    if (request.length) assert.match(pending.content[0].text, /Continue with next_cursor/);
     assert.equal(injectMedia({ input: [placeholder(pending)] }, [pending]), undefined);
   }
 });
