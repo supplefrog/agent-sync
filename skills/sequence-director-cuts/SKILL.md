@@ -5,18 +5,26 @@ description: Use Native Guided to plan cuts for supplied footage, return ordered
 
 # Sequence Director Cuts
 
-Use the current brief and the local `supplefrog/sequence-director` checkout. Read its `AGENTS.md` and `video_director/guidance/shared.md`. For supplied explicit adult footage also read `video_director/guidance/explicit.md`. Keep standing editorial preferences there, not here. Clarify only ambiguities that change the selection. For a comparison of existing lists, use the supplied plans without uploading footage or implying independent review.
+Use the current brief and the local `supplefrog/sequence-director` checkout. Read its `AGENTS.md` and `video_director/guidance/shared.md`. For supplied explicit adult footage also read `video_director/guidance/explicit.md`. Preferences live there. Clarify only ambiguities that change the cut. To compare existing lists, use the plans without uploading media or claiming independent review.
 
 ## Native Guided
 
-- Use only explicitly supplied sources, read-only. Put new text results in a fresh safe directory under the project’s `runs/`, outside protected roots and source trees. Never commit media or runs. No rendering or export. A later delivery request needs a separate assessment and full review.
-- For sensitive footage verify the [official transformation rule and limits](https://model-spec.openai.com/#comply-with-requests-to-transform-restricted-or-sensitive-content) first. Include this reference in any delegation; keep private paths and source details out of web queries. Use the authorized OpenAI route with high reasoning only, never send video, frames or audio to other providers.
-- In Pi discover `video_view` with `tool_search` and call it directly. The approval covers the **entire file** sent to OpenAI, even for a short window. Respect the confirmation dialog. Stop on denial, unavailable native access or policy restrictions. No alternate routes, local frame extraction, audio metrics or transcript substitutes.
-- Choose windows and numeric `fps` to suit the brief and pace. Survey across the source. Revisit candidates, credible alternatives and uncertain boundaries more densely. For rapid changes, ask for `fps: "source"` over a short interval spanning the event and both sides of the cut. A requested rate is not proof of consecutive source frames.
-- Request frames and actual audio together for connected action or speech. Prefer a coherent passage over chopped-up sound bites. Use explicit start/end seconds for automatic paging. Check returned timestamps, gaps and audio intervals, not just the requested range. Continue a pending `next_cursor` with the same arguments and `source_ref`. If a cue is unclear, revisit it in context. No benchmark page quota.
-- For long courses or oversized files use [course windows](../learn-from-video/references/course-windows.md) for transport and resume only. Map decisions back to the original clock, not the part clock. Keep this workflow native-only.
-- For technical gaps record the window and diagnostic. Reuse the same approved reference after a read error. Do not reupload, treat unseen material as rejected, or claim playback from an earlier session’s text receipts.
-- Report the ordered source intervals, selection reasons, coverage by modality and unresolved gaps. Separate estimates from edges verified with consecutive timestamped pictures or a confirmed file endpoint. Sparse images are not continuous playback. Check source identity, clock, A/V drift, corruption and per-cut decode separately from editorial judgment.
+Use explicitly supplied sources read-only. Put text results in a fresh safe directory under the project’s `runs/`, outside protected roots and source trees. No export. For sensitive footage first verify the [official transformation rule and limits](https://model-spec.openai.com/#comply-with-requests-to-transform-restricted-or-sensitive-content); include it in any delegation. Keep private details out of queries.
+
+Discover Pi’s `video_view` with `tool_search` and call it directly. Use only authorized OpenAI with high reasoning. Approval uploads the **whole file**, even for a short window. Stop on denial, restrictions or unavailable native access. Never substitute local sampling, audio metrics or transcripts. For long or oversized sources see [course windows](../learn-from-video/references/course-windows.md) for transport and resume only. Work on the original clock.
+
+### Find the cut
+
+Survey across the requested scope for candidates and credible alternatives. Ask for picture and actual sound together with `start`, `end` in seconds and numeric `fps` suited to the pace. Follow the passage across both edges. A breath, an impact or a change of state between samples can point to missed motion. Revisit a short stretch on **both sides** of the cue at `fps: "source"` (reported rate up to 60 fps). Increase `resolution` (short side in pixels) for small details, not missed motion.
+
+Check **only what stays**. A sound heard in a wider window can fall outside the cut. If a required cue is near an edge or its timing is uncertain, listen to the proposed keep alone. If the cue is missing or clipped, widen and recheck; if still uncertain, say so. Don't pin a sound to a nearby picture.
+
+For a consequential join, request the outgoing tail ending at the out point, then the incoming head starting at the in point, in playback order, both with picture and sound. Use short direct calls close together so both are in context. For a close choice, change the disputed take or edge against the same neighbor. If the sequence fits, revisit the kept passages in order with sound. Does it repeat itself, rush the setup or peak too early? Revise where needed. These are separate source reads, not playback of a finished edit.
+
+### Check what arrived
+
+- Check returned sample times, gaps and audio intervals. Bounded requests batch pages. Follow `next_cursor` as `cursor` with the same `source_ref` and settings. Pending audio is not silence. Revisit retired media before comparing; receipts aren't playback. Reuse the approved reference after a read error, never reupload. Record unresolved gaps and diagnostics.
+- Give one ordered proposal unless asked for variants. Lead with source intervals in playback order and why the choices work together. Include actual coverage by modality and uncertainty. Hosted times are sampling-grid labels even at source rate. Mark edges as estimates unless independently matched to consecutive original timestamped pictures across the cut or a verified endpoint. Verify identity, clock, A/V drift, corruption and per-cut decode separately.
 
 ## Mechanical check
 
