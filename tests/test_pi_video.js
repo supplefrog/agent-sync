@@ -410,9 +410,53 @@ test('when replay bytes fill, retire only the oldest prior attachments to their 
   const replay = await events.before_provider_request({ payload }, ctx);
   assert.match(replay.input[0].output, /No media is available.*retire/);
   assert.deepEqual(replay.input.slice(1).map(item => item.output.length), [14, 14, 14]);
+  const live = replay.input.slice(1).map(item => JSON.parse(item.output[0].text));
+  assert.deepEqual(live.map(header => header.retired_prior_media_results), [undefined, undefined, 1]);
 });
 
-test('later technical errors discard all media, report the failed window and keep the alias', async t => {
+test('a partial page result requires final verification and replays only authorized earlier media', async t => {
+  const hosted = require('../tools/pi/video/hosted.js');
+  const createClient = hosted.createClient;
+  const { ctx, events, run, path, view, upload, pi } = recoveryFixture(t);
+  const ctrl = new AbortController();
+  let change;
+  view.mock.mockImplementation(async ({ cursor, ...params }) => {
+    if (!cursor) return [head({ next_cursor: 'private-cursor' }), text('0s'), image];
+    change?.();
+    return createClient({ token: token('first'), fetch: async () => Response.json({ jsonrpc: '2.0', id: 1,
+      result: { isError: true, structuredContent: { error_code: 'TIMEOUT' }, content: [] } }) }).view({ cursor, ...params });
+  });
+  const result = await run({ path, end: 2, fps: 1 });
+  const { source_ref, coverage } = receipt(result);
+  assert.equal(coverage.failed_page, 2);
+  assert.equal(coverage.partial, true);
+  assert.doesNotMatch(JSON.stringify(result), /private|sediment|AQID/);
+  const payload = { model: model.id, input: [output(result)] };
+  const { input } = await events.before_provider_request({ payload }, ctx);
+  assert.deepEqual(JSON.parse(input[0].output[0].text), receipt(result));
+  assert.equal(input[0].output.at(-1).type, 'input_image');
+  events.agent_settled();
+  const auth = ctx.modelRegistry.getApiKeyAndHeaders;
+  for (change of [
+    () => { ctx.modelRegistry.getApiKeyAndHeaders = async () => ({ ok: true, apiKey: token('other') }); },
+    () => { pi.block = true; }, () => { ctx.model.id = 'other'; }, () => { events.agent_settled(); },
+    () => { ctrl.abort(new Error('private-reason')); },
+  ]) {
+    await assert.rejects(run({ source_ref, end: 2 }, ctrl.signal), error => {
+      assert.match(error.message, /changed|cancelled/);
+      assert.doesNotMatch(error.stack, /private|sediment|AQID/);
+      return true;
+    });
+    pi.block = false;
+    ctx.model = { ...model };
+    ctx.modelRegistry.getApiKeyAndHeaders = auth;
+    assert.equal(await events.before_provider_request({ payload }, ctx), undefined);
+  }
+  assert.equal(view.mock.callCount(), 12);
+  assert.equal(upload.mock.callCount(), 1);
+});
+
+test('ambiguous later errors discard all media, report the failed page and keep the alias', async t => {
   const { ctx, events, run, path, view, upload } = recoveryFixture(t);
   view.mock.mockImplementation(async ({ cursor }) => {
     if (cursor) throw new Error('private-error https://example.invalid/?sig=secret');
@@ -421,6 +465,7 @@ test('later technical errors discard all media, report the failed window and kee
   let source_ref;
   await assert.rejects(run({ path, end: 4 }), error => {
     assert.match(error.message, /failed.*Window \[0, 4\).*No media delivered/);
+    assert.match(error.message, /page 2/i);
     assert.doesNotMatch(error.message, /internal-later|AQID|private-error|secret/);
     source_ref = JSON.parse(error.message.match(/\{"source_ref":"[a-f0-9-]{36}"\}/)[0]).source_ref;
     return true;

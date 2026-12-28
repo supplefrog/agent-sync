@@ -89,7 +89,7 @@ module.exports = function video(pi) {
       const auth = file ? await identity(pi, ctx) : signedIn;
       if (auth.principal !== signedIn.principal) throw new Error('Codex account changed during approval.');
       if (!sameSession()) throw new Error('Video session changed.');
-      const { createClient, diagnostic, check, MAX_PAGE_BYTES } = require('./hosted.js');
+      const { createClient, diagnostic, check } = require('./hosted.js');
       const alias = source_ref ?? require('node:crypto').randomUUID();
       let ref, saved;
       if (file) {
@@ -116,7 +116,9 @@ module.exports = function video(pi) {
         check(sameSession() && entry?.ref === ref && supported(pi, ctx), 'Video session, branch or model changed. Stop.');
         return current;
       };
+      let page = 0;
       const read = async params => {
+        if (fps !== 'source' || params.modalities.length) page++;
         const { token } = await verify();
         return createClient({ token, signal, beforeRetry: verify }).view({ source_ref: ref, ...params });
       };
@@ -124,25 +126,20 @@ module.exports = function video(pi) {
       const request = { start, end, fps, resolution, cursor, auto_page, modalities };
       let result;
       try {
-        result = await readWindow(read, alias, request, allowance(ctx.getContextUsage?.(), pages.slice(prior)));
+        const budget = allowance(ctx.getContextUsage?.(), pages.slice(prior), pages.slice(0, prior));
+        result = await readWindow(read, alias, request, budget);
         await verify();
       } catch (error) {
         checkCancellation(signal);
-        throw windowError(alias, saved, start, end, cursor, diagnostic(error));
+        throw windowError(alias, saved, start, end, cursor, diagnostic(error), page);
       }
       checkCancellation(signal);
       if (!sameSession()) throw new Error('Video session changed.');
-      const { content, details, tokens, bytes } = result;
-      // Leave older calls as explicit text receipts when replay would overflow. Never
-      // evict a sibling call before the model has had a chance to see its attachments.
+      const { content, details, tokens, bytes, retire } = result;
+      // Retire only earlier turns, never an unseen sibling call.
+      pages.splice(0, retire);
+      prior -= retire;
       pages.push({ role: 'toolResult', toolCallId, toolName: name, isError: false, session, content, details, tokens, bytes });
-      // Prior turns are already reflected in Pi's reported usage. Cap retained bytes
-      // independently of this turn's token estimate, with room for three full batches.
-      let retained = pages.reduce((sum, page) => sum + page.bytes, 0);
-      while (prior > 0 && retained > 3 * MAX_PAGE_BYTES) {
-        retained -= pages.shift().bytes;
-        prior--;
-      }
       return { content, details: undefined };
     },
   });
@@ -152,12 +149,13 @@ function checkCancellation(signal) {
   if (signal?.aborted) throw new DOMException('Video request cancelled.', 'AbortError');
 }
 
-function windowError(alias, saved, start, end, cursor, reason) {
+function windowError(alias, saved, start, end, cursor, reason, page) {
   const from = Number.isFinite(start) ? start : 0;
   const to = Number.isFinite(end) ? end : 'default';
   const scope = saved ? 'saved session' : 'current process only';
   return new Error(`${reason} Window [${from}, ${to}) seconds${cursor ? ' (continued page)' : ''}. ` +
-    `No media delivered. Existing upload (${scope}): ${JSON.stringify({ source_ref: alias })}. Do not reupload.`);
+    `${page ? `Page ${page} in this call` : 'Metadata probe'}. No media delivered. ` +
+    `Existing upload (${scope}): ${JSON.stringify({ source_ref: alias })}. Do not reupload.`);
 }
 
 async function approve(pi, ctx, file, signal) {

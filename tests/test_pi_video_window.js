@@ -77,6 +77,16 @@ test('a clipped window, missed grid sample and disjoint sound are explicit gaps,
   assert.deepEqual(coverage.audio.gaps_seconds, [[0, 1], [2, 3], [4, 5]]);
 });
 
+test('only audio inside the requested edges can establish isolated coverage', async () => {
+  for (const [a, b, wider] of [[1, 2, false], [0, 2, true], [1, 3, true], [0, 3, true]]) {
+    const { coverage } = await batch([[head({}), ...clip(a, b)]], { start: 1, end: 2, modalities: ['audio'] });
+    assert.equal(coverage.partial, wider);
+    assert.equal(coverage.audio.edge_uncertain, wider);
+    assert.equal(coverage.audio.status, wider ? 'partial' : 'present');
+    assert.deepEqual(coverage.audio.intervals_seconds, [[a, b]]);
+  }
+});
+
 test('unlabeled, missing and still-pending media are distinguished even without a cursor', async () => {
   for (const [header, status] of [[{ audio_status: 'pending' }, 'pending'], [{ has_audio: false }, 'absent'],
     [{ audio_status: 'present' }, 'missing']]) {

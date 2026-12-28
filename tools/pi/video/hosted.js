@@ -17,13 +17,16 @@ const identifier = v => typeof v === 'string' && /^[a-zA-Z0-9_-]+$/.test(v);
 
 // Only messages constructed here are safe for a transcript. Never read a caught object's fields.
 const diagnostics = new WeakMap();
-function videoError(message) {
+function videoError(message, outage = false) {
   const error = new Error(message);
-  diagnostics.set(error, message);
+  diagnostics.set(error, { message, outage });
   return error;
 }
 function diagnostic(error) {
-  return diagnostics.get(error) ?? 'OpenAI video request failed.';
+  return diagnostics.get(error)?.message ?? 'OpenAI video request failed.';
+}
+function pageOutage(error) {
+  return diagnostics.get(error)?.outage === true;
 }
 function check(ok, message = 'Invalid response from OpenAI Video Understanding.') {
   if (!ok) throw videoError(message);
@@ -98,7 +101,23 @@ async function localVideo(file, approved, use) {
 }
 
 function parse(text) {
-  try { return JSON.parse(text); } catch { throw videoError('Invalid JSON from OpenAI Video Understanding.'); }
+  // JSON.parse silently keeps the last duplicate. Count unescaped key terminators
+  // in valid JSON and compare to surviving object members, including nested objects.
+  let parsed, members = 0;
+  try {
+    parsed = JSON.parse(text, (_, value) => {
+      if (record(value)) members += Object.keys(value).length;
+      return value;
+    });
+  } catch { throw videoError('Invalid JSON from OpenAI Video Understanding.'); }
+  let inside = false;
+  for (const token of text.matchAll(/\\.|"(\s*:)?/g)) {
+    if (token[0][0] !== '"') continue;
+    if (inside && token[1]) members--;
+    inside = !inside;
+  }
+  check(members === 0, 'Ambiguous video response; do not retry.');
+  return parsed;
 }
 
 // Classify provider text, never quote it. Key unknown fingerprints per process so they
@@ -111,59 +130,111 @@ const knownCodes = new Set([
   'PERMISSION_DENIED', 'UNAUTHORIZED', 'FORBIDDEN', 'CONTENT_POLICY_VIOLATION', 'POLICY_VIOLATION',
 ]);
 const restrictions = [
-  [/\b(policy|safety|moderation|content filter|unsafe|blocked|refused|refusal)\b/i, 'policy or safety restriction; do not retry'],
-  [/\b(denied|forbidden|unauthori[sz]ed|not (?:allowed|permitted|authorized)|access restricted|do not have permission|(?:http)?40[13])\b/i, 'access denied; do not retry'],
+  [/\b(polic(?:y|ies)|violat(?:e[sd]?|ing|ions?)|safety|moderation|content ?filter(?:ed)?|unsafe|blocked|refused|refusal)\b/i, 'policy or safety restriction; do not retry'],
+  [/\b(denied|forbidden|unauthori[sz]ed|not (?:allowed|permitted|authorized)|restricted|disallowed|(?:access|permission)denied|(?:do not|don['’]t) have (?:sufficient )?(?:permissions?|access)|no (?:permission|access)|(?:http)?40[13])\b/i, 'access denied; do not retry'],
 ];
 const categories = [
-  ...restrictions,
   [/\b(expired|not found|no such (?:file|source))\b/i, 'source missing or expired'],
   [/\b(decode|decoding|codec|unsupported (?:format|video|media)|invalid video)\b/i, 'media format or decoding error'],
   [/\b(too (?:large|long|many frames)|(?:frame|size|duration) limit|exceeds? (?:the )?(?:maximum|limit))\b/i, 'size or duration limit'],
-  [/\b(invalid (?:arguments?|request|params?|parameters?|cursor|source ref|time range|fps|resolution)|out of (?:range|bounds))\b/i, 'invalid request or range'],
   [/\b(timeout|timed out|deadline exceeded)\b/i, 'request timed out'],
   [/\b(rate limit(?:ed| exceeded)?|too many requests|429)\b/i, 'unconfirmed rate limit; do not retry'],
   [/\b(internal (?:server )?error|unavailable|overloaded)\b/i, 'service failure'],
+  [/\b(invalid (?:arguments?|request|params?|parameters?|cursor|source ref|time range|fps|resolution)|out of (?:range|bounds))\b/i, 'invalid request or range'],
 ];
 
-// Classify the same fields on success and failure. Don't scan numeric metadata
-// (dimensions, source times, cursors) as prose or exempt merely label-like text.
-function providerText(info, content, envelope) {
-  const fields = [];
-  for (const data of [info, info?.data, envelope]) {
-    if (!record(data)) continue;
-    for (const key of ['status', 'status_code', 'http_status', 'code', 'warning', 'warnings', 'error_code',
-      'audio_status', 'message', 'error_message', 'error', 'errors', 'detail', 'details']) {
-      const value = data[key];
-      // Diagnostic fields can be arrays or structured objects. Inspect the whole field,
-      // never the media, request cursor, or unrelated numerical metadata.
-      fields.push(value && typeof value === 'object' ? JSON.stringify(value) : value);
-    }
-  }
+// Diagnostic codes can establish denial, but are not evidence about its cause.
+// Keep the unnormalized fields private, solely for a keyed, process-local fingerprint.
+function providerFields(info, content, envelope) {
+  const fields = [], codes = [];
+  // A JSON text block can mirror structuredContent. Treat the two identically:
+  // durations, dimensions, cursors and false flags must never be read as prose.
+  const records = [info, envelope];
   for (const item of content) {
-    if (item?.type === 'text' && typeof item.text === 'string' && !frameLabel.test(item.text) && !audioLabel.test(item.text)) {
-      fields.push(item.text);
+    if (item?.type !== 'text' || typeof item.text !== 'string' || frameLabel.test(item.text) || audioLabel.test(item.text)) continue;
+    const value = item.text.trimStart();
+    if (value.startsWith('{')) {
+      const data = parse(value);
+      check(record(data));
+      records.push(data);
+    } else fields.push(value);
+  }
+  const layers = records.flatMap(data => [data, data?.data]).filter(record);
+  function withoutCodes(key, value) {
+    if (key !== 'code' && key !== 'error_code') return value;
+    codes.push(value);
+    return undefined;
+  }
+  for (const data of layers) {
+    if (data.policy_denied || data.blocked || data.refusal) codes.push('policy');
+    if (data.access_denied) codes.push('access denied');
+    codes.push(data.code, data.error_code);
+    for (const key of ['status', 'status_code', 'http_status', 'warning', 'warnings', 'notice', 'notices',
+      'audio_status', 'message', 'error_message', 'error', 'errors', 'detail', 'details',
+      'reason', 'finish_reason', 'type', 'category', 'subcode', 'description', 'cause']) {
+      const value = data[key];
+      if (value && typeof value === 'object') fields.push(JSON.stringify(value, withoutCodes));
+      else if (typeof value === 'string' || value === 401 || value === 403) fields.push(value);
     }
   }
-  return fields.filter(v => typeof v === 'string' || v === 401 || v === 403).join('\n').replace(/[_-]/g, ' ');
+  const message = fields.join('\n');
+  const raw = JSON.stringify(codes) + '\n' + message;
+  const all = raw.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ');
+  return { layers, raw, text: message.replace(/[_-]/g, ' '), restriction: restrictions.find(([pattern]) => pattern.test(all))?.[1] };
 }
 
 function providerError(info, content = [], layer = 'MCP', envelope) {
-  const code = info?.error_code ?? info?.data?.error_code ?? info?.code;
-  const text = providerText(info, content, envelope);
-  const category = categories.find(([pattern]) => pattern.test(text))?.[1];
+  const code = info?.error_code ?? info?.data?.error_code ?? envelope?.error_code ?? info?.code;
+  const { raw, text, restriction } = providerFields(info, content, envelope);
   const label = knownCodes.has(code) ? code : undefined;
-  const detail = [label, category].filter(Boolean).join(': ') ||
-    'unrecognized error #' + createHmac('sha256', fingerprintKey).update(text).digest('hex').slice(0, 12);
+  const category = restriction ?? (label === 'RATE_LIMITED' ? 'unconfirmed rate limit; do not retry'
+    : categories.find(([pattern]) => pattern.test(text))?.[1]);
+  const generic = !label || ['INVALID_ARGUMENT', 'INVALID_REQUEST', 'INVALID_PARAMS', 'INTERNAL_ERROR'].includes(label);
+  let detail = [label, category].filter(Boolean).join(': ');
+  if (generic && (!category || category === 'invalid request or range')) {
+    const id = createHmac('sha256', fingerprintKey).update(raw).digest('hex').slice(0, 12);
+    detail = (category ? detail : [label, 'unrecognized error'].filter(Boolean).join(': ')) + ' #' + id;
+  }
+  if (generic && !category) detail += '; possible restriction, do not retry';
   return videoError(`${layer} ${detail}.`);
 }
 
-// A nominal success must not turn an embedded refusal into another page request.
-function checkAccess(info, content = []) {
-  const text = providerText(info, content);
-  const denied = restrictions.some(([pattern]) => pattern.test(text));
-  check(!denied && !info?.policy_denied && !info?.access_denied && !info?.blocked && !info?.refusal,
-    'Video access or policy restriction; do not retry.');
-  if (info?.error_message || info?.isError || ['error', 'failed'].includes(info?.status)) throw providerError(info, content);
+// Only diagnostic fields gate continuation. Numeric times, sizes and opaque cursors
+// are never status codes. An upload finalization retry is not a successful page.
+const successStatus = /^(?:2\d\d|ok|success|succeeded|ready|complete|completed|uploaded|processed)$/i;
+const successFields = new Map([
+  ['status', successStatus], ['code', successStatus], ['statuscode', /^2\d\d$/],
+  ['httpstatus', /^2\d\d$/], ['httpstatuscode', /^2\d\d$/],
+  ['audiostatus', /^(?:not_requested|present|pending|missing|absent|partial|no_audio)$/],
+  ['finishreason', /^(?:stop|complete|completed)$/],
+]);
+const diagnosticField = /(?:status|statuscode|warnings?|notices?|messages?|reason|details?|description|cause|subcode|errors?|errorcode|diagnostics?|alerts?)$/;
+function checkAccess(info, content = [], envelope, finalizing = false) {
+  const { layers, restriction } = providerFields(info, content, envelope);
+  check(!restriction, 'Video access or policy restriction; do not retry.');
+  const populated = value => value != null && value !== '' && !(Array.isArray(value) && !value.length);
+  check(!layers.some(data => populated(data.warning) || populated(data.warnings)),
+    'Unresolved video warning; possible restriction, do not retry.');
+  if (layers.some(data =>
+    ('error_code' in data || 'error' in data || populated(data.errors) ||
+      data.error_message || data.isError || knownCodes.has(data.code) || /^(?:error|failed|failure)$/i.test(data.status)))) {
+    const error = layers.find(data => data.error_code) ?? info;
+    throw providerError(error, content, 'MCP', envelope);
+  }
+  for (const data of layers) {
+    for (const [key, value] of Object.entries(data)) {
+      if (!populated(value) || (key === 'isError' && value === false)) continue;
+      const name = key.replace(/[_-]/g, '').toLowerCase();
+      if (finalizing && data === info && key === 'status' && value === 'retry') continue;
+      if (value !== false && /^(?:access|permission|policy|content|safety|is)?(?:denied|blocked|restricted|refused|refusal|violation|ratelimited)$/.test(name)) {
+        throw videoError('Video access or policy restriction; do not retry.');
+      }
+      const allowed = successFields.get(name);
+      if (allowed) check((typeof value === 'string' || typeof value === 'number') && allowed.test(value),
+        'Unresolved video status; possible restriction, do not retry.');
+      else if (diagnosticField.test(name)) throw videoError('Unresolved video message; possible restriction, do not retry.');
+    }
+  }
 }
 
 // Only an unambiguous server throttle can authorize retry, never prose or a mixed denial.
@@ -179,7 +250,11 @@ function throttle(result) {
 
 // The sessionless MCP endpoint responds with JSON or one JSON-RPC reply via SSE.
 function rpcResult(body) {
-  const messages = body.trimStart().startsWith('{') ? [body] : body.split(/\r?\n\r?\n/).map(event =>
+  const json = body.trimStart().startsWith('{');
+  if (!json) check(body.split(/\r?\n/).every(line =>
+    !line || line.startsWith(':') || line.startsWith('data:') || /^event: ?message$/.test(line)),
+    'Ambiguous video event; do not retry.');
+  const messages = json ? [body] : body.split(/\r?\n\r?\n/).map(event =>
     event.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5)).join('\n')
   ).filter(Boolean);
   check(messages.length === 1);
@@ -189,12 +264,20 @@ function rpcResult(body) {
     const code = rpc.error?.code;
     const standard = Number.isInteger(code) && (code === -32700 || (code >= -32603 && code <= -32600)
       || (code >= -32099 && code <= -32000));
-    throw providerError(rpc.error, [], standard ? `JSON-RPC ${code}` : 'JSON-RPC');
+    throw providerError(rpc.error, [], standard ? `JSON-RPC ${code}` : 'JSON-RPC', rpc);
   }
+  checkAccess(rpc);
   const { result } = rpc;
-  check(record(result) && Array.isArray(result.content) && !('error' in result)
-    && (result.isError === undefined || typeof result.isError === 'boolean')
-    && (result.structuredContent == null || record(result.structuredContent)));
+  check(record(result));
+  const { content, structuredContent: info, isError } = result;
+  if (!Array.isArray(content) || 'error' in result || (isError !== undefined && typeof isError !== 'boolean')
+    || (info != null && !record(info)) || (isError && Object.keys(rpc).length !== 3)) {
+    throw providerError(info, Array.isArray(content) ? content : [], 'MCP', result);
+  }
+  // Only an otherwise empty service outage may preserve validated earlier pages.
+  const code = info?.error_code;
+  if (isError && (code === 'TIMEOUT' || code === 'UNAVAILABLE') && !content.length
+    && Object.keys(result).length === 3 && Object.keys(info).length === 1) throw videoError(`MCP ${code}.`, true);
   return result;
 }
 
@@ -217,6 +300,8 @@ function page(content, safe) {
   const body = content.slice(1);
   if ('error' in metadata || 'error_code' in metadata) throw providerError(metadata, body);
   checkAccess(metadata, body);
+  check(body.every(item => item?.type !== 'text' || frameLabel.test(item.text) || audioLabel.test(item.text)),
+    'Unrecognized video page text; possible restriction, do not retry.');
   check(safe(JSON.stringify(metadata)));
   return content.map(item => {
     check(record(item));
@@ -270,8 +355,9 @@ function createClient({ token, signal, beforeRetry, fetch: send = globalThis.fet
       return value;
     } catch (error) {
       if (signal?.aborted) throw new DOMException('Video request cancelled.', 'AbortError');
-      const detail = timeout.aborted ? 'request timed out.' : diagnostics.get(error) ?? 'unexpected request failure.';
-      throw videoError(`OpenAI ${stage} failed: ${detail}`);
+      const failure = diagnostics.get(error);
+      const detail = timeout.aborted ? 'request timed out.' : failure?.message ?? 'unexpected request failure.';
+      throw videoError(`OpenAI ${stage} failed: ${detail}`, stage === 'video_view' && !timeout.aborted && failure?.outage);
     }
   }
 
@@ -307,8 +393,7 @@ function createClient({ token, signal, beforeRetry, fetch: send = globalThis.fet
       const result = rpcResult(await post('ps/mcp', rpc, active));
       const info = result.structuredContent;
       if (!result.isError && (!info || (!('error_code' in info) && !('error' in info)))) {
-        checkAccess(result);
-        checkAccess(info);
+        checkAccess(info, result.content, result);
         return decode(result);
       }
       if (!result.isError || !throttle(result)) throw providerError(info, result.content, 'MCP', result);
@@ -327,7 +412,8 @@ function createClient({ token, signal, beforeRetry, fetch: send = globalThis.fet
       const fileId = await limited('upload', 300_000, active => localVideo(file, approved, async (handle, stat, ext) => {
         const { size } = stat;
         const created = parse(await post('files', { file_name: `video${ext}`, file_size: size, use_case: 'codex' }, active));
-        check(record(created) && !('error' in created) && identifier(created.file_id));
+        checkAccess(created);
+        check(record(created) && identifier(created.file_id));
         const url = storageUrl(created.upload_url, token);
         const putHeaders = storageHeaders(created.upload_headers, size);
         const body = await snapshot(handle, stat, active);
@@ -337,7 +423,8 @@ function createClient({ token, signal, beforeRetry, fetch: send = globalThis.fet
       const download = await limited('upload finalization', 30_000, async active => {
         for (;;) {
           const response = parse(await post(`files/${fileId}/uploaded`, {}, active));
-          check(record(response) && !('error' in response));
+          checkAccess(response, [], undefined, true);
+          check(record(response));
           if (response.status === 'success') return storageUrl(response.download_url, token);
           check(response.status === 'retry' && !('error_code' in response), 'OpenAI did not accept the uploaded video.');
           await wait(250, undefined, { signal: active });
@@ -361,4 +448,4 @@ function createClient({ token, signal, beforeRetry, fetch: send = globalThis.fet
   };
 }
 
-module.exports = { login, createClient, diagnostic, check, MAX_BYTES, MAX_PAGE_BYTES };
+module.exports = { login, createClient, diagnostic, pageOutage, check, MAX_BYTES, MAX_PAGE_BYTES };

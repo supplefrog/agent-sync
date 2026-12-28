@@ -1,18 +1,20 @@
 'use strict';
 
 const { frameLabel, audioLabel, inspectPage, makeResult } = require('./media.js');
-const { check, MAX_PAGE_BYTES } = require('./hosted.js');
+const { check, diagnostic, pageOutage, MAX_PAGE_BYTES } = require('./hosted.js');
 
 // Pi sees only a receipt until the request hook runs. Reserve room for the answer and
 // other tools, including video calls in this turn that Pi hasn't accounted for yet.
-function allowance(usage, queued = []) {
+function allowance(usage, queued = [], prior = []) {
   const remaining = usage?.tokens == null ? Infinity : usage.contextWindow - usage.tokens;
   let tokens = Math.min(128 * 1024, Math.floor(remaining / 2)), bytes = MAX_PAGE_BYTES;
   for (const call of queued) {
     tokens -= call.tokens;
     bytes -= call.bytes;
   }
-  return { bytes, tokens };
+  // Three batches total, including the current turn. Prior tokens are already in usage.
+  const replay = 2 * MAX_PAGE_BYTES + bytes - prior.reduce((sum, page) => sum + page.bytes, 0);
+  return { bytes, tokens, replay, prior };
 }
 
 // Approximate 32px patches with a margin, not a claim about the provider's tokenizer.
@@ -113,7 +115,7 @@ function gapsIn(intervals, start, end) {
   return gaps;
 }
 
-function coverage(header, media, request, pages, stop, unknown) {
+function coverage(header, media, request, pages, stop, unknown, failure) {
   const { cursor, modalities, fps } = request;
   const rate = fps === 'source' ? header.source_fps : fps;
   const start = request.start ?? 0, end = request.end ?? header.window_seconds?.[1];
@@ -124,7 +126,14 @@ function coverage(header, media, request, pages, stop, unknown) {
     result.unknown_metadata = [...unknown];
     if (!modalities.length) result.partial = true;
   }
-  const uncertain = end == null || unknown.has('window_seconds') || unknown.has('timestamp_basis');
+  if (failure) {
+    result.partial = true;
+    result.failed_page = pages + 1;
+    result.diagnostic = failure;
+    result.requested_window_seconds = [start, end];
+    result.unread = 'Failed and following pages unread; time bounds unknown. Do not retry automatically.';
+  }
+  const uncertain = !!failure || end == null || unknown.has('window_seconds') || unknown.has('timestamp_basis');
   if (mismatch) {
     result.requested_window_seconds = [start, end];
     result.uncovered_seconds = gapsIn([header.window_seconds], start, end);
@@ -151,7 +160,7 @@ function coverage(header, media, request, pages, stop, unknown) {
     if (!cursor && first - start >= step - 1e-8) gaps++;
     if (!header.next_cursor && end - last > step + 1e-8) gaps++;
     const incomplete = !rate || uncertain || edgeUncertain || unknown.has('frame_count') || unlabeled || gaps;
-    const status = !count ? (header.next_cursor ? 'pending' : 'missing') : incomplete ? 'partial' : 'sampled';
+    const status = !count ? (failure || header.next_cursor ? 'pending' : 'missing') : incomplete ? 'partial' : 'sampled';
     result.frames = { status, count, unlabeled, edge_uncertain: edgeUncertain, first_seconds: first, last_seconds: last,
       max_gap_seconds: times.length > 1 ? maxGap : null, grid_gaps: rate ? gaps : null, source_frames_verified: false };
     if (status !== 'sampled') result.partial = true;
@@ -159,12 +168,13 @@ function coverage(header, media, request, pages, stop, unknown) {
   if (modalities.includes('audio')) {
     check(!clips || header.has_audio !== false, 'Hosted audio contradicts source metadata.');
     const gaps = gapsIn(intervals, start, end);
-    const pending = header.audio_status === 'pending' || (!clips && !!header.next_cursor);
-    const incomplete = uncertain || unknown.has('has_audio') || unknown.has('audio_status') ||
+    const pending = header.audio_status === 'pending' || (!clips && !!(failure || header.next_cursor));
+    const edgeUncertain = intervals.some(([a, b]) => a < start || b > end);
+    const incomplete = uncertain || edgeUncertain || unknown.has('has_audio') || unknown.has('audio_status') ||
       gaps.length || intervals.length !== clips || (header.audio_status && header.audio_status !== 'present');
     const status = !clips ? (header.has_audio === false ? 'absent' : pending ? 'pending' : 'missing')
       : incomplete ? 'partial' : 'present';
-    result.audio = { status, clips, unlabeled: clips - intervals.length, intervals_seconds: intervals, gaps_seconds: gaps };
+    result.audio = { status, clips, edge_uncertain: edgeUncertain, unlabeled: clips - intervals.length, intervals_seconds: intervals, gaps_seconds: gaps };
     if (status !== 'present') result.partial = true;
   }
   return result;
@@ -184,9 +194,18 @@ async function readWindow(read, alias, request, budget) {
   const seen = new Set([cursor]);
   const media = [];
   const deadline = performance.now() + 60_000;
-  let pages = 0, bytes = 1024, tokens = 512, stop;
+  let pages = 0, bytes = 1024, tokens = 512, stop, failure;
   for (;;) {
-    const blocks = await read({ start, end, resolution, fps, modalities, cursor });
+    let blocks;
+    try {
+      blocks = await read({ start, end, resolution, fps, modalities, cursor });
+    } catch (error) {
+      if (!pages || !pageOutage(error) || !media.some(block => block.type !== 'text') || media.some(block => block.type === 'text' &&
+        !frameLabel.test(block.text) && !audioLabel.test(block.text))) throw error;
+      failure = diagnostic(error);
+      stop = 'page_error';
+      break;
+    }
     const page = inspect(blocks, alias, modalities);
     const next = page.metadata.next_cursor ?? null;
     check(next === null || (typeof next === 'string' && next.trim() && Buffer.byteLength(next) <= 8192),
@@ -211,10 +230,19 @@ async function readWindow(read, alias, request, budget) {
     if (performance.now() >= deadline) { stop = 'time_budget'; break; }
     seen.add(cursor);
   }
-  header.next_cursor = cursor;
-  header.coverage = coverage(header, media, request, pages, stop, unknown);
+  // A failed continuation is unread, not a cursor to publish or automatically follow.
+  header.next_cursor = failure ? null : cursor;
+  header.coverage = coverage(header, media, request, pages, stop, unknown, failure);
+  // Plan eviction before sealing the receipt. Apply only after final authorization.
+  let retire = 0, retiredMedia = 0, room = budget.replay;
+  while (bytes > room && retire < budget.prior.length) {
+    const page = budget.prior[retire++];
+    room += page.bytes;
+    if (page.details.blocks.some(block => block.type !== 'text')) retiredMedia++;
+  }
+  if (retiredMedia) header.retired_prior_media_results = retiredMedia;
   const blocks = [{ type: 'text', text: JSON.stringify(header) }, ...media];
-  return { ...makeResult(blocks, alias, modalities), tokens, bytes };
+  return { ...makeResult(blocks, alias, modalities), tokens, bytes, retire };
 }
 
 module.exports = { readWindow, allowance };
