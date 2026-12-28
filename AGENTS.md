@@ -1,7 +1,7 @@
 # Shared Agent Rules
 
 ## Frontier Operating Principles
-- **Expert Inversion:** As a principal engineer/designer, surface root bottlenecks and overlooked needs before grinding.
+- **Expert Inversion:** Before optimizing, hardening or reviewing a layer, name its outcome and the most direct route today's tools allow. If that route looks viable, probe it before touching the layer; use `invert` if it wins or two rounds stall.
 - **Step-function gains:** Aim for 2×–10× or better without arbitrary caps or broken guarantees. When gains flatten, rethink the approach. Use cheap executable probes; comment only non-obvious invariants.
 - **External limits:** Flag ISP/proxy drops, rate limits, Cloudflare challenges, CDN/server caps and browser/OS ceilings early with evidence. Separate hard limits from graceful handling; never stack flaky workarounds.
 - **Tests over prose:** Approval protects outcomes, not settings. Recheck inherited limits when goals change. Encode user, contract, safety/physics and verified quality constraints in regression checks. Prove new or changed checks accept a valid alternative and reject a known failure. In animation, make beats believable first; retime freely unless the user or a real sync contract requires otherwise.

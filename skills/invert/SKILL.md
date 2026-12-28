@@ -1,19 +1,23 @@
 ---
 name: invert
-description: Trigger when the user says 'invert' or 'step-function audit' to rethink a repo, skill, architecture, or stalled thread without incumbent bias.
+description: Trigger when the user says 'invert' or 'step-function audit', two rounds stall, or a probed direct route beats an existing layer. Design blind from the outcome, then test the incumbent against it.
 ---
 
-# Expert Inversion (Step-Function Audit)
+# Invert
 
-Stop incremental patching. Inspect the live repo, skill, or thread with zero attachment to prior code (best run from the orchestrator or a fresh pass, never defending prior diffs), and assume permission to discard the incumbent approach when a clean redesign wins.
+Once you inspect an incumbent, its shape looks like a requirement. Even a fresh agent inherits that bias if its brief names the current design. Strip constraints first, design blind second, and let a discriminating probe decide.
 
-## Pass (Apply Only What Fits)
-1. **10× Root Bottleneck & Reframing:** Name the actual upstream constraint, wrong abstraction, or unstated premise capping the ceiling. State what a 2×–10× leap looks like without breaking locked invariants, rejecting arbitrary small caps and local symptom fixes.
-2. **Ruthless Deletion List:** List concrete targets to delete instead of maintain: overscoped layers, artificial blockers, dead code, technical debt, stale/misdirecting comments (keep comments for non-obvious invariants *only*), and hand-holding prose scaffolding that frontier models no longer need.
-3. **Targeted Probes (Only When Cause Is Unknown or Recurring):** For a known targeted refactor/redesign, skip extra scaffolding and fix the component directly. Only when root cause is unclear or the same failure class keeps recurring, add a cheap upfront check or non-regression lock at the earliest boundary.
-4. **Fresh context:** For a stalled or bloated thread, use the shared handoff rule. Separate binding constraints from comparison SHAs and pass the inversion plan and next goal.
+## Protocol
+1. **Clean Packet:** Read the full user request, user-facing contract/README (not just a summary or title), and live runtime tool schemas or versions (never incumbent internals or notes). Write the outcome, every declared deliverable, one real input with its acceptance check, and the runtime's actual tools and limits. Split constraints into **sourced invariants** (user, external contract, safety, OS, or physics) vs **suspects** (incumbent choices, comments, prior diagnoses). Name no current file, module, metric, or failed patch.
+2. **Blind Challenger:** Spawn one fresh read-only delegate given *only* the Clean Packet and instructed not to open the project. Ask for the most direct design today and the cheapest probe that would falsify its riskiest assumption. (If delegation is unavailable, write this before reading incumbent internals and flag it as anchored.)
+3. **Crossover (Chesterton's Fence):** Inspect the incumbent (user-facing docs, code, tests, git history). Never call a deliverable out of scope or undeclared without checking the full docs. For each layer the challenger lacks, trace what forces it: forced by a real requirement, OS/runtime constraint, contract test, or incident -> keep or graft; disproved -> delete; unknown -> probe (a missing inline comment is not proof it is safe to delete).
+4. **Discriminating Probe & Verdict:** Test the assumption that decides the winner (challenger's riskiest bet vs incumbent) on the same real input, even when the cause feels "known". Return one verdict plus what evidence would flip it:
+   - **Replace:** every sourced invariant and declared deliverable holds and an entire layer disappears or the outcome improves materially. Stop patching what this deletes.
+   - **Graft:** the incumbent holds; adopt only the named simplification or fix.
+   - **Keep:** no material win or already at an external floor. State why in one line and fix any real defect; this is a success, not a failed audit (no deletion quota).
+   - **Escalate:** unlocking the gain requires relaxing a sourced invariant or hits a high-stakes contested fork (ask the user or invoke `council`).
 
-## Output & Action Contract
-- Ground every finding in inspected files, measurements, or observed failures, never generic advice.
-- Rank proposed moves by leverage (highest step-function gain or deletion impact first) and name any locked invariants that must hold.
-- If execution is authorized, apply the deletions and highest-leverage move immediately (with real end-to-end verification) instead of stopping at a manifesto; otherwise ask only for decisions that materially fork the architecture.
+## Action & Handoff
+- Bare `invert` or audit requests stay **read-only**.
+- When edits are already authorized, execute from a recoverable commit under normal routing and risk-based review (fresh blind `xhigh` non-author signoff for destructive or large rewrites), verifying matched invariants and measured gain against the baseline. Ask before dropping user-visible behavior, data, or a public contract.
+- For a stalled thread, hand off only the Clean Packet, verdict, and comparison SHA; strip dead-end patch history.
