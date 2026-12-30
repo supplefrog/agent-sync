@@ -24,7 +24,9 @@ Record SHA-256, size, stream starts, A/V offset and packet cadence. Check drift,
 
 ## 2. Watch and log
 
-Discover Pi `video_view` with `tool_search`, call directly using the authorized OpenAI ChatGPT sign-in and high reasoning. Get explicit interactive consent **per whole file**, including each part, proxy or new render. Even short windows upload the whole file. Use the approved `source_ref` in its session, including after read errors. Never reupload to recover a failed read.
+Discover Pi `video_view` with `tool_search`, call directly using the authorized OpenAI ChatGPT sign-in and high reasoning. Get explicit interactive consent **per whole file**, including each part, proxy or new render. Even short windows upload the whole file. Use the approved `source_ref` in its session, including after read errors. Never reupload to recover a failed read. Expired or missing uploads need fresh approval.
+
+Near localized damage use the project's `diagnose_decode.py` safe windows, about 10s each. Don't end on a fault edge. Check `coverage.error_kind`: `technical` permits another safe window; `opaque` means stop and ask the user; `restricted` or `integrity` means stop immediately.
 
 Survey the scope for candidates and credible alternatives. Request picture and actual sound together with `start`, `end` in seconds and numeric `fps` suited to the pace. Follow `next_cursor` as `cursor` with identical settings and reference. Check returned picture times, audio intervals, gaps and page errors even without a cursor. Pending audio is not silence. Count only delivered passages.
 
