@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { createClient, diagnostic } = require('../tools/pi/video/hosted.js');
+const { createClient, diagnostic, errorKind, putTimeout } = require('../tools/pi/video/hosted.js');
 const { readWindow, allowance } = require('../tools/pi/video/window.js');
 
 const api = 'https://chatgpt.com/backend-api';
@@ -37,9 +37,9 @@ async function clip(t, name = 'private-name.MP4', bytes = mp4) {
   return file;
 }
 
-function mock(replies, signal) {
+function mock(replies, signal, beforeRetry) {
   const requests = [];
-  const client = createClient({ token, signal, async fetch(url, init) {
+  const client = createClient({ token, signal, beforeRetry, async fetch(url, init) {
     const body = init.method === 'PUT' ? Buffer.from(await new Response(init.body).arrayBuffer()) : JSON.parse(init.body);
     requests.push({ ...init, url, body });
     const reply = replies.shift();
@@ -66,7 +66,7 @@ test('Codex upload, finalize retry, metadata via JSON, then ordered text/image/a
   assert.deepEqual(requests.map(r => r.url), [`${api}/files`, put, `${api}/files/file_test/uploaded`,
     `${api}/files/file_test/uploaded`, `${api}/ps/mcp`, `${api}/ps/mcp`]);
   for (const req of requests) {
-    assert.equal(req.redirect, 'error');
+    assert.equal(req.redirect, 'manual');
     assert.equal(req.credentials, 'omit');
     assert.ok(req.signal instanceof AbortSignal);
     if (req.url !== put) {
@@ -177,6 +177,40 @@ test('rejects forged destinations, header injection and unsafe file IDs before P
   }
 });
 
+test('native fetch returns a real 302 once without following or retrying the PUT', async t => {
+  const file = await clip(t);
+  const hits = [];
+  const server = require('node:http').createServer((req, res) => {
+    hits.push([req.method, req.url]);
+    req.resume();
+    res.writeHead(302, { Location: '/login' });
+    res.end();
+  });
+  server.listen(0, '127.0.0.1');
+  await require('node:events').once(server, 'listening');
+  t.after(() => server.close());
+  const beforeRetry = t.mock.fn();
+  const client = createClient({ token, beforeRetry, fetch(url, init) {
+    if (url === put) return fetch('http://127.0.0.1:' + server.address().port + '/put', init);
+    return Response.json(created);
+  } });
+  await rejected(client.upload(file), /redirect.*do not retry/, 'integrity');
+  assert.deepEqual(hits, [['PUT', '/put']]);
+  assert.equal(beforeRetry.mock.callCount(), 0);
+});
+
+test('redirect indicators cancel the body and discard earlier pages', async t => {
+  const first = rpc({ content: [{ type: 'text', text: '{"next_cursor":"next"}' }, ...content.slice(1)] });
+  for (const change of [{ redirected: true }, { status: 0, type: 'opaqueredirect' }, { status: 304 }]) {
+    const cancel = t.mock.fn(async () => {});
+    const { client, requests } = mock([first, () => ({ ok: true, status: 200, body: { cancel }, ...change })]);
+    await rejected(readWindow(params => client.view({ source_ref, ...params }), 'alias',
+      { end: 2, modalities: ['frames', 'audio'] }, allowance()), /redirect/, 'integrity');
+    assert.equal(cancel.mock.callCount(), 1);
+    assert.equal(requests.length, 2);
+  }
+});
+
 test('redirects, network errors, service failures and signed URL echoes cannot expose credentials', async t => {
   const file = await clip(t);
   const secret = `${put} ${token} ${download}`;
@@ -256,10 +290,11 @@ const secret = `OPAQUE_CODE_AA123 ${token} ${download} ${source_ref} C:\\private
 const failure = (error_code, text = secret) => rpc({ isError: true,
   structuredContent: { error_code }, content: [{ type: 'text', text }, content[2]] });
 
-async function rejected(request, pattern) {
+async function rejected(request, pattern, kind) {
   let message;
   await assert.rejects(request, error => {
     privateError(error);
+    if (kind) assert.equal(errorKind(error), kind);
     message = diagnostic(error);
     assert.equal(message, error.message);
     assert.match(message, pattern);
@@ -284,44 +319,339 @@ test('preserves only stage, recognized provider codes and categories through JSO
     /^OpenAI get_metadata failed: MCP UNSUPPORTED_FORMAT\.$/);
   await rejected(mock([created, new Response(secret, { status: 403 })]).client.upload(file), /upload failed: PUT HTTP 403/);
   for (const [reply, pattern] of [
-    [failure('INVALID_ARGUMENT'), /video_view failed: MCP INVALID_ARGUMENT: unrecognized error #[a-f0-9]{12}/],
+    [failure('INVALID_ARGUMENT'), /video_view failed: MCP INVALID_ARGUMENT: signals: empty/],
     [rpc({ content, structuredContent: { status: 'failed', error_message: 'Decode error ' + secret } }), /MCP media format or decoding error/],
     [failure('INVALID_TIME_RANGE'), /MCP INVALID_TIME_RANGE\.$/],
     [new Response(`data: ${JSON.stringify(failure(undefined, `Failed to decode ${secret}`))}\n\n`), /MCP media format or decoding error/],
     [rpc({ content, structuredContent: { error_code: 'SOURCE_EXPIRED' } }), /MCP SOURCE_EXPIRED/],
     [rpc({ content: [{ type: 'text', text: JSON.stringify({ error_code: 'INVALID_CURSOR', message: secret }) }] }), /MCP INVALID_CURSOR/],
-    [{ jsonrpc: '2.0', id: 1, error: { code: -32602, message: `Invalid params: ${secret}` } }, /video_view failed: JSON-RPC -32602 invalid request/],
+    [{ jsonrpc: '2.0', id: 1, error: { code: -32602, message: `Invalid params: ${secret}` } }, /video_view failed: JSON-RPC -32602: signals: empty/],
     [new Response(secret, { status: 429 }), /video_view failed: POST HTTP 429/],
     [() => ({ ok: false, status: secret }), /invalid HTTP status/],
-    [() => { throw new Error(secret, { cause: secret }); }, /video_view failed: unexpected request failure/],
+    [() => { throw new Error(secret, { cause: secret }); }, /video_view failed: network request failed/],
   ]) await rejected(mock([reply]).client.view(args), pattern);
 });
 
-test('unknown error fingerprints are opaque, bounded and comparable within a run', async () => {
-  const unknown = reply => rejected(mock([reply]).client.view(args), /^OpenAI video_view failed: (MCP|JSON-RPC) unrecognized error #[a-f0-9]{12}; possible restriction, do not retry\.$/);
-  const first = await unknown(failure('OPAQUE_CODE_AA123'));
-  assert.equal(await unknown(failure('OPAQUE_CODE_AA123')), first);
-  assert.notEqual(await unknown(failure('OPAQUE_CODE_AA124')), first);
-  await unknown(failure(`INVALID_ARGUMENTSXYZ\n${secret}`));
+test('opaque errors expose only fixed signal tags, never private prose, codes or fingerprints', async () => {
+  const unknown = reply => rejected(mock([reply]).client.view(args),
+    /^OpenAI video_view failed: (MCP|JSON-RPC): signals: empty; cause unknown; stop and ask the user\.$/, 'opaque');
+  assert.equal(await unknown(failure('OPAQUE_CODE_AA123')), await unknown(failure('OPAQUE_CODE_AA124')));
+  await unknown(failure('INVALID_ARGUMENTSXYZ\n' + secret));
   for (const code of [987654321, '-32602', -32001.5, secret]) {
     await unknown({ jsonrpc: '2.0', id: 1, error: { code, message: secret } });
   }
+  for (const [message, signals] of [['', 'empty'], ['Invalid argument: ' + secret, 'empty'],
+    ['TIMESTAMP packet Audio abc codec Codec format ' + secret, 'audio, packet, codec, format, timestamp']]) {
+    const safe = await rejected(mock([failure('INVALID_ARGUMENT', message)]).client.view(args), /cause unknown/, 'opaque');
+    assert.equal(safe, 'OpenAI video_view failed: MCP INVALID_ARGUMENT: signals: ' + signals + '; cause unknown; stop and ask the user.');
+  }
 });
 
-test('separates code from cause and distinguishes private generic failures without quoting them', async () => {
-  const generic = reply => rejected(mock([reply]).client.view(args), /INVALID_ARGUMENT: unrecognized error #[a-f0-9]{12}; possible restriction, do not retry\.$/);
-  const first = await generic(failure('INVALID_ARGUMENT', 'alpha_' + secret));
-  assert.equal(await generic(failure('INVALID_ARGUMENT', 'alpha_' + secret)), first);
-  assert.notEqual(await generic(failure('INVALID_ARGUMENT', 'alpha-' + secret)), first);
-  const params = message => rejected(mock([{ jsonrpc: '2.0', id: 1, error: { code: -32602, message } }]).client.view(args),
-    /JSON-RPC -32602 invalid request or range #[a-f0-9]{12}/);
-  assert.notEqual(await params('Invalid params: alpha ' + secret), await params('Invalid params: beta ' + secret));
-  await generic(rpc({ isError: true, structuredContent: { error_code: 'INVALID_ARGUMENT' },
-    content: [{ type: 'text', text: JSON.stringify({ error_code: 'INVALID_ARGUMENT', message: secret }) }] }));
-  await rejected(mock([failure('INVALID_ARGUMENT', 'Invalid argument: service unavailable ' + secret)]).client.view(args),
-    /INVALID_ARGUMENT: service failure\.$/);
-  await rejected(mock([failure('INVALID_ARGUMENT', 'Decode error ' + secret)]).client.view(args),
-    /INVALID_ARGUMENT: media format or decoding error\.$/);
+test('specific media, range and outage errors are technical unless any restriction wins', async () => {
+  for (const message of ['Invalid data found when processing input', 'corrupt input packet', 'corrupted packet',
+    'invalid nal', 'missing picture', 'moov atom not found', 'unable to seek', 'seek failed', 'seeking error',
+    'end must be', 'less than or equal to video duration', 'cursor is no longer valid', 'cursor invalid',
+    'broken pipe', 'ffmpeg', 'ffprobe', 'avformat', 'avcodec', 'empty output', 'service unavailable', 'Failed to decode']) {
+    for (const [extra, kind] of [['', 'technical'], [' HTTP 403', 'restricted'], [' no access', 'restricted']]) {
+      const { client, requests } = mock([failure('INVALID_ARGUMENT', message + extra + ' ' + secret)]);
+      await rejected(client.view(args), kind === 'technical' ? /INVALID_ARGUMENT: / : /do not retry/, kind);
+      assert.equal(requests.length, 1);
+    }
+  }
+  for (const status of [401, 403, 451]) {
+    await rejected(mock([new Response('decode timeout', { status })]).client.view(args), /access denied/, 'restricted');
+  }
+});
+
+test('snapshot allocation fails cleanly before creating a remote record', async t => {
+  const file = await clip(t);
+  const { client, requests } = mock([]);
+  const alloc = Buffer.alloc;
+  t.mock.method(Buffer, 'alloc', (size, ...args) => {
+    if (size === mp4.length) throw new RangeError(secret);
+    return alloc(size, ...args);
+  });
+  await rejected(client.upload(file), /memory.*snapshot.*Nothing uploaded/, 'technical');
+  assert.equal(requests.length, 0);
+});
+
+test('PUT retries the same immutable bytes and URL, polling and metadata have separate budgets', async t => {
+  const file = await clip(t);
+  const timeout = t.mock.method(AbortSignal, 'timeout');
+  const retry = t.mock.fn();
+  const unavailable = () => new Response(secret, { status: 503 });
+  const drop = async () => { await fs.writeFile(file, 'unapproved replacement'); throw new Error(secret); };
+  const { client, requests } = mock([created, drop, unavailable(), stored(), unavailable(),
+    () => { throw new Error(secret); }, success, unavailable(), failure('TIMEOUT'), metadata], undefined, retry);
+  assert.equal(await client.upload(file), source_ref);
+  assert.deepEqual(requests.map(r => r.method), ['POST', 'PUT', 'PUT', 'PUT', ...Array(6).fill('POST')]);
+  for (const req of requests.slice(1, 4)) {
+    assert.equal(req.url, put);
+    assert.deepEqual(req.body, mp4);
+    assert.equal(req.headers.get('authorization'), null);
+  }
+  assert.equal(new Set(requests.slice(4, 7).map(req => req.signal)).size, 1);
+  assert.deepEqual(timeout.mock.calls.map(c => c.arguments[0]), [30_000, 120_000, 120_000, 120_000, 90_000, 60_000, 60_000, 60_000]);
+  assert.equal(retry.mock.callCount(), 6);
+  assert.equal(putTimeout(100 * 1024 * 1024 + 1), 202_000);
+  assert.equal(putTimeout(512 * 1024 * 1024), 900_000);
+});
+
+test('finalization deadline interrupts polling, while a metadata deadline gets a fresh attempt', async t => {
+  const file = await clip(t);
+  const deadlines = new Map();
+  t.mock.method(AbortSignal, 'timeout', ms => {
+    const ctrl = new AbortController();
+    deadlines.set(ms, ctrl);
+    return ctrl.signal;
+  });
+  const expire = ms => ({ signal }) => {
+    const ctrl = deadlines.get(ms);
+    ctrl.abort(new Error(secret));
+    signal.throwIfAborted();
+  };
+  const polling = mock([created, stored(), expire(90_000), success]);
+  await rejected(polling.client.upload(file), /finalization failed: request timed out/, 'technical');
+  assert.equal(polling.requests.length, 3);
+  const before = t.mock.fn();
+  const resumed = mock([created, stored(), success, expire(60_000), metadata], undefined, before);
+  assert.equal(await resumed.client.upload(file), source_ref);
+  assert.equal(before.mock.callCount(), 1);
+  assert.notEqual(resumed.requests[3].signal, resumed.requests[4].signal);
+});
+
+test('metadata and PUT stop after two retries and recheck permission before every attempt', async t => {
+  const file = await clip(t);
+  for (const prefix of [[created], [created, stored(), success]]) {
+    const before = t.mock.fn();
+    const replies = Array.from({ length: 3 }, () => prefix.length === 1
+      ? new Response(secret, { status: 502 }) : failure('UNAVAILABLE'));
+    const { client, requests } = mock([...prefix, ...replies, metadata], undefined, before);
+    await rejected(client.upload(file), /502|UNAVAILABLE/, 'technical');
+    assert.equal(requests.length, prefix.length + 3);
+    assert.equal(before.mock.callCount(), 2);
+    const denied = mock([...prefix, new Response(secret, { status: 502 }), metadata], undefined,
+      () => { throw new Error(secret); });
+    await rejected(denied.client.upload(file), /unexpected request failure/, 'integrity');
+    assert.equal(denied.requests.length, prefix.length + 1);
+  }
+});
+
+test('upload stages never retry 4xx, restrictions, corrupt JSON or unrecognized failures', async t => {
+  const file = await clip(t);
+  for (const prefix of [[created], [created, stored()], [created, stored(), success]]) {
+    for (const failure of [
+      ...[400, 401, 403, 429, 451].map(status => Response.json({ error_code: 'TIMEOUT' }, { status })),
+      new Response('No access: ffmpeg error', { status: 503 }),
+      Response.json({ error_code: 'UNAVAILABLE', policy_denied: true }, { status: 502 }),
+    ]) {
+      const { client, requests } = mock([...prefix, failure, metadata], undefined, assert.fail);
+      await rejected(client.upload(file), /do not retry|HTTP 400|HTTP 429/);
+      assert.equal(requests.length, prefix.length + 1);
+    }
+  }
+  for (const reply of [failure('UNAVAILABLE', '403'), failure('INVALID_ARGUMENT'), failure('DECODE_ERROR'),
+    rpc({ isError: true, content: [], structuredContent: { error_code: 'TIMEOUT', http_status: 400 } }),
+    new Response('{'), rpc({ ...failure('TIMEOUT').result, refusal: true })]) {
+    const { client, requests } = mock([created, stored(), success, reply, metadata], undefined, assert.fail);
+    await rejected(client.upload(file), /do not retry|cause unknown|DECODE_ERROR|Invalid JSON|TIMEOUT/);
+    assert.equal(requests.length, 4);
+  }
+});
+
+function interrupted(status, ...parts) {
+  return new Response(new ReadableStream({
+    pull(controller) {
+      if (parts.length) controller.enqueue(Buffer.from(parts.shift()));
+      else controller.error(new Error(secret));
+    },
+  }, { highWaterMark: 0 }), { status });
+}
+
+const denials = [
+  { title: 'Forbidden' }, { meta: { policy_denied: true } }, { is_access_denied: true },
+  { error_type: 'content_policy_violation' }, { extra: [{ context: { access_denied: true } }] },
+  { extra: JSON.stringify({ nested: '[{"reason":"prohib\\u0069ted"}]' }) },
+  { extra: '{"nested":[{"is_access_den\\u0069ed":true}]}' },
+  ...['The caller does not have permission', 'You do not have the required permissions', 'Caller does not have access',
+    'insufficient permissions', 'unauthenticated', 'prohibited']
+    .map(title => ({ title })),
+  { meta: { errors: [{ http_status: 401 }] } }, { error: { code: 403 } }, { details: [{ statusCode: 451 }] },
+  { error: 403 }, { meta: { errors: [401] } }, { http_response: 451 },
+];
+
+test('denials anywhere outrank outages in MCP, JSON-RPC and later pages', async t => {
+  const file = await clip(t);
+  const first = rpc({ content: [{ type: 'text', text: '{"next_cursor":"next"}' }, ...content.slice(1)] });
+  for (const denial of denials) {
+    const structuredContent = { error_code: 'TIMEOUT', ...denial };
+    for (const reply of [
+      rpc({ content: [], isError: true, structuredContent }),
+      rpc({ content: [], isError: true, structuredContent: { error_code: 'UNAVAILABLE' }, ...denial }),
+      { jsonrpc: '2.0', id: 1, error: { code: -32000, data: { error_code: 'UNAVAILABLE', ...denial } } },
+    ]) {
+      const upload = mock([created, stored(), success, reply, metadata], undefined, assert.fail);
+      await rejected(upload.client.upload(file), /do not retry/, 'restricted');
+      assert.equal(upload.requests.length, 4);
+      const { client, requests } = mock([first, reply, rpc({ content })]);
+      await rejected(readWindow(params => client.view({ source_ref, ...params }), 'alias',
+        { end: 2, modalities: ['frames', 'audio'] }, allowance()), /do not retry/, 'restricted');
+      assert.equal(requests.length, 2);
+    }
+  }
+});
+
+test('PUT and metadata never retry a denial in 5xx, partial streams or bounded error prefixes', async t => {
+  const file = await clip(t);
+  const nested = text => '{"result":{"isError":true,"content":[{"type":"text","text":' + JSON.stringify(text).slice(0, -1);
+  for (const prefix of [[created], [created, stored(), success]]) {
+    for (const reply of [
+      ...denials.map(value => Response.json(value, { status: 500 })),
+      new Response('Access denied by content policy', { status: 500 }),
+      new Response('Forbidden ' + 'x'.repeat(65536), { status: 503 }),
+      interrupted(500, 'Access de', 'nied by content policy'),
+      interrupted(200, 'Access de', 'nied by content policy'),
+      interrupted(200, '{"meta":{"error_type":"content_policy_violation"'),
+      interrupted(200, '{"error":"Upload failed\\', 'nforbidden'),
+      interrupted(500, 'data: {"msg":"err\\n403"'),
+      interrupted(500, '{"msg":"err\\n403'),
+      interrupted(200, '{"msg":"err\\r\\t\\"\\/\\\\\\u0066orbidden'),
+      interrupted(200, '{"data":"err\\nforbidden'),
+      interrupted(500, 'HTTP 403 Forbidden'),
+      interrupted(200, nested('{"message":"Upload failed\\nforbidden')),
+      interrupted(200, nested('{"message":"Upload failed\\n403')),
+      interrupted(200, nested('{"message":"Forbid\\u0064en')),
+      interrupted(200, nested('{"message":"Forbid\\u0064en"}')),
+      interrupted(200, 'data: ', nested('{"message":"Upload failed\\nforbidden')),
+      interrupted(500, nested('{"message":"Upload failed\\n403')),
+      interrupted(200, nested('[{"message":"Forbid\\u0064en')),
+      interrupted(200, nested('{"policy_denied":true')),
+      interrupted(200, nested('{"error":' + JSON.stringify('{"message":"Forbid\\u0064en').slice(0, -1))),
+      interrupted(200, '{"meta":{"errors":[401]'),
+      interrupted(200, '{"policy_denied":false,"is_access_denied":true'),
+      interrupted(200, '{"text":"Frame at 403 forbidden"'),
+      interrupted(200, '{"text":"Frame at 403 sec"'),
+      interrupted(200, '{"text":"Audio [403.000s, forbidden'),
+      ...['status', 'status_code', 'statusCode', 'http_status', 'httpStatus', 'http_status_code',
+        'httpStatusCode', 'code', 'error_code', 'errorCode'].map(key => interrupted(500, '{"' + key + '":403')),
+      interrupted(500, '{"text":"Frame at 403 seconds.","error":"access denied'),
+      interrupted(500, 'data: {"meta":{"title":"Forbid\\u0064en"}}\n\n'),
+    ]) {
+      const retry = t.mock.fn();
+      const { client, requests } = mock([...prefix, reply, stored(), success, metadata], undefined, retry);
+      await rejected(client.upload(file), /do not retry/, 'restricted');
+      assert.equal(retry.mock.callCount(), 0);
+      assert.equal(requests.length, prefix.length + 1);
+    }
+  }
+  const clean = mock([created, interrupted(500, 'temporary outage'), stored(), success,
+    interrupted(200, 'connection dropped'), metadata]);
+  assert.equal(await clean.client.upload(file), source_ref);
+  assert.equal(clean.requests.length, 6);
+});
+
+test('an embedded client error stops HTTP 500 retries without inventing a denial', async t => {
+  const file = await clip(t);
+  for (const reply of [
+    Response.json({ status: 400 }, { status: 500 }),
+    Response.json({ nested: { http_status: 422 } }, { status: 500 }),
+    interrupted(500, '{"status":400'), interrupted(500, '{"http_status":"422"'),
+  ]) {
+    const retry = t.mock.fn();
+    const { client, requests } = mock([created, stored(), success, reply, metadata], undefined, retry);
+    await rejected(client.upload(file), /HTTP 500|interrupted/, 'technical');
+    assert.equal(retry.mock.callCount(), 0);
+    assert.equal(requests.length, 4);
+  }
+});
+
+test('oversized HTTP errors stop at the bound even without a recognizable denial', async t => {
+  const file = await clip(t);
+  let cancelled = false;
+  const response = new Response(new ReadableStream({
+    pull(controller) { controller.enqueue(Buffer.alloc(32768, 32)); },
+    cancel() { cancelled = true; },
+  }), { status: 500 });
+  const { client, requests } = mock([created, response, stored()], undefined, assert.fail);
+  await rejected(client.upload(file), /Oversized HTTP response; do not retry/, 'integrity');
+  assert.equal(cancelled, true);
+  assert.equal(requests.length, 2);
+});
+
+test('false flags, media data, timestamps and numeric dimensions are not denials', async () => {
+  const extra = { meta: [{ is_access_denied: false, policy_denied: false, height: 403 }],
+    mirror: JSON.stringify({ nested: { content_policy_violation: false } }) };
+  const blocks = [{ type: 'text', text: 'Frame at 401 seconds.' }, { ...content[2], data: 'DENIED==' },
+    { type: 'text', text: 'Audio [403.000s, 451.000s]' }, { ...content[4], data: 'REFUSAL=' }];
+  const reply = rpc({ content: blocks, isError: true, structuredContent: { error_code: 'TIMEOUT', ...extra } });
+  await rejected(mock([reply]).client.view(args), /TIMEOUT/, 'technical');
+  await rejected(mock([Response.json(reply, { status: 500 })]).client.view(args), /HTTP 500/, 'technical');
+  await rejected(mock([interrupted(200, 'data: ' + JSON.stringify(reply) + '\n\n')]).client.view(args),
+    /interrupted/, 'technical');
+});
+
+test('interrupted continuations distinguish exact time labels and media from denial evidence', async () => {
+  for (const [start, fragment] of [
+    [398, '{"type":"text","text":"Frame at 403 seconds."'],
+    [446, '{"type":"text","text":"Frame at 451 seconds.'],
+    [398, '{"type":"text","text":"Frame at 40\\u0033 seconds."'],
+    [398, '{"type":"text","text":"Audio [403.000s, 404.000s]"'],
+    [398, '{"type":"text","text":"Frame at 403 sec'],
+    [398, '{"type":"text","text":"Audio [403.000s, '],
+    [398, '{"type":"text","text":"{\\"window_seconds\\":[398,403],\\"next_cur'],
+    [398, '{"type":"text","text":"{\\"policy_denied\\":false,\\"height\\":403,'],
+    [398, '{"status":200,"window_seconds":[398,403],"height":403,'],
+    [398, '{"blocked":false,"refusal":false,"is_access_denied":false,"policy_denied":false'],
+    [398, '{"type":"image","data":"DENIED=='],
+    [398, '{"data":"REFUSAL=","type":"audio","mimeType":"audio/wav"}'],
+  ]) {
+    const end = start + 10;
+    const page = [{ type: 'text', text: 'Frame at ' + start + ' seconds.' }, content[2]];
+    const first = rpc({ content: [{ type: 'text', text: '{"next_cursor":"page2"}' }, ...page] });
+    const { client, requests } = mock([first, interrupted(200, 'data: {"result":{"content":[', fragment)]);
+    const result = await readWindow(params => client.view({ source_ref, ...params }), 'alias',
+      { start, end, modalities: ['frames', 'audio'] }, allowance());
+    const { coverage } = JSON.parse(result.details.blocks[0].text);
+    assert.equal(coverage.error_kind, 'technical');
+    assert.equal(coverage.failed_page, 2);
+    assert.deepEqual(result.details.blocks.slice(1), page);
+    assert.equal(requests.length, 2);
+  }
+});
+
+test('deeply quoted interrupted JSON stops at the fragment depth bound', { timeout: 2000 }, async () => {
+  let fragment = '{"message":"partial';
+  for (let i = 0; i < 12; i++) fragment = '{"nested":' + JSON.stringify(fragment).slice(0, -1);
+  const { client, requests } = mock([interrupted(200, fragment)]);
+  await rejected(client.view(args), /interrupted/, 'technical');
+  assert.equal(requests.length, 1);
+});
+
+test('resumes only uploaded file IDs, never a stored signed URL', async () => {
+  const { client, requests } = mock([success, metadata]);
+  for (const state of [null, {}, { stage: 'unknown', fileId: 'file_test' }, { stage: 'uploaded', fileId: '..' },
+    { stage: 'finalized', fileId: 'file_test', download }, { stage: 'uploaded', fileId: 'file_test', download }]) {
+    await rejected(client.resume(state), /checkpoint/, 'integrity');
+  }
+  assert.equal(requests.length, 0);
+  assert.equal(await client.resume({ stage: 'uploaded', fileId: 'file_test' }), source_ref);
+  assert.deepEqual(requests.map(r => r.url), [api + '/files/file_test/uploaded', api + '/ps/mcp']);
+});
+
+test('null diagnostics are absent, pending retrieval and retry are only valid on file endpoints', async t => {
+  const file = await clip(t);
+  const clean = { error_code: null, error: null, policy_denied: null };
+  const pending = { ...clean, retrieval_index_status: 'pending' };
+  const page = [{ type: 'text', text: JSON.stringify(clean) }];
+  const { client } = mock([{ ...created, ...pending }, stored(), { status: 'retry', ...pending }, { ...success, ...pending },
+    rpc({ content: [], structuredContent: { source_ref, ...clean } }), rpc({ content: page, structuredContent: clean, ...clean })]);
+  assert.equal(await client.upload(file), source_ref);
+  assert.deepEqual(await client.view(args), page);
+  for (const extra of [pending, { status: 'retry' }]) {
+    await rejected(mock([rpc({ content, structuredContent: extra })]).client.view(args), /Unresolved video/, 'integrity');
+    await rejected(mock([created, stored(), success, rpc({ content: [], structuredContent: { source_ref, ...extra } })])
+      .client.upload(file), /Unresolved video/, 'integrity');
+  }
 });
 
 test('structured restrictions dominate explicit errors at every diagnostic layer', async () => {
@@ -361,7 +691,7 @@ test('timestamp labels are not HTTP errors; embedded refusals still stop a nomin
       rpc({ content: [...timed, text(message + ' ' + secret)] })),
   ]) {
     const { client, requests } = mock([reply, rpc({ content })]);
-    await rejected(client.view(args), /restriction; do not retry/);
+    await rejected(client.view(args), /(?:restriction|access denied); do not retry/, 'restricted');
     assert.equal(requests.length, 1);
   }
 });
@@ -407,13 +737,14 @@ test('auto-paging stops on a denial inside a later error or success, not on exac
   const warning = 'This content may violate our usage policies.';
   await rejected(mock([failure('INVALID_ARGUMENT', warning)]).client.view(args), /restriction; do not retry/);
   const unclear = mock([first, rpc({ content: second, warnings: ['Unclassified notice'] }), last]);
-  await rejected(read(unclear.client), /possible restriction, do not retry/);
+  await rejected(read(unclear.client), /Unresolved video warning/, 'integrity');
   assert.equal(unclear.requests.length, 2);
   const errors = [{ code: 'INVALID_ARGUMENT' }];
   for (const reply of [rpc({ content: second, errors }), rpc({ content: second, structuredContent: { errors } }),
     rpc({ content: [head({ next_cursor: 'page3', errors })] })]) {
     const { client, requests } = mock([first, reply, last]);
-    await rejected(read(client), /failed/);
+    const result = await read(client);
+    assert.equal(JSON.parse(result.details.blocks[0].text).coverage.error_kind, 'opaque');
     assert.equal(requests.length, 2);
   }
   const clean = { status: 'success', status_code: '200', http_status: 200, audio_status: 'present',
@@ -465,12 +796,12 @@ test('auto-paging stops on a denial inside a later error or success, not on exac
     }
   }
   await rejected(mock([rpc({ isError: true, structuredContent: { error_code: 'INVALID_ARGUMENT' },
-    content: first.result.content.slice(1) })]).client.view(args), /INVALID_ARGUMENT: unrecognized error #/);
+    content: first.result.content.slice(1) })]).client.view(args), /INVALID_ARGUMENT: signals: empty/);
   await rejected(mock([{ jsonrpc: '2.0', id: 1, error: { code: -32000, data: { status_code: 403 },
     message: secret } }]).client.view(args), /access denied; do not retry/);
 });
 
-test('only an unambiguous later page outage preserves the validated prefix, never the failed cursor', async () => {
+test('technical and opaque page errors keep every validated page, not the failed cursor or media', async t => {
   const head = fields => ({ type: 'text', text: JSON.stringify(fields) });
   const cursor = 'opaque-private-continuation';
   const first = rpc({ content: [head({ window_seconds: [0, 2], next_cursor: cursor, audio_status: 'pending' }),
@@ -478,9 +809,26 @@ test('only an unambiguous later page outage preserves the validated prefix, neve
   const read = client => readWindow(params => client.view({ source_ref, ...params }), 'alias',
     { end: 2, fps: 1, modalities: ['frames', 'audio'] }, allowance());
   const outage = error_code => rpc({ isError: true, structuredContent: { error_code }, content: [] });
-  for (const code of ['TIMEOUT', 'UNAVAILABLE']) {
-    const reply = code === 'TIMEOUT' ? outage(code)
-      : new Response('event: message\ndata: ' + JSON.stringify(outage(code)) + '\n\n');
+  const timer = new AbortController();
+  const timeout = t.mock.method(AbortSignal, 'timeout', () => timer.signal);
+  const aborted = ({ signal }) => {
+    timer.abort(new Error(secret));
+    signal.throwIfAborted();
+  };
+  const error = outage('UNAVAILABLE').result;
+  const technical = [
+    ...['TIMEOUT', 'UNAVAILABLE', 'DECODE_ERROR', 'INVALID_CURSOR', 'SOURCE_EXPIRED', 'INTERNAL_ERROR'].map(outage),
+    ...['TIMEOUT', 'UNAVAILABLE', 'DECODE_ERROR'].map(error_code => failure(error_code, 'Unexpected service error ' + secret)),
+    rpc({ ...error, isError: false }), rpc({ structuredContent: { data: { error_code: 'INVALID_CURSOR' } }, content }),
+    new Response('event: message\ndata: ' + JSON.stringify(failure('UNAVAILABLE')) + '\n\n'),
+    ...[{ message: secret }, { retry_after_seconds: 1 }, { other: false }].map(extra =>
+      rpc({ ...error, structuredContent: { ...error.structuredContent, ...extra } })),
+    ...[500, 502, 503, 504].map(status => new Response(secret, { status })),
+    () => { throw new Error(secret); }, aborted,
+  ];
+  const opaque = [outage('INVALID_ARGUMENT'), failure('INVALID_ARGUMENT'), outage('OPAQUE_CODE_AA123'),
+    rpc({ error_code: 'INVALID_ARGUMENT', content }), failure(undefined, 'Unexpected text ' + secret)];
+  for (const reply of [...opaque, ...technical]) {
     const { client, requests } = mock([first, reply, rpc({ content })]);
     const result = await read(client);
     const { coverage, next_cursor } = JSON.parse(result.details.blocks[0].text);
@@ -490,40 +838,52 @@ test('only an unambiguous later page outage preserves the validated prefix, neve
     assert.equal(coverage.stop, 'page_error');
     assert.equal(coverage.pages, 1);
     assert.equal(coverage.failed_page, 2);
-    assert.match(coverage.diagnostic, new RegExp('MCP ' + code));
+    assert.equal(coverage.error_kind, opaque.includes(reply) ? 'opaque' : 'technical');
+    if (opaque.includes(reply)) assert.match(coverage.diagnostic, /cause unknown; stop and ask the user/);
+    if (reply === aborted) assert.match(coverage.diagnostic, /request timed out/);
+    if (reply?.result?.structuredContent?.error_code === 'SOURCE_EXPIRED') {
+      assert.match(coverage.diagnostic, /a new upload requires fresh approval/);
+      assert.doesNotMatch(result.content[0].text, /do not reupload/i);
+    }
     assert.match(coverage.unread, /following pages.*unknown/i);
     assert.deepEqual(coverage.requested_window_seconds, [0, 2]);
     assert.equal(coverage.frames.status, 'partial');
     assert.equal(coverage.audio.status, 'pending');
-    assert.doesNotMatch(JSON.stringify(result), /opaque|private|sediment/i);
+    assert.doesNotMatch(JSON.stringify(result), /opaque-private|private|sediment|Unexpected|OPAQUE_CODE|sig=/);
     assert.deepEqual(requests.map(r => r.body.params.arguments.cursor), [undefined, cursor]);
+  }
+  assert.ok(timeout.mock.calls.every(c => c.arguments[0] === 120_000));
+  timeout.mock.restore();
+  for (const code of ['TIMEOUT', 'UNAVAILABLE', 'INVALID_ARGUMENT']) {
     await rejected(read(mock([outage(code)]).client), new RegExp('MCP ' + code));
   }
+  const second = rpc({ content: [head({ next_cursor: 'c3' }), ...content.slice(3)] });
+  const prefix = await read(mock([first, second, outage('INVALID_ARGUMENT')]).client);
+  assert.deepEqual(prefix.details.blocks.slice(1), content.slice(1));
+  assert.equal(JSON.parse(prefix.details.blocks[0].text).coverage.failed_page, 3);
   const partial = items => read(mock([rpc({ content: [head({ next_cursor: cursor }), ...items] }), outage('TIMEOUT')]).client);
-  await rejected(partial([]), /TIMEOUT/);
-  for (const [items, missing] of [[content.slice(1, 3), 'audio'], [content.slice(3), 'frames']]) {
+  for (const [items, missing] of [[[], 'frames'], [content.slice(1, 3), 'audio'], [content.slice(3), 'frames']]) {
     const result = await partial(items);
     assert.equal(JSON.parse(result.details.blocks[0].text).coverage[missing].status, 'pending');
   }
-  const error = outage('UNAVAILABLE').result;
-  for (const reply of [
-    ...['INVALID_ARGUMENT', 'INVALID_CURSOR', 'SOURCE_EXPIRED', 'PERMISSION_DENIED', 'CONTENT_POLICY_VIOLATION',
-      'INTERNAL_ERROR', 'OPAQUE_CODE_AA123'].map(outage),
-    rpc({ ...error, isError: false }), rpc({ ...error, access_denied: true }),
-    rpc({ error_code: 'INVALID_ARGUMENT', content }), rpc({ structuredContent: { data: { error_code: 'INVALID_CURSOR' } }, content }),
-    new Response('event: error\ndata: ' + JSON.stringify(rpc(error)) + '\n\n'),
-    rpc({ ...error, content: [{ type: 'text', text: secret }] }), rpc({ ...error, content }),
-    ...[{ message: secret }, { policy_denied: true }, { data: { blocked: true } }, { status: 403 },
-      { warnings: ['Access denied'] }, { retry_after_seconds: 1 }, { other: false }].map(extra =>
+  const restricted = [
+    outage('PERMISSION_DENIED'), outage('CONTENT_POLICY_VIOLATION'), rpc({ ...error, access_denied: true }),
+    ...[{ policy_denied: true }, { data: { blocked: true } }, { status: 403 }, { warnings: ['Access denied'] }].map(extra =>
       rpc({ ...error, structuredContent: { ...error.structuredContent, ...extra } })),
-    { ...rpc(error), refusal: secret }, { ...rpc(error), extra: false },
+    { ...rpc(error), refusal: secret }, new Response('blocked by policy', { status: 503 }),
+    rpc({ ...error, content: [{ type: 'text', text: 'Unavailable', blocked: true }] }),
+  ];
+  const integrity = [
+    new Response('event: error\ndata: ' + JSON.stringify(rpc(error)) + '\n\n'), new Response('{"bad":'),
     new Response(JSON.stringify(rpc(error)).replace('"UNAVAILABLE"', '"FORBIDDEN","error_code":"UNAVAILABLE"')),
-    new Response(secret, { status: 503 }), () => { throw new Error('MCP UNAVAILABLE.'); },
+    rpc({ ...error, content: [{ type: 'image' }] }),
+    { ...rpc(error), extra: false }, rpc({ ...error, content: 'bad' }), rpc({ ...error, isError: 'true' }), rpc({ ...error, content: [null] }),
     rpc({ content: [head({ next_cursor: cursor })] }), rpc({ content: [head({ frame_count: 1 })] }),
-    rpc({ content: [head({}), content[1], content[2]] }),
-  ]) {
+    rpc({ content: [head({ window_seconds: [1, 2] })] }), rpc({ content: [head({}), content[1], content[2]] }),
+  ];
+  for (const reply of [...restricted, ...integrity]) {
     const { client, requests } = mock([first, reply, rpc({ content })]);
-    await rejected(read(client), /./);
+    await rejected(read(client), /./, restricted.includes(reply) ? 'restricted' : 'integrity');
     assert.equal(requests.length, 2);
   }
   const ambiguous = rpc({ content: [...first.result.content, { type: 'text', text: 'private-unverified-text' }] });
@@ -559,7 +919,7 @@ test('policy, denial, ambiguous and text-only throttles never retry', async () =
     [failure('CONTENT_POLICY_VIOLATION'), /policy or safety restriction; do not retry/],
     [failure(undefined, `Too many requests. ${secret}`), /rate limit/],
     [rpc({ ...limited, isError: false }), /RATE_LIMITED.*do not retry/],
-    [{ ...rpc(limited), extra: true }, /RATE_LIMITED.*do not retry/],
+    [{ ...rpc(limited), extra: true }, /Ambiguous.*do not retry/],
     [new Response('event: error\ndata: ' + JSON.stringify(rpc(limited)) + '\n\n'), /do not retry/],
     [new Response(JSON.stringify(rpc(limited)).replace('"RATE_LIMITED"', '"FORBIDDEN","error_code":"RATE_LIMITED"')), /do not retry/],
     [rpc({ ...limited, content: [{ type: 'text', text: `Rate limited; blocked by policy ${secret}` }] }), /do not retry/],

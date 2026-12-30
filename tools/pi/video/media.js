@@ -54,8 +54,8 @@ function page(blocks, ref, modalities) {
   }
   // A live replay replaces the entire placeholder, including this warning.
   const hasMedia = !!(frames || clips);
-  const status = hasMedia
-    ? 'Attachments can retire. Before comparing, revisit with the approved source_ref; do not reupload.'
+  const status = metadata.coverage?.stop === 'page_error' ? 'Check coverage before continuing.'
+    : hasMedia ? 'Attachments can retire. Before comparing, revisit with the approved source_ref; do not reupload.'
     : !modalities.length ? 'Metadata-only request.'
     : metadata.next_cursor ? 'No media returned on this page. Continue with next_cursor using the same source_ref and settings.'
     : 'No media returned on this page.';

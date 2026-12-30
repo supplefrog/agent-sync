@@ -170,7 +170,236 @@ test('cancellation never forwards caller-supplied abort reasons', async t => {
   assert.equal(view.mock.callCount(), 1);
 });
 
+test('approval distinguishes a decline, elapsed timeout and cancellation before any upload', async t => {
+  const { pi, ctx, run, path, upload } = recoveryFixture(t);
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  pi.allowed = undefined;
+  ctx.hasUI = true;
+  const ctrl = new AbortController();
+  let elapsed = 1;
+  ctx.ui = { confirm: async (_title, _body, { signal, timeout }) => {
+    assert.equal(timeout, 300_000);
+    now += elapsed;
+    if (signal) ctrl.abort(new Error('private cancel reason'));
+    return false;
+  } };
+  await assert.rejects(run({ path }), /Upload declined/);
+  elapsed = 300_000;
+  await assert.rejects(run({ path }), /Upload confirmation timed out; nothing uploaded. Ask before prompting again\./);
+  await assert.rejects(run({ path }, ctrl.signal), { name: 'AbortError', message: 'Video request cancelled.' });
+  ctx.ui.confirm = async () => { now += elapsed; throw new Error('private timeout'); };
+  await assert.rejects(run({ path }), /Upload confirmation timed out/);
+  assert.equal(upload.mock.callCount(), 0);
+});
+
+test('approved PUT survives failed finalization and metadata, then becomes a ready alias without another upload', async t => {
+  const fs = require('node:fs');
+  const { join } = require('node:path');
+  const dir = realpathSync(fs.mkdtempSync(join(require('node:os').tmpdir(), 'pi-pending-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'a.mp4');
+  fs.writeFileSync(path, Buffer.from('000000186674797069736f6d0000020069736f6d6d703432', 'hex'));
+  const branch = [];
+  const session = { getSessionFile: () => 'test.jsonl', getSessionId: () => 'session', getBranch: () => branch };
+  const restart = () => {
+    const { pi, run } = setup(session);
+    pi.appendEntry = (customType, data) => branch.push({ type: 'custom', customType, data });
+    pi.allowed = path;
+    return run;
+  };
+  const windows = process.platform === 'win32';
+  let run = restart();
+  const url = 'https://files.oaiusercontent.com/private-file?sig=hidden';
+  const fresh = url.replace('hidden', 'hidden-renewed');
+  const source = 'sediment://private-file';
+  const rpc = result => ({ jsonrpc: '2.0', id: 1, result });
+  const view = rpc({ content: [head({ duration_seconds: 1 })] });
+  const replies = [
+    { file_id: 'private-file', upload_url: url }, new Response(null, { status: 201 }),
+    new Response('no endpoint', { status: 400 }), { status: 'success', download_url: url },
+    rpc({ isError: true, content: [], structuredContent: { error_code: 'INVALID_ARGUMENT' } }),
+    { status: 'success', download_url: fresh }, rpc({ content: [], structuredContent: { source_ref: source } }), view, view,
+    ...['SOURCE_EXPIRED', 'SOURCE_NOT_FOUND'].map(error_code => rpc({ isError: true, content: [], structuredContent: { error_code } })),
+  ];
+  const calls = [], paths = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const params = init.method === 'PUT' ? undefined : JSON.parse(init.body).params;
+    calls.push(init.method === 'PUT' ? 'PUT' : params?.name ?? url.split('/').at(-1));
+    if (params?.name === 'video_understanding.get_metadata') paths.push(params.arguments.path);
+    const reply = replies.shift();
+    return reply instanceof Response ? reply : Response.json(reply);
+  });
+  let source_ref;
+  for (const [index, pattern] of [/upload finalization failed/, /get_metadata failed/].entries()) {
+    await assert.rejects(run(index ? { source_ref } : { path }), error => {
+      assert.match(error.message, pattern);
+      assert.doesNotMatch(error.stack, /private-file|oaiusercontent|hidden|sediment/);
+      const alias = JSON.parse(error.message.match(/\{"source_ref":"[a-f0-9-]{36}"\}/)[0]).source_ref;
+      if (index) assert.equal(alias, source_ref);
+      source_ref = alias;
+      return true;
+    });
+    if (windows) {
+      assert.equal(branch.length, 1);
+      const refs = require('../tools/pi/video/references.js')({});
+      const { principal } = require('../tools/pi/video/hosted.js').login(token('first'));
+      const entry = await refs.lookup({ sessionManager: session }, principal, source_ref);
+      assert.deepEqual(entry.state, { stage: 'uploaded', fileId: 'private-file' });
+      run = restart();
+    }
+  }
+  const meta = receipt(await run({ source_ref }));
+  assert.equal(meta.source_ref, source_ref);
+  assert.equal(meta.reference_saved, windows ? undefined : false);
+  if (windows) {
+    assert.equal(branch.length, 2);
+    branch.reverse();
+    await assert.rejects(restart()({ source_ref }), /Unreadable video reference/);
+    branch.reverse();
+    assert.doesNotMatch(JSON.stringify(branch), /private-file|oaiusercontent|hidden|sediment/);
+    run = restart();
+  }
+  assert.equal(receipt(await run({ source_ref })).duration_seconds, 1);
+  for (const code of ['SOURCE_EXPIRED', 'SOURCE_NOT_FOUND']) {
+    await assert.rejects(run({ source_ref }), error => {
+      assert.ok(error.message.includes(code));
+      assert.match(error.message, /Hosted upload expired or missing; a new upload requires fresh approval\./);
+      assert.doesNotMatch(error.message, /Do not reupload/);
+      return true;
+    });
+  }
+  assert.deepEqual(paths, [url, fresh].map(download_url => ({ file_id: 'private-file', download_url })));
+  assert.deepEqual(calls, ['files', 'PUT', 'uploaded', 'uploaded', 'video_understanding.get_metadata',
+    'uploaded', 'video_understanding.get_metadata',
+    ...Array(4).fill('video_understanding.video_view')]);
+});
+
 if (process.platform === 'win32') {
+  const references = require('../tools/pi/video/references.js');
+  const pending = { stage: 'uploaded', fileId: 'file_test' };
+  const ready = { stage: 'ready', ref: 'sediment://test' };
+  function branchFixture() {
+    const branch = [];
+    const session = { getSessionFile: () => 'test.jsonl', getSessionId: () => 'session', getBranch: () => branch };
+    const appendEntry = (customType, data) => branch.push({ type: 'custom', customType, data });
+    return { branch, session, appendEntry, ctx: { sessionManager: session } };
+  }
+
+  test('only uploaded IDs and ready refs can be sealed or restored', async t => {
+    const { ctx, appendEntry } = branchFixture();
+    const protect = t.mock.fn();
+    const refs = references({ appendEntry }, protect);
+    const invalid = [null, 'ref', {}, { stage: 'other' }, { stage: 'finalized', fileId: 'file_test', download: 'private' },
+      { ...pending, download_url: 'private' }, { ...pending, fileId: '../other' },
+      { stage: 'ready' }, { ...ready, ref: ' ' }, { ...ready, ref: 'https://example.invalid/?sig=private' }];
+    for (const state of invalid) await assert.rejects(refs.remember(ctx, 'p', 'alias', state), /Invalid video reference/);
+    assert.equal(protect.mock.callCount(), 0);
+    appendEntry('agent-sync.video_view.v2', { alias: 'alias', sealed: 'YWJj' });
+    for (const state of invalid) {
+      protect.mock.mockImplementationOnce(async () => Buffer.from(JSON.stringify(state)).toString('base64'));
+      assert.deepEqual(await refs.lookup(ctx, 'p', 'alias'), { unreadable: true });
+    }
+  });
+
+  test('a branch change before or during sealing blocks the append and the cache update', async t => {
+    const { ctx, appendEntry, branch } = branchFixture();
+    const protect = t.mock.fn(async () => 'YWJj');
+    const refs = references({ appendEntry }, protect);
+    assert.equal(await refs.remember(ctx, 'p', 'alias', pending), true);
+    const first = branch.pop();
+    await assert.rejects(refs.remember(ctx, 'p', 'alias', ready), /branch changed/);
+    assert.equal(protect.mock.callCount(), 1);
+    branch.push(first);
+    await assert.rejects(references({ appendEntry }, protect).remember(ctx, 'p', 'alias', ready), /branch changed/);
+    assert.equal(protect.mock.callCount(), 1);
+    protect.mock.mockImplementationOnce(async () => {
+      branch.pop();
+      return 'ZGVm';
+    });
+    await assert.rejects(refs.remember(ctx, 'p', 'alias', ready), /branch changed/);
+    assert.equal(branch.length, 0);
+    branch.push(first);
+    assert.equal((await refs.lookup(ctx, 'p', 'alias')).state, pending);
+  });
+
+  test('a branch change during unsealing neither returns nor caches the protected state', async t => {
+    const { ctx, appendEntry, branch } = branchFixture();
+    appendEntry('agent-sync.video_view.v2', { alias: 'alias', sealed: 'YWJj' });
+    const [first] = branch;
+    const encoded = Buffer.from(JSON.stringify(pending)).toString('base64');
+    const protect = t.mock.fn(async () => encoded);
+    protect.mock.mockImplementationOnce(async () => {
+      branch.pop();
+      return encoded;
+    });
+    const refs = references({}, protect);
+    assert.equal(await refs.lookup(ctx, 'p', 'alias'), undefined);
+    branch.push(first);
+    assert.deepEqual((await refs.lookup(ctx, 'p', 'alias')).state, pending);
+    assert.equal(protect.mock.callCount(), 2);
+  });
+
+  test('resuming a checkpoint rechecks the branch before finalization, metadata and the first window', async t => {
+    const hosted = require('../tools/pi/video/hosted.js');
+    const { principal } = hosted.login(token('first'));
+    const alias = require('node:crypto').randomUUID();
+    const { session, branch, ctx, appendEntry } = branchFixture();
+    assert.equal(await references({ appendEntry }).remember(ctx, principal, alias, pending), true);
+    const [first] = branch;
+    let change;
+    const calls = [];
+    t.mock.method(globalThis, 'fetch', async url => {
+      calls.push(url.split('/').at(-1));
+      if (url.endsWith('/uploaded')) {
+        if (change === 'metadata') branch.pop();
+        return Response.json({ status: 'success', download_url: 'https://files.oaiusercontent.com/file_test?sig=hidden' });
+      }
+      return Response.json({ jsonrpc: '2.0', id: 1, result: { content: [], structuredContent: { source_ref: ready.ref } } });
+    });
+    for (change of ['finalize', 'metadata', 'ready']) {
+      calls.length = 0;
+      branch.splice(0, branch.length, first);
+      const { ctx, pi, run } = setup(session);
+      const auth = ctx.modelRegistry.getApiKeyAndHeaders;
+      let signins = 0;
+      ctx.modelRegistry.getApiKeyAndHeaders = async () => {
+        if (++signins === 2 && change === 'finalize') branch.pop();
+        return auth();
+      };
+      pi.appendEntry = (...args) => {
+        appendEntry(...args);
+        if (change === 'ready') branch.pop();
+      };
+      await assert.rejects(run({ source_ref: alias }), error => {
+        assert.match(error.message, /branch or model changed/);
+        assert.doesNotMatch(error.message, /Window|hidden/);
+        return true;
+      });
+      assert.deepEqual(calls, change === 'finalize' ? [] : change === 'metadata' ? ['uploaded'] : ['uploaded', 'mcp']);
+    }
+  });
+
+  test('a legacy sealed string reference retries transient unprotect once, then distinguishes unreadable from absent', async t => {
+    const alias = 'alias', principal = 'principal', tag = 'agent-sync.video_view.v1';
+    const entry = { type: 'custom', customType: tag, data: { alias, sealed: 'YWJj' } };
+    const ctx = { sessionManager: { getSessionFile: () => 'test.jsonl', getSessionId: () => 'session', getBranch: () => [entry] } };
+    const protect = t.mock.fn(async () => { throw new Error('private DPAPI failure'); });
+    const refs = references({}, protect);
+    assert.equal(await refs.lookup(ctx, principal, 'missing'), undefined);
+    assert.equal(protect.mock.callCount(), 0);
+    assert.deepEqual(await refs.lookup(ctx, principal, alias), { unreadable: true });
+    assert.equal(protect.mock.callCount(), 2);
+    protect.mock.mockImplementationOnce(async () => { throw new Error('temporary'); });
+    protect.mock.mockImplementation(async () => Buffer.from('sediment://old').toString('base64'));
+    const loaded = await refs.lookup(ctx, principal, alias);
+    assert.deepEqual(loaded.state, { stage: 'ready', ref: 'sediment://old' });
+    assert.equal(loaded.saved, true);
+    assert.equal(protect.mock.callCount(), 4);
+    const entropy = require('node:crypto').createHash('sha256').update(JSON.stringify([tag, 'test.jsonl', 'session', principal, alias])).digest('base64');
+    for (const call of protect.mock.calls) assert.deepEqual(call.arguments, [false, 'YWJj', entropy]);
+  });
+
   test('resumes a failed window only from the original protected Pi branch and principal', async t => {
     let branch = [];
     const session = { getSessionFile: () => 'test.jsonl', getSessionId: () => 'session', getBranch: () => branch };
@@ -189,16 +418,16 @@ if (process.platform === 'win32') {
     await assert.rejects(setup(session).run({ source_ref }), /Unknown video reference/);
     branch = [entry];
     for (const change of [{ getSessionId: () => 'other' }, { getSessionFile: () => 'other.jsonl' }]) {
-      await assert.rejects(setup({ ...session, ...change }).run({ source_ref }), /Unknown video reference/);
+      await assert.rejects(setup({ ...session, ...change }).run({ source_ref }), /Unreadable video reference/);
     }
     const switched = setup(session);
     switched.ctx.modelRegistry.getApiKeyAndHeaders = async () => ({ ok: true, apiKey: token('first', 'B') });
-    await assert.rejects(switched.run({ source_ref }), /Unknown video reference/);
+    await assert.rejects(switched.run({ source_ref }), /Unreadable video reference/);
     branch = [{ ...entry, data: { ...entry.data, sealed: 'AAAA' + entry.data.sealed.slice(4) } }];
-    await assert.rejects(setup(session).run({ source_ref }), /Unknown video reference/);
+    await assert.rejects(setup(session).run({ source_ref }), /Unreadable video reference/);
     const fake = require('node:crypto').randomUUID();
     branch = [{ ...entry, data: { ...entry.data, alias: fake } }];
-    await assert.rejects(setup(session).run({ source_ref: fake }), /Unknown video reference/);
+    await assert.rejects(setup(session).run({ source_ref: fake }), /Unreadable video reference/);
     assert.equal(upload.mock.callCount(), 1);
     assert.equal(view.mock.callCount(), 2);
   });
@@ -209,7 +438,7 @@ if (process.platform === 'win32') {
     pi.appendEntry = t.mock.fn(() => { throw new Error('private persistence error'); });
     const source_ref = await firstFailure(run, path, /current process only/);
     assert.equal(pi.appendEntry.mock.callCount(), 1);
-    await run({ source_ref });
+    assert.equal(receipt(await run({ source_ref })).reference_saved, false);
     await assert.rejects(setup(session).run({ source_ref }), /Unknown video reference/);
     assert.equal(upload.mock.callCount(), 1);
   });
@@ -454,6 +683,55 @@ test('a partial page result requires final verification and replays only authori
   }
   assert.equal(view.mock.callCount(), 12);
   assert.equal(upload.mock.callCount(), 1);
+});
+
+test('a reset on page two replays page one only when no denial arrived', async t => {
+  const { createClient } = require('../tools/pi/video/hosted.js');
+  const { ctx, events, run, path, view } = recoveryFixture(t);
+  const nested = (text, isError = true) => '{"result":{"isError":' + isError +
+    ',"content":[{"type":"text","text":' + JSON.stringify(text).slice(0, -1);
+  for (const [start, body, denied, status = 200] of [
+    [398, '{"text":"Frame at 403 seconds."', false],
+    [398, '{"text":"Frame at 403 sec', false],
+    [398, '{"text":"Audio [403.000s, ', false],
+    [398, nested('{"window_seconds":[398,403],"next_cur', false), false],
+    [398, '{"result":{"structuredContent":{"window_seconds":[398,403]},"content":[{"type":"image","data":"AAAA', false],
+    [398, '{"height":403', false],
+    [398, '{"policy_denied":false', false],
+    [398, '{"policy_denied":true', true],
+    [398, nested('{"message":"Upload failed\\nforbidden'), true],
+    [398, nested('{"message":"Upload failed\\n403'), true],
+    [398, nested('{"message":"Forbid\\u0064en'), true],
+    [398, nested('{"message":"Forbid\\u0064en"}'), true],
+    [398, 'data: ' + nested('{"message":"Upload failed\\nforbidden'), true],
+    [398, nested('{"message":"Upload failed\\n403'), true, 500],
+    [446, '{"text":"Frame at 451 seconds."', false],
+    [398, '{"error":"Upload failed\\nforbidden', true],
+    [446, '{"msg":"err\\n403', true],
+    [398, 'Access denied by content policy', true],
+  ]) {
+    const fetch = t.mock.fn(async () => new Response(new ReadableStream({
+      start(controller) { controller.enqueue(Buffer.from(body)); },
+      pull(controller) { controller.error(new Error('private-reset')); },
+    }, { highWaterMark: 0 }), { status }));
+    const client = createClient({ token: token('first'), fetch });
+    view.mock.mockImplementation(async params => params.cursor ? client.view(params)
+      : [head({ next_cursor: 'private-cursor' }), text(start + 's'), image]);
+    const request = run({ path, start, end: start + 10 });
+    if (denied) {
+      await assert.rejects(request, /restricted: .*do not retry.*Page 2.*No media delivered/);
+      assert.equal(await events.before_provider_request({ payload: { model: model.id, input: [] } }, ctx), undefined);
+    } else {
+      const result = await request;
+      assert.equal(receipt(result).coverage.error_kind, 'technical');
+      assert.equal(receipt(result).coverage.failed_page, 2);
+      const payload = { model: model.id, input: [output(result)] };
+      const { input } = await events.before_provider_request({ payload }, ctx);
+      assert.equal(input[0].output.at(-1).type, 'input_image');
+    }
+    assert.equal(fetch.mock.callCount(), 1);
+    events.agent_settled();
+  }
 });
 
 test('ambiguous later errors discard all media, report the failed page and keep the alias', async t => {

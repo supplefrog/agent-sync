@@ -4,17 +4,11 @@ const { execFile } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { join } = require('node:path');
 
-const tag = 'agent-sync.video_view.v1';
+const legacy = 'agent-sync.video_view.v1';
+const tag = 'agent-sync.video_view.v2';
 const base64 = s => typeof s === 'string' && s.length <= 32768 && /^[a-zA-Z0-9+/]+={0,2}$/.test(s);
 
-// Pi custom entries survive a resume but are not sent to the model. Bind DPAPI to the
-// exact session, principal and public alias so a copied or relabelled entry won't open.
-function binding(ctx, principal, alias) {
-  if (process.platform !== 'win32') return;
-  const file = ctx.sessionManager?.getSessionFile();
-  const id = ctx.sessionManager?.getSessionId();
-  if (file && id) return createHash('sha256').update(JSON.stringify([tag, file, id, principal, alias])).digest('base64');
-}
+const digest = values => createHash('sha256').update(JSON.stringify(values)).digest('base64');
 
 // Fixed command and executable. Only the reference and binding digest cross stdin,
 // never the OAuth token, media, or a private value on the process command line.
@@ -38,48 +32,86 @@ function dpapi(seal, data, entropy) {
   });
 }
 
-function receipt(ctx, alias) {
-  const matches = ctx.sessionManager.getBranch().filter(e => e.type === 'custom' && e.customType === tag && e.data?.alias === alias);
-  return matches.length === 1 ? matches[0].data.sealed : undefined;
+function validState(state) {
+  if (!state || Object.keys(state).length !== 2) return false;
+  if (state.stage === 'uploaded') return typeof state.fileId === 'string' && /^[a-zA-Z0-9_-]+$/.test(state.fileId);
+  return state.stage === 'ready' && typeof state.ref === 'string' && state.ref.trim() && !/https?:|[?&]sig=/i.test(state.ref);
 }
 
-module.exports = function references(pi) {
+// Authenticate the append-only checkpoint chain. Pi custom entries stay outside
+// model context. A copied, relabelled or reordered checkpoint must not open.
+function receipt(ctx, principal, alias) {
+  const file = ctx.sessionManager?.getSessionFile();
+  const id = ctx.sessionManager?.getSessionId();
+  const scope = [file, id, principal, alias];
+  let stamp = digest([tag, ...scope]);
+  if (process.platform !== 'win32' || !file || !id) return { stamp };
+  const entries = ctx.sessionManager.getBranch().filter(e => e.type === 'custom' &&
+    (e.customType === tag || e.customType === legacy) && e.data?.alias === alias);
+  const old = entries[0]?.customType === legacy;
+  if (entries.length > (old ? 1 : 2)) return;
+  const seen = new Set();
+  let sealed, entropy;
+  for (const entry of entries) {
+    sealed = entry.data.sealed;
+    if (entry.customType !== entries[0].customType || !base64(sealed) || seen.has(sealed)) return;
+    seen.add(sealed);
+    entropy = old ? digest([legacy, ...scope]) : stamp;
+    stamp = digest([entropy, sealed]);
+  }
+  return { stamp, sealed, entropy, old, persistent: true };
+}
+
+module.exports = function references(pi, protect = dpapi) {
   const cache = new Map();
   return {
-    async remember(ctx, principal, alias, ref) {
-      const scope = binding(ctx, principal, alias);
-      let sealed;
-      if (scope) {
+    async remember(ctx, principal, alias, state) {
+      if (!validState(state)) throw new Error('Invalid video reference.');
+      const current = receipt(ctx, principal, alias);
+      const cached = cache.get(alias);
+      if (!current || (cached ? current.stamp !== cached.stamp : current.sealed)) throw new Error('Video branch changed.');
+      let saved = false, stamp = current.stamp;
+      if (current.persistent) {
+        let sealed;
         try {
-          const value = await dpapi(true, Buffer.from(ref).toString('base64'), scope);
-          if (scope === binding(ctx, principal, alias)) {
-            pi.appendEntry(tag, { alias, sealed: value });
-            sealed = value;
-          }
-        } catch {
-          // Never downgrade to plaintext persistence. The live session can still use the upload.
+          sealed = await protect(true, Buffer.from(JSON.stringify(state)).toString('base64'), stamp);
+        } catch { /* The live session can still use the upload. */ }
+        if (receipt(ctx, principal, alias)?.stamp !== stamp) throw new Error('Video session or branch changed.');
+        if (base64(sealed)) {
+          try {
+            pi.appendEntry(tag, { alias, sealed });
+            stamp = digest([stamp, sealed]);
+            saved = true;
+          } catch { /* Never downgrade to plaintext persistence. */ }
         }
-        if (scope !== binding(ctx, principal, alias)) throw new Error('Video session changed.');
       }
-      cache.set(alias, { ref, principal, scope, sealed });
-      return !!sealed;
+      cache.set(alias, { state, stamp, saved });
+      return saved;
     },
     async lookup(ctx, principal, alias) {
-      const scope = binding(ctx, principal, alias);
+      const current = receipt(ctx, principal, alias);
+      if (!current) return;
       const cached = cache.get(alias);
-      if (cached && (cached.scope !== scope || cached.principal !== principal)) return;
-      if (cached && !cached.sealed) return cached;
-      if (!scope) return;
-      const sealed = receipt(ctx, alias);
-      if (!base64(sealed)) return;
-      if (cached) return cached.sealed === sealed ? cached : undefined;
+      if (cached) return cached.stamp === current.stamp ? cached : undefined;
+      const { sealed, old, entropy, stamp } = current;
+      if (!sealed) return;
+      let value;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          value = await protect(false, sealed, entropy);
+          break;
+        } catch { /* A transient PowerShell or DPAPI failure can clear on a second attempt. */ }
+      }
+      if (receipt(ctx, principal, alias)?.stamp !== stamp) return;
+      if (!value) return { unreadable: true };
       try {
-        const ref = Buffer.from(await dpapi(false, sealed, scope), 'base64').toString('utf8');
-        if (!ref || scope !== binding(ctx, principal, alias) || sealed !== receipt(ctx, alias)) return;
-        const entry = { ref, principal, scope, sealed };
+        const raw = Buffer.from(value, 'base64').toString('utf8');
+        const state = old ? { stage: 'ready', ref: raw } : JSON.parse(raw);
+        if (!validState(state)) return { unreadable: true };
+        const entry = { state, stamp, saved: true };
         cache.set(alias, entry);
         return entry;
-      } catch { return; }
+      } catch { return { unreadable: true }; }
     },
   };
 };

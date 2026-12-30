@@ -6,7 +6,7 @@ const parameters = {
   type: 'object', additionalProperties: false,
   properties: {
     path: { type: 'string', minLength: 1, description: 'Local MP4 or WebM. Uploads the whole file to OpenAI after approval.' },
-    source_ref: { type: 'string', minLength: 1, description: 'Reuse the alias from an earlier result or window error in this session instead of path.' },
+    source_ref: { type: 'string', minLength: 1, description: 'Reuse the alias from a result or error in this session. Resumes unfinished uploads without sending the file again.' },
     start: { type: 'number', minimum: 0, description: 'Inclusive seconds.' },
     end: { type: 'number', exclusiveMinimum: 0, description: 'Exclusive seconds.' },
     fps: { anyOf: [{ type: 'number', exclusiveMinimum: 0, maximum: 60 }, { type: 'string', enum: ['source'] }],
@@ -65,7 +65,7 @@ module.exports = function video(pi) {
   pi.registerTool({
     name, label: 'Native video', parameters, exposure: 'deferred', executionMode: 'sequential',
     annotations: { readOnlyHint: true, openWorldHint: true },
-    description: 'Native video understanding with timestamped frames and actual audio via OpenAI Codex. Uploads the whole MP4/WebM, never use for offline-only work. Call directly, not in codemode. Supply path once, then source_ref, including after a failed window. Never reupload to recover a read error. Choose windows and fps. Bounded reads batch whole pages (16 MiB, estimated context, 60s between-page checks). Follow next_cursor with identical parameters; report partial coverage and pending audio. Stop on denial.',
+    description: 'Native video understanding with timestamped frames and actual audio via OpenAI Codex. Uploads the whole MP4/WebM, never use for offline-only work. Call directly, not in codemode. Supply path once, then source_ref, including after a failed window. Expired uploads require fresh approval. Choose windows and fps. Bounded reads batch whole pages (16 MiB, estimated context, 60s between-page checks). Follow next_cursor with identical parameters; report partial coverage and pending audio. Stop on denial.',
     async execute(toolCallId, args, signal, _update, ctx) {
       if (!supported(pi, ctx)) throw new Error('Native video requires the ChatGPT Codex Astra route with images enabled.');
       const { path, source_ref, start, end, fps, resolution, cursor, auto_page, modalities = ['frames', 'audio'] } = args;
@@ -89,19 +89,14 @@ module.exports = function video(pi) {
       const auth = file ? await identity(pi, ctx) : signedIn;
       if (auth.principal !== signedIn.principal) throw new Error('Codex account changed during approval.');
       if (!sameSession()) throw new Error('Video session changed.');
-      const { createClient, diagnostic, check } = require('./hosted.js');
+      const { createClient, diagnostic, errorKind, check } = require('./hosted.js');
       const alias = source_ref ?? require('node:crypto').randomUUID();
-      let ref, saved;
-      if (file) {
-        ref = await createClient({ token: auth.token, signal }).upload(file.path, file.stat);
-        if (!sameSession()) throw new Error('Video session changed during upload.');
-        // Save *before* the first window: a failed read must not strand an approved upload.
-        saved = await refs.remember(ctx, auth.principal, alias, ref);
-      } else {
+      let state, saved;
+      if (!file) {
         const existing = await refs.lookup(ctx, auth.principal, alias);
         if (!existing) throw new Error('Unknown video reference. Resume the original Pi session, branch and Codex login. No upload attempted.');
-        ref = existing.ref;
-        saved = !!existing.sealed;
+        if (existing.unreadable) throw new Error('Unreadable video reference. Check the original Windows user, Pi session and Codex login. No upload attempted.');
+        ({ state, saved } = existing);
       }
       if (!sameSession()) throw new Error('Video session changed.');
       owner = auth.principal;
@@ -111,11 +106,31 @@ module.exports = function video(pi) {
         const current = await identity(pi, ctx).catch(() => undefined);
         check(current && current.principal === auth.principal && current.principal === owner,
           'Video account, model or access changed. Stop; do not retry.');
-        const entry = await refs.lookup(ctx, current.principal, alias);
+        const entry = state && await refs.lookup(ctx, current.principal, alias);
         checkCancellation(signal);
-        check(sameSession() && entry?.ref === ref && supported(pi, ctx), 'Video session, branch or model changed. Stop.');
+        check(sameSession() && (!state || entry?.state === state) && supported(pi, ctx), 'Video session, branch or model changed. Stop.');
         return current;
       };
+      const checkpoint = async next => {
+        check(sameSession(), 'Video session changed during upload.');
+        saved = await refs.remember(ctx, auth.principal, alias, next);
+        state = next;
+        await verify();
+      };
+      if (state?.stage !== 'ready') {
+        try {
+          const { token } = await verify();
+          const client = createClient({ token, signal, checkpoint, beforeMetadata: verify, beforeRetry: verify });
+          const ref = file ? await client.upload(file.path, file.stat) : await client.resume(state);
+          await checkpoint({ stage: 'ready', ref });
+        } catch (error) {
+          checkCancellation(signal);
+          if (!state) throw error;
+          const reason = diagnostic(error);
+          throw new Error(`${errorKind(error)}: ${reason} ${uploadAdvice(alias, saved, reason)}`);
+        }
+      }
+      const { ref } = state;
       let page = 0;
       const read = async params => {
         if (fps !== 'source' || params.modalities.length) page++;
@@ -127,11 +142,11 @@ module.exports = function video(pi) {
       let result;
       try {
         const budget = allowance(ctx.getContextUsage?.(), pages.slice(prior), pages.slice(0, prior));
-        result = await readWindow(read, alias, request, budget);
+        result = await readWindow(read, alias, request, budget, saved);
         await verify();
       } catch (error) {
         checkCancellation(signal);
-        throw windowError(alias, saved, start, end, cursor, diagnostic(error), page);
+        throw windowError(alias, saved, start, end, cursor, `${errorKind(error)}: ${diagnostic(error)}`, page);
       }
       checkCancellation(signal);
       if (!sameSession()) throw new Error('Video session changed.');
@@ -149,13 +164,19 @@ function checkCancellation(signal) {
   if (signal?.aborted) throw new DOMException('Video request cancelled.', 'AbortError');
 }
 
+function uploadAdvice(alias, saved, reason) {
+  const scope = saved ? 'saved session' : 'current process only';
+  const advice = /\bSOURCE_(?:EXPIRED|NOT_FOUND)\b/.test(reason)
+    ? '' : ' Do not reupload.';
+  return `Existing upload (${scope}): ${JSON.stringify({ source_ref: alias })}.${advice}`;
+}
+
 function windowError(alias, saved, start, end, cursor, reason, page) {
   const from = Number.isFinite(start) ? start : 0;
   const to = Number.isFinite(end) ? end : 'default';
-  const scope = saved ? 'saved session' : 'current process only';
   return new Error(`${reason} Window [${from}, ${to}) seconds${cursor ? ' (continued page)' : ''}. ` +
     `${page ? `Page ${page} in this call` : 'Metadata probe'}. No media delivered. ` +
-    `Existing upload (${scope}): ${JSON.stringify({ source_ref: alias })}. Do not reupload.`);
+    uploadAdvice(alias, saved, reason));
 }
 
 async function approve(pi, ctx, file, signal) {
@@ -173,8 +194,19 @@ async function approve(pi, ctx, file, signal) {
   if (stat.size > require('./hosted.js').MAX_BYTES) {
     throw new Error('Video exceeds 512 MiB. Split it into smaller MP4 or WebM files before requesting upload.');
   }
-  if (!preapproved && await ctx.ui.confirm('Upload video to OpenAI?', `${path}\nThe entire file will be stored on your ChatGPT account, even for a short window. This session can reuse it after resume.`, { signal, timeout: 120000 }) !== true) {
-    throw new Error('Upload declined. Stop; do not retry or use another route.');
+  if (!preapproved) {
+    const timeout = 300_000;
+    const started = performance.now();
+    let approved, failed = false;
+    try {
+      approved = await ctx.ui.confirm('Upload video to OpenAI?', `${path}\nThe entire file will be stored on your ChatGPT account, even for a short window. This session can reuse it after resume.`, { signal, timeout });
+    } catch { failed = true; }
+    checkCancellation(signal);
+    if (approved !== true) {
+      if (performance.now() - started >= timeout) throw new Error('Upload confirmation timed out; nothing uploaded. Ask before prompting again.');
+      if (failed) throw new Error('Upload confirmation unavailable. Nothing uploaded.');
+      throw new Error('Upload declined. Stop; do not retry or use another route.');
+    }
   }
   return { path, stat };
 }

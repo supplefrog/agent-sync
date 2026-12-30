@@ -1,7 +1,7 @@
 'use strict';
 
 const { frameLabel, audioLabel, inspectPage, makeResult } = require('./media.js');
-const { check, diagnostic, pageOutage, MAX_PAGE_BYTES } = require('./hosted.js');
+const { check, diagnostic, errorKind, MAX_PAGE_BYTES } = require('./hosted.js');
 
 // Pi sees only a receipt until the request hook runs. Reserve room for the answer and
 // other tools, including video calls in this turn that Pi hasn't accounted for yet.
@@ -129,7 +129,8 @@ function coverage(header, media, request, pages, stop, unknown, failure) {
   if (failure) {
     result.partial = true;
     result.failed_page = pages + 1;
-    result.diagnostic = failure;
+    result.error_kind = failure.kind;
+    result.diagnostic = failure.message;
     result.requested_window_seconds = [start, end];
     result.unread = 'Failed and following pages unread; time bounds unknown. Do not retry automatically.';
   }
@@ -180,7 +181,7 @@ function coverage(header, media, request, pages, stop, unknown, failure) {
   return result;
 }
 
-async function readWindow(read, alias, request, budget) {
+async function readWindow(read, alias, request, budget, saved) {
   const { start, end, resolution, modalities, auto_page } = request;
   let { cursor, fps } = request;
   const header = { frame_count: 0 }, unknown = new Set();
@@ -191,6 +192,7 @@ async function readWindow(read, alias, request, budget) {
       'Native metadata must supply source_fps in (0, 60]. No rate guessed or capped.');
     header.source_fps = fps;
   }
+  if (saved === false) header.reference_saved = false;
   const seen = new Set([cursor]);
   const media = [];
   const deadline = performance.now() + 60_000;
@@ -200,9 +202,9 @@ async function readWindow(read, alias, request, budget) {
     try {
       blocks = await read({ start, end, resolution, fps, modalities, cursor });
     } catch (error) {
-      if (!pages || !pageOutage(error) || !media.some(block => block.type !== 'text') || media.some(block => block.type === 'text' &&
-        !frameLabel.test(block.text) && !audioLabel.test(block.text))) throw error;
-      failure = diagnostic(error);
+      const kind = errorKind(error);
+      if (!pages || (kind !== 'technical' && kind !== 'opaque')) throw error;
+      failure = { kind, message: diagnostic(error) };
       stop = 'page_error';
       break;
     }
