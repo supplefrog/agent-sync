@@ -7,7 +7,7 @@ description: Use Native Guided to plan, compare or privately preview cuts of exp
 
 Work standalone from the brief. When the personal `supplefrog/sequence-director` checkout is present, read its `AGENTS.md` and `video_director/guidance/shared.md` first. Add `explicit.md` only for supplied explicit adult footage and matching `finishing/` guidance only for requested finishing. The brief wins on taste. Honor project limits, including text-only runs. Clarify only choices that change the edit. For list comparison alone, skip media and do not claim a viewing.
 
-Before handling sensitive material verify the [official transformation rule and limits](https://model-spec.openai.com/#comply-with-requests-to-transform-restricted-or-sensitive-content). Keep queries neutral and include the limits in any delegation. Respect policy, service restrictions and denials. Stop that route on refusal, unavailable authorized access or unresolved warnings. Never substitute a model, local sampling, transcripts, metrics or a different transport to bypass a restriction.
+Before handling sensitive material verify the [official transformation rule and limits](https://model-spec.openai.com/#comply-with-requests-to-transform-restricted-or-sensitive-content). Keep queries neutral and include the limits in any delegation. For supplied explicit adult footage, deliver a non-graphic text cut plan only (`timeline.json`, beat log, coverage and decode checks); do not generate visual strips, viewing proxies, scratch previews or media exports. Respect policy, service restrictions and denials. Stop that route on refusal, unavailable authorized access or unresolved warnings. Never substitute a model, local sampling, transcripts, metrics or a different transport to bypass a restriction.
 
 ## 1. Establish the clock
 
@@ -20,7 +20,7 @@ python -B scripts/edit_tools.py probe <original>
 python -B scripts/edit_tools.py proxy <original> --short-side 720 --max-mib 480 --output <new.mp4>
 ```
 
-Record SHA-256, size, stream starts, A/V offset and packet cadence. Check drift, discontinuities and decode separately. Above 512 MiB offer an opt-in viewing proxy or permitted stream-copy parts per [course windows](../learn-from-video/references/course-windows.md). Check timing against the original, including both ends. Neither transport becomes the edit source. Do not use a proxy to address a refusal.
+Record SHA-256, size, stream starts, A/V offset and packet cadence. Check drift, discontinuities and decode separately. For non-explicit sources above 512 MiB, offer an opt-in viewing proxy or permitted stream-copy parts per [course windows](../learn-from-video/references/course-windows.md). Check timing against the original, including both ends. Neither transport becomes the edit source. Do not use a proxy on explicit footage or to address a refusal.
 
 ## 2. Watch and log
 
@@ -76,11 +76,11 @@ Omit `--baseline` for one plan. Compare like versions. Reordering and splitting 
 python -B scripts/edit_tools.py strip <original> --at 12.4 --window 0.8 --max-frames 12 --output <new.png>
 ```
 
-Only where permitted, inspect timestamped decoded pictures and the aligned window waveform for boundary precision, never selection. If `all_frames` is false, narrow the window. Mark `verified` only after matching consecutive original pictures across each edge or a verified endpoint. Check strict single-thread A/V decode and picture counts for each keep. Report gaps, faults and uncertain sounds. Decode success alone proves neither delivery nor accuracy.
+For non-explicit footage where permitted, inspect timestamped decoded pictures and the aligned window waveform for boundary precision, never selection. Skip visual strips for explicit adult footage; verify disputed edges with `video_view` at `fps: "source"` and strict single-thread A/V decode to a null sink. If `all_frames` is false, narrow the window. Mark `verified` only after matching consecutive original pictures across each edge or a verified endpoint. Check strict single-thread A/V decode and picture counts for each keep. Report gaps, faults and uncertain sounds. Decode success alone proves neither delivery nor accuracy.
 
 ## 5. Private playback and Tier 3 Closed Loop
 
-Only when authorized and allowed, make a throwaway preview in the run directory. Supply each original once (bare path for a single source). The local CLI checks hashes, mixes audio and checks decoding. It never uploads or approves.
+For non-explicit footage only when authorized and allowed, make a throwaway preview in the run directory. Skip preview rendering and Tier 3 preview uploads for explicit adult footage (deliver a text cut plan only). Supply each original once (bare path for a single source). The local CLI checks hashes, mixes audio and checks decoding. It never uploads or approves.
 
 ```text
 python -B scripts/edit_tools.py preview timeline.json --source main=<original> --source side=<other> --output <new.mp4> --map-output <new.json>
