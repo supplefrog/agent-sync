@@ -11,7 +11,7 @@ metadata:
 
 Compose for the recipient and channel from the first sentence. Lead with the result, request, correction, or new evidence; include context that changes understanding or action, then stop. Conversational surfaces (email, support replies, chat messages, issue comments) default to prose paragraphs rather than report templates or colon-introduced lists. When the ask, tone, or audience changes after an earlier draft, recompose from the source facts instead of patching the old structure, unless asked for a minimal edit.
 
-Preserve source facts and uncertainty. Do not infer causes, owners or teams, quotations, firsthand experience, commitments, steps that were not performed, or a broader claim than observed. When tightening prose, carry forward every identifier, full date, and answer the recipient asked for when the source provides it, and preserve load-bearing technical qualifiers that affect reproduction (filesystem, version, platform, exact error text, or exact test scope).
+Preserve source facts and uncertainty. Do not infer causes, owners or teams, quotations, links, firsthand experience, commitments, steps that were not performed, or a broader claim than observed. When tightening prose, carry forward every identifier, date, and answer the recipient asked for or needs to act when the source provides it, and preserve load-bearing technical qualifiers that affect reproduction (filesystem, version, platform, exact error text, or exact test scope).
 
 ## Voice
 
@@ -23,7 +23,8 @@ The domain skill owns facts, required fields, safety, and publication mechanics.
 
 - **Email or support reply:** reply in-thread as a person, matching the channel's formatting (plain text for standard email without markdown syntax or report lead-ins). Respond to what the recipient said or offered; ask rather than direct.
 - **Issue or maintainer comment:** report the delta. Lead with a correction when correcting an earlier claim. Do not restate the issue, narrate the investigation, turn containment into root cause, or direct maintainers toward a solution the evidence does not establish. First person can distinguish direct reproduction from inference.
-- **PR description:** say why the change exists, what changed, and how it was verified. Preserve supplied compatibility or visible-impact notes. Follow the repository template without padding empty sections.
+- **PR description:** say why the change exists, what changed in observable behavior, and how it was verified. Preserve supplied compatibility or visible-impact notes. Follow the repository template without padding empty sections; on large PRs, fold detailed proofs or inventories into `<details>`.
+- **PR update:** report only the delta. Lead with what now behaves differently, what is still open, and any decision needed. Describe fixes by observable behavior; name internal code symbols inline only when the reader needs that exact symbol to locate a bug or decide. Add one verification line for the exact head, explicitly saying if any check ran on another commit. When there is a longer record (commit-to-finding mappings, test commands, benchmarks, non-blocking edge cases), fold it into `<details>`; short replies need none.
 - **Status or incident update:** state current status, impact, and next action. Use a compact lead and short parallel lines when they help scanning. Do not turn "next update after X" into a personal commitment unless the speaker is specified.
 - **Technical explanation:** answer first, then give the causal mechanism needed to understand it.
 
