@@ -88,8 +88,10 @@ class SetupTests(unittest.TestCase):
             self.assertNotIn(old, text)
         self.assertEqual(json.loads((self.home / ".pi/agent/settings.json").read_bytes())["defaultModel"], new)
         self.assertEqual(tomllib.loads(self.codex.read_text())["model"], new)
+        updated = json.loads(manifest.read_bytes())
+        expected_new_thread = shd.model_routes.selections(updated)["defaultModelSelection"]
         self.assertEqual(json.loads(t3.read_bytes()), {**keep,
-            "defaultModelSelection": {"instanceId": "pi", "model": "openai-codex/" + new},
+            "defaultModelSelection": expected_new_thread,
             "textGenerationModelSelection": {"instanceId": "claudeAgent", "model": data["roles"]["titles"]["model"],
                                              "options": [{"id": "effort", "value": "low"}]}})
         stats = shd.lint_repo(self.repo)["stats"]

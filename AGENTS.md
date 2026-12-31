@@ -20,8 +20,8 @@
 
 ## Model Routing & Verification
 - **Top-level only:** After the user's task, if an already needed `orchestrator_capabilities` result includes IDs absent from `Known:` (ignore provider prefixes), follow `evals/roles.md` in agent-sync. Never pass it to delegates.
-- **Lead / lead_dense:** Own intent, coordination, gates and user communication. Delegate implementation, design and performance work. Use lead_dense for complex coordination.
-- **Builder:** Default for engineering, debugging, UI, 2D/3D craft, Blender, shaders, audio and foley. Pair with lead for intent or native WAV listening if needed. Reserve builder_codex for Codex-only runtimes (`cua_repl`, `codex-workspace`, `leanrea`) or hard-edit fallback.
+- **Lead / lead_dense:** Own intent, coordination, gates and user communication. Handle bounded edits directly or delegate implementation and design to builder, and performance to partner. Use lead_dense for complex coordination.
+- **Builder:** Default for engineering, debugging, UI, 2D/3D craft, Blender, shaders, audio and foley. Reserve builder_codex for Codex-only runtimes (`cua_repl`, `codex-workspace`, `leanrea`) or hard-edit fallback.
 - **Partner:** Leads performance work, profiling and bottleneck removal. Consult on design and bloat cuts. **Critic:** Independent signoff, blind comparisons and high-stakes QA.
 - **Handoffs:** Resolve Live models via `orchestrator_capabilities`. Brief outcome, I/O, smallest decisive proof and source of each constraint. Preserve explicit methods and verified quality floors, not inherited recipes. On takeover, or when resume/compaction leaves a needed fact missing, read relevant tool/activity history (higher char limit); rerun read-only checks if truncated, or mark missing history unknown (never blindly repeat state-changing ops).
 - **Stage-as-Base:** With `kit_manifest.json`, never patch downstream solver, physics or rig loops. On the first physics, overlap, fold or cloth failure send only failing metrics and locks to the builder in the safe kit repo. Downstream consumes pinned kit SHAs as thin glue.
