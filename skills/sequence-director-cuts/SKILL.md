@@ -5,72 +5,69 @@ description: Use Native Guided to plan, compare or privately preview cuts of exp
 
 # Sequence Director Cuts
 
-Work standalone from the brief. When the personal `supplefrog/sequence-director` checkout is present, read its `AGENTS.md`, and unless the user explicitly requests an unguided or custom-steered run, read `video_director/guidance/shared.md` first (adding `explicit.md` only for supplied explicit adult footage and matching `finishing/` guidance only for requested finishing). The brief wins on taste. Honor project limits, including text-only runs. Clarify only choices that change the edit. For list comparison alone, skip media and do not claim a viewing.
+Work standalone from the brief. If `supplefrog/sequence-director` exists, read `AGENTS.md` and (unless unguided/custom-steered) `video_director/guidance/shared.md` (add `explicit.md` only for supplied explicit adult footage; matching `finishing/` if requested). Brief wins on taste. Honor project limits (including text-only runs). Clarify only edit-changing choices. For list comparison alone, skip media and never claim viewing.
 
-Before handling sensitive material verify the [official transformation rule and limits](https://model-spec.openai.com/#comply-with-requests-to-transform-restricted-or-sensitive-content). Keep queries neutral and include the limits in any delegation. For supplied explicit adult footage, deliver a non-graphic text cut plan only (`timeline.json`, beat log, coverage and decode checks); do not generate visual strips, viewing proxies, scratch previews or media exports. Respect policy, service restrictions and denials. Stop that route on refusal, unavailable authorized access or unresolved warnings. Never substitute a model, local sampling, transcripts, metrics or a different transport to bypass a restriction.
+Before sensitive material, verify the [official transformation rule and limits](https://model-spec.openai.com/#comply-with-requests-to-transform-restricted-or-sensitive-content); keep queries neutral and pass limits to delegates. For supplied explicit adult footage, deliver a non-graphic text cut plan only (`timeline.json`, beat log, coverage, decode checks): no strips, proxies, previews or exports. Stop on refusal, unavailable access, restriction or unresolved warnings; never substitute models, local sampling, transcripts, metrics or another transport.
 
 ## 1. Establish the clock
 
-Use only explicitly supplied originals, read-only. Start a fresh private run directory (project `runs/` when present) outside all source parents and protected roots. Check project paths with its safety helper. Use absolute, new, unlinked local outputs. Honor `VIDEO_PIPELINE_PROTECTED_ROOTS` (OS path separator) and optional `--protected-roots <file>` (one root per line, only whole lines starting with # are comments). Keep media, notes and maps private.
+Originals are read-only. Create a fresh private run dir (`runs/` if present) outside source parents and protected roots; guard outputs via the safety helper. Write only absolute, new, unlinked local outputs. Honor `VIDEO_PIPELINE_PROTECTED_ROOTS` (OS separator) and `--protected-roots <file>` (1 root/line; `#` whole-line comments). Keep media, notes and maps private.
 
-From this skill directory, use Python 3.11+ and recent FFmpeg/ffprobe with libx264, AAC and drawtext:
+From this skill dir (Python 3.11+, FFmpeg/ffprobe with libx264, AAC, drawtext):
 
 ```text
 python -B scripts/edit_tools.py probe <original>
 python -B scripts/edit_tools.py proxy <original> --short-side 720 --max-mib 480 --output <new.mp4>
 ```
 
-Record SHA-256, size, stream starts, A/V offset and packet cadence. Check drift, discontinuities and decode separately. For non-explicit sources above 512 MiB, offer an opt-in viewing proxy or permitted stream-copy parts per [course windows](../learn-from-video/references/course-windows.md). Check timing against the original, including both ends. Neither transport becomes the edit source. Do not use a proxy on explicit footage or to address a refusal.
+Record SHA-256, size, stream starts, A/V offset, cadence, drift, discontinuities and decode separately. For non-explicit sources >512 MiB, offer a proxy or stream-copy parts per [course windows](../learn-from-video/references/course-windows.md); check both ends vs original. Never edit from them, or use them on explicit footage or after refusal.
 
 ## 2. Watch and log
 
-Discover Pi `video_view` with `tool_search`, call directly using the authorized OpenAI ChatGPT sign-in and high reasoning. Get explicit interactive consent **per whole file** (including each part, proxy or new render) unless Pi's user-level `video.autoApproveUploads` or CLI preapproval is enabled. Even short windows upload the whole file (or reuse a DPAPI-cached upload for the same account and file SHA-256 when enabled). Use the approved `source_ref` in its session, including after read errors. Never reupload to recover a failed read. Expired or missing uploads fall back once when auto-approved or otherwise need fresh approval.
+Discover Pi `video_view` via `tool_search`; call directly with OpenAI ChatGPT sign-in and high reasoning. Get interactive consent **per whole file** (source, part, proxy, render) unless `video.autoApproveUploads` or CLI preapproval is set (short reads still upload the whole file or reuse a DPAPI cache for same account + SHA-256). Reuse `source_ref` in-session even after read errors; never reupload on failed reads. Expired uploads fall back once if auto-approved, else need consent.
 
-Near localized damage survey inside the project's `diagnose_decode.py` `safe_windows` (~10s each). Never read or cut into `unresolved` slots, end on a fault edge, narrow margins during survey, or narrow a post-fault start edge. Only if a shortlisted clip's active speech or beat runs past a trailing `safe_windows` end edge, rerun `--window` with `--seconds 0.25 --margin 1`, watch only that trailing extension short of `unresolved`, and verify the extended keep with `--cut`. Check `coverage.error_kind`: `technical` permits another safe window; `opaque` stops and asks the user; `restricted` or `integrity` stops immediately.
+Near damage, survey only `diagnose_decode.py` `safe_windows` (~10s). Never read/cut into `unresolved`, end on a fault edge, narrow survey margins, or narrow a post-fault start edge (risks hosted `opaque`). Only if a shortlisted clip's speech/beat crosses a trailing `safe_windows` end edge: rerun `--window --seconds 0.25 --margin 1` (OUT only). If still unfinished before `unresolved`, save a draft timeline, then probe one closer trailing OUT from the same clean IN inside the refined candidate (>=0.05s before `unresolved`), passing `--cut IN OUT --require-audio` first, then watch that extension at `fps: "source"` (stop on `opaque`/dropped audio). `coverage.error_kind`: `technical` permits another safe window; `opaque` stops and asks user; `restricted`/`integrity` stops immediately.
 
-Survey the scope for candidates and credible alternatives. Request picture and actual sound together with `start`, `end` in seconds and numeric `fps` suited to the pace. Follow `next_cursor` as `cursor` with identical settings and reference. Check returned picture times, audio intervals, gaps and page errors even without a cursor. Pending audio is not silence. Count only delivered passages.
+Survey scope with picture+sound (`start`, `end` seconds; numeric `fps`). Low rates only locate activity; shorten windows before thinning motion. Follow `next_cursor` as `cursor` with identical settings/ref. Check picture times, audio intervals, gaps and errors even without cursor; pending audio != silence. Count only delivered passages.
 
-**Mandatory (discover before ranking):** save a timestamped beat log in the run directory as each passage arrives, before media leaves the 48 MiB replay buffer. Write each entry as a first-time viewer who has not seen what follows: original time, what happens, verbatim notable spoken lines and vocal delivery, distinct beat role or texture when evident (such as anticipation/setup, main change/contrast, hands-on/playful/pattern-breaking shift, escalation, payoff), what it makes the viewer expect or want (or how it breaks expectation), quiet/human moments, alternatives, coverage by modality and uncertainties (flagging any active speech or beat cut by a window or `safe_windows` margin edge). Save the next unread position, not service references. Do not rank or eliminate candidates during the survey; preserve modest moments whose value depends on a later beat. Keep notes non-graphic where project limits require it. Revisit retired evidence before comparisons.
+**Discover before ranking:** log each passage in the run dir before media leaves the 48 MiB replay buffer. Give each complete thought or action phase its own entry (never bundle clean beats with weak/damaged neighbors). Log as a first-time viewer on two tracks: (a) **Visual/physical:** action, scale vs peak, active tactile/hands-on or pattern-breaking motion, framing and internal dead stretches (setup, resets, holds, tails); (b) **Audio/verbal:** verbatim notable lines (non-graphic summary if required), delivery, reactions and distinct sounds. Note pull, fps, coverage, uncertainties and **seam flags** where motion/speech crosses a window or `safe_windows` edge (stitch adjacent entries). Sound-only entries are unfinished: reread picture. Save next unread position, not service refs. No survey eliminations.
 
-Follow a cue across both edges at `fps: "source"` (reported rate up to 60 fps). Increase `resolution` for small details, not missed motion. Check what survives inside the keep alone, especially sound near an edge. Before fixing an out-point near retained speech, listen with sound at least 4s past the proposed cut (where footage allows, checking into clean `--cut`-verified footage past a `safe_windows` margin if needed) until the thought and any reaction finish. A pause, picture change or stopped read does not establish completion; log the last words kept and the first words or sound dropped, or flag an unverified ending. For a consequential join read the outgoing tail then incoming head in order with audio. Compare same-role contenders against the same neighbor and ending. Separate reads are not playback of an edit.
+Before shortlisting, reread sparse (<4 fps), sound-led, near-peak, tactile/motion and seam spans at >=4 fps (or `fps: "source"` on short spans), each action whole in one window even if quiet; sparse samples never prove absence. Trace cues across both edges at `fps: "source"` (<=60 fps); raise `resolution` for fine detail, not missed motion. Check what survives inside the keep alone, especially edge sound.
+
+**Speech gate:** for retained speech, listen >=4s past audio OUT (until speech stops or damage blocks it, using the trailing `--cut` probe if needed). Log last kept words, pause and first dropped words/sound (neutral gist if required). If the same speaker resumes after a breath/handling pause with connected elaboration, qualification or reply, treat it as **one thought**: keep to closure or exit before it starts. Separate remarks ONLY if the follow-up finished AND you log audible closure plus a new independent intent. Never retreat to an earlier pause because continuation is damaged. If damage truncates a thought, never call it complete: pick a clean alternative, exit before the broken setup, or keep a self-contained clause ONLY while logging `truncated by source damage` under unresolved issues. Audition complete payoffs apart from adjacent damaged follow-ups.
 
 ## 3. Write and check
 
-**Live arc audition (open briefs):** read the complete beat log chronologically after the survey. Name the main change the footage is about and each distinct kind of moment or texture it earns across the whole source (no fixed clip count or quotas). Shortlist strong contenders for each kind (including early passages whose media retired) and reread them together in short live `video_view` windows inside the 48 MiB buffer. Then compose before eliminating: (1) **Choose what goes first** by rereading at least two different openings live against a next beat; this decides position only, not which moments stay. (2) **Place the rest** by trying the losing opening and every other shortlisted strong moment where it works best, dropping a contender only when a kept clip already does its same job or it weakens the cut around it. (3) **Build join by join** with live tail/head reads (the 48 MiB buffer limits one comparison, not edit length). (4) **Challenge the result** by rereading the best moment from each unused kind and each long unused stretch and trying it in place; ensure the main change is seen happening; then test removing each clip and drop any that isn't missed. Log why the winning arc prevailed, which strong contenders were combined vs redundant, and why any unused kind or long stretch supplied no clip. Preserve requested development. Keep `timeline.json` independent of viewing sessions and local execution. It contains no paths or credentials. Use UTF-8, playback order and half-open [in,out) intervals.
+**Signal-first sculpting & live audition (open briefs):** signal admits, the arc only orders, and every second earns its place. Read the full log chronologically, stitching seams and splitting adjacent beats into **atomic units**.
 
-Legacy v1, single verified zero-based CFR source, integer frame slots, no overlap:
+1. **Admit independently:** before picking a story, shortlist every strong unit on its own pull (distinct near-peak displays, compound peak+active-play beats, visible changes, standalone verbal/sound payoffs, reactions). Jobs are lenses, never 1-per-category ceilings. Reread retired early contenders live in short batches inside the 48 MiB buffer.
+2. **Squeeze inside clips:** audit each shortlisted clip internally (especially multi-beat/long clips). Log active cores (new, building, landing) vs valleys (slow pre-roll, setup, resets, stalled holds, tails). Trim ends tightly and compare intact vs splitting across multi-second valleys; one strong moment never protects surrounding dead air. Keep a lull only if removing it costs anticipation, continuity, rhythm or force (log why); never cut through a thought or live motion.
+3. **Order & place:** reread >=2 openings live against a next beat (position only). Place the losing opening and every shortlisted unit join by join via live tail-then-head audio reads (48 MiB bounds one comparison, not edit length). Show the main change happening; move a poor fit or revise the arc before rejecting it.
+4. **True-duplicate cuts & challenge:** reread any pair before dropping. Drop ONLY if it adds no fresh scale, action, play, angle, words, sound or reaction beyond a **named kept clip**, or harms momentum. Shared kind != duplicate. Reread the best omitted visual/tactile peak, standalone verbal payoff and long unused stretch in place; then test whole-clip deletion. Log each shortlisted unit's placement or named duplicate, trims/splits and unused-stretch reasons.
+
+Check every join (including splits) live tail-then-head with retained sound; separate reads != playback. Preserve requested development. Keep `timeline.json` session-independent (no paths/credentials), UTF-8, playback order, half-open `[in,out)`.
+
+Legacy v1 (zero-based CFR, integer slots, no overlap):
 
 ```json
 {"source_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","clock":"zero-based-cfr","fps":"30000/1001","frames":120,"keep":[[90,120],[0,30]]}
 ```
 
-Timeline v2 (synthetic digests, replace with originals):
+Timeline v2 (synthetic digests; replace with originals):
 
 ```json
-{
-  "version": 2,
-  "sources": {
-    "main": {"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","clock":"zero-based-cfr","fps":"25/1","frames":500},
-    "side": {"sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","clock":"source-seconds","duration":18.2}
-  },
-  "clips": [
-    {"source_id":"main","video":[150,175],"reuse":true,"beat":"Tease"},
-    {"source_id":"main","video":[0,75],"audio":[0,80],"fade_ms":15},
-    {"source_id":"side","video":[2.4,4.1],"audio":null},
-    {"source_id":"main","video":[125,200],"audio":[120,200],"reason":"Hear the reply before the return"}
-  ]
-}
+{"version":2,"sources":{"main":{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","clock":"zero-based-cfr","fps":"25/1","frames":500},"side":{"sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","clock":"source-seconds","duration":18.2}},"clips":[{"source_id":"main","video":[150,175],"reuse":true,"beat":"Tease"},{"source_id":"main","video":[0,75],"audio":[0,80],"fade_ms":15},{"source_id":"side","video":[2.4,4.1],"audio":null},{"source_id":"main","video":[125,200],"audio":[120,200],"reason":"Hear reply before return"}]}
 ```
 
-- Use frames only with verified zero origin, rational fps and full constant presentation grid. Count original slots, never renumber after a missing picture. For variable or offset clocks use original playback seconds from file start. Resolve discontinuities before rendering.
-- Mark an intentional repeat with `reuse:true`. Audio follows video unless muted (`null`) or trimmed. Extend earlier for a J-cut or later for an L-cut. Different `audio_source_id` requires its own interval; `audio_offset` in seconds from output clip start defaults to zero. No audio before timeline zero. Edge fades default to 15 ms (0 to 500).
-- Optional title/notes are plan text. Clip beat/reason explain choices. Default `precision` is `estimated`. Hosted sample labels do not identify exact frames.
+- Frames require verified zero origin, rational fps and constant grid (count original slots; never renumber past missing frames); else use original seconds from start and resolve discontinuities before render.
+- Intentional repeats: `reuse:true`. Audio follows video unless `null` or trimmed (earlier=J-cut, later=L-cut). Different `audio_source_id` needs its own interval; `audio_offset` (s from clip start) defaults to 0. No audio before 0. `fade_ms`: default 15 (0-500).
+- Title/notes/beat/reason are optional text. Default `precision` is `estimated`; hosted labels never certify frames.
 
 ```text
 python -B scripts/check_cuts.py timeline.json --baseline prior.json
 ```
 
-Omit `--baseline` for one plan. Compare like versions. Reordering and splitting can change ordered clips without changing added/removed source coverage. Validation trusts declarations, not media.
+Omit `--baseline` for one plan; compare like versions. When revising, shortlist prior keeps and justify removals unless a cold run was requested. Validation trusts declarations, not media.
 
 ## 4. Resolve disputed edges
 
@@ -78,16 +75,18 @@ Omit `--baseline` for one plan. Compare like versions. Reordering and splitting 
 python -B scripts/edit_tools.py strip <original> --at 12.4 --window 0.8 --max-frames 12 --output <new.png>
 ```
 
-For non-explicit footage where permitted, inspect timestamped decoded pictures and the aligned window waveform for boundary precision, never selection. Skip visual strips for explicit adult footage; verify disputed edges with `video_view` at `fps: "source"` and strict single-thread A/V decode to a null sink. If `all_frames` is false, narrow the window. Mark `verified` only after matching consecutive original pictures across each edge or a verified endpoint. Check strict single-thread A/V decode and picture counts for each keep. Report gaps, faults and uncertain sounds. Decode success alone proves neither delivery nor accuracy.
+For permitted non-explicit footage, inspect strips + waveform for boundary precision only, never selection. Skip strips on explicit footage; verify disputed edges via `video_view` (`fps: "source"`). Narrow window if `all_frames` is false. Mark `verified` only after matching consecutive original pictures across each edge (or verified endpoint). Run strict single-thread null-sink A/V decode and picture-count checks per keep; report gaps, faults and uncertain sounds. Decode pass proves neither delivery nor accuracy.
 
-## 5. Private playback and Tier 3 Closed Loop
+## 5. Cold read, playback and Tier 3 Closed Loop
 
-For non-explicit footage only when authorized and allowed, make a throwaway preview in the run directory. Skip preview rendering and Tier 3 preview uploads for explicit adult footage (deliver a text cut plan only). Supply each original once (bare path for a single source). The local CLI checks hashes, mixes audio and checks decoding. It never uploads or approves.
+**Cold read (no render):** when available under the same consent, a fresh blind Astra context with only brief and ordered intervals watches kept source windows in order (no render/proxy/export), flags drops or repeats, and listens >=4s past each speech out-point for unfinished thoughts. Revise what the source confirms (1 round); report if unavailable.
+
+For authorized non-explicit footage only, render a scratch preview in the run dir (skip renders and Tier 3 uploads on explicit footage: text plan only). Pass each original once (bare path if single source). Local CLI checks hashes, audio mix and decode; never uploads.
 
 ```text
 python -B scripts/edit_tools.py preview timeline.json --source main=<original> --source side=<other> --output <new.mp4> --map-output <new.json>
 ```
 
-Play inline for the user when permitted. For Tier 3, get separate explicit consent for each preview upload. In a fresh blind Astra context, show the clean preview **first**, without source notes, intended story or map. Respect Pi's DPAPI session binding and interactive confirmation. One upload per round, at most two rounds. No transferable references. Ask the cold viewer to retell events and flag confusing beats, repetitions and bad joins by output time. Check actual picture and sound coverage. The source-informed editor maps findings back to originals, checks authenticity, revises and revalidates.
+Play inline when permitted. For Tier 3, get separate consent per preview upload. Fresh blind Astra sees clean preview **first** (no source notes/intent/map), honoring DPAPI binding and consent (1 upload/round, <=2 rounds, no transferable refs). Ask for a retelling and confusing beats, repeats or bad joins by output time; check A/V coverage. Map findings to originals, verify, revise and revalidate.
 
-Return one ordered proposal unless variants were requested. Lead with source intervals and why the sequence works. Distinguish proposed, rendered and actually reviewed spans. Include coverage and unresolved issues. Only the user approves.
+Return one ordered proposal unless variants were asked. Lead with source intervals and why the cut works; distinguish proposed, rendered and reviewed spans; include coverage and unresolved issues (including fault-truncated speech). Only the user approves.
