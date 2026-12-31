@@ -5,7 +5,7 @@ description: Use Native Guided to plan, compare or privately preview cuts of exp
 
 # Sequence Director Cuts
 
-Work standalone from the brief. If `supplefrog/sequence-director` exists, read `AGENTS.md` and (unless unguided/custom-steered) `video_director/guidance/shared.md` (add `explicit.md` only for supplied explicit adult footage; matching `finishing/` if requested). Brief wins on taste. Honor project limits (including text-only runs). Clarify only edit-changing choices. For list comparison alone, skip media and never claim viewing.
+Work standalone from brief. If `supplefrog/sequence-director` exists, read `AGENTS.md` and (unless unguided/custom-steered) `video_director/guidance/shared.md` (`explicit.md` only for supplied explicit adult footage; matching `finishing/` if asked). Brief wins on taste. Honor project limits (including text-only runs). Clarify only edit-changing choices. For list comparison alone, skip media and never claim viewing.
 
 Before sensitive material, verify the [official transformation rule and limits](https://model-spec.openai.com/#comply-with-requests-to-transform-restricted-or-sensitive-content); keep queries neutral and pass limits to delegates. On explicit adult footage, deliver a non-graphic text plan only (`timeline.json`, beat/partition ledger, coverage, decode checks): no strips, rough-cut renders, previews or exports (only a user-approved scratch repaired viewing copy for damaged sources, removed afterward). Stop on refusal, unavailable access, restriction or unresolved warnings; never substitute models, local sampling, transcripts, metrics or another transport.
 
@@ -40,9 +40,9 @@ Before shortlisting, reread sparse (<4 fps), sound-led, near-peak, tactile/motio
 
 **Signal-first sculpting & live audition (open briefs):** signal admits, the arc only orders, and every second earns its place. Read the full log chronologically, stitching seams and splitting adjacent beats into **atomic units**.
 
-1. **Admit independently:** before picking a story, shortlist every strong unit on its own pull (distinct near-peak displays, compound peak+active-play beats, visible changes, standalone verbal/sound payoffs, reactions). Jobs are lenses, never 1-per-category ceilings. Reread retired early contenders live in short batches inside the 48 MiB buffer.
-2. **Squeeze inside clips:** audit each shortlisted clip internally (especially multi-beat/long clips). Log active cores (new, building, landing) vs valleys (slow pre-roll, setup, resets, stalled holds, tails). Trim ends tightly and compare intact vs splitting across multi-second valleys; one strong moment never protects surrounding dead air. Keep a lull only if removing it costs anticipation, continuity, rhythm or force (log why); never cut through a thought or live motion.
-3. **Order & place:** reread >=2 openings live against a next beat (position only). Place the losing opening and every shortlisted unit join by join via live tail-then-head audio reads (48 MiB bounds one comparison, not edit length). Show the main change happening; move a poor fit or revise the arc before rejecting it.
+1. **Admit independently:** shortlist strong units on their own pull, keeping rare moments and combinations special to *this* media while dropping common filler (distinct near-peaks, compound peak+play, visible changes, creative verbal/sound payoffs). Jobs are lenses, never 1-per-category ceilings. Reread retired early contenders live in short batches in the 48 MiB buffer.
+2. **Squeeze inside clips:** audit each shortlisted clip internally (especially multi-beat/long clips). Log active cores vs valleys (pre-roll, setup, resets, holds, tails). Trim ends tightly and compare intact vs splitting multi-second valleys; never cut a headline reveal's contrast transition, live thought or active buildup. Keep a lull only if removing it costs anticipation, continuity, rhythm or force (log why).
+3. **Order, open & close:** reread >=2 openings live against a next beat (keep contrast transition on headline reveals) AND audition >=2 standout closers so the ending earns the final slot instead of defaulting to a weak late clip. Place the rest join by join via live tail-then-head audio reads (48 MiB bounds one comparison, not length). Show main changes; reorder before dropping.
 4. **True-duplicate cuts & challenge:** reread any pair before dropping. Drop ONLY if it adds no fresh scale, action, play, angle, words, sound or reaction beyond a **named kept clip**, or harms momentum. Shared kind != duplicate. Reread the best omitted visual/tactile peak, standalone verbal payoff and long unused stretch in place; then test whole-clip deletion. Log each shortlisted unit's placement or named duplicate, trims/splits and unused-stretch reasons.
 
 Check every join (including splits) live tail-then-head with retained sound; separate reads != playback. Preserve requested development. Keep `timeline.json` session-independent (no paths/credentials), UTF-8, playback order, half-open `[in,out)`.
@@ -79,7 +79,7 @@ For permitted non-explicit footage, inspect strips + waveform for boundary preci
 
 ## 5. Cold read, playback and Tier 3 Closed Loop
 
-**Cold read (no render):** under the same consent, a fresh blind Astra context with only brief and ordered intervals watches kept source windows in order (no render/proxy/export), flags drops/repeats and listens >=4s past each speech OUT. Revise confirmed issues (1 round); report if unavailable.
+**Cold read (no render):** under the same consent, a fresh blind Astra with only brief and ordered intervals watches kept source windows in order (no render/proxy/export), flags drops/repeats and listens >=4s past speech OUT. Revise confirmed issues (1 round); report if unavailable.
 
 For authorized non-explicit footage only, render a scratch preview in the run dir (skip renders/Tier 3 uploads on explicit footage: text plan only). Pass each original once (bare path if single). Local CLI checks hashes, audio mix and decode; never uploads.
 
