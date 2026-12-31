@@ -2,6 +2,7 @@
 
 // Pi loads this declaration at startup. No provider I/O, media code or model prompt until use.
 const name = 'video_view';
+const outage = /^(?:Codex error: )?(?:Audio|Video) processing is temporarily unavailable\. Please try again\.$/;
 const parameters = {
   type: 'object', additionalProperties: false,
   properties: {
@@ -47,6 +48,13 @@ module.exports = function video(pi) {
   let owner;
   let pages = [], prior = 0;
   pi.on('turn_start', () => { prior = pages.length; });
+  // Let Pi retry the same turn with its live attachments, not the upload.
+  pi.on('message_end', ({ message }) => {
+    if (message.role === 'assistant' && message.stopReason === 'error' &&
+        typeof message.errorMessage === 'string' && outage.test(message.errorMessage)) {
+      return { message: { ...message, errorMessage: 'Service unavailable: ' + message.errorMessage } };
+    }
+  });
   pi.on('agent_settled', () => { pages = []; prior = 0; });
   pi.on('session_shutdown', () => { sources = undefined; pages = []; owner = undefined; prior = 0; });
   pi.on('tool_call', event => {

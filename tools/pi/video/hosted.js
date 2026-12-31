@@ -6,13 +6,14 @@ const fs = require('node:fs/promises');
 const { createHash } = require('node:crypto');
 const os = require('node:os');
 const path = require('node:path');
-const { setTimeout: wait } = require('node:timers/promises');
+const timers = require('node:timers/promises');
 const { frameLabel, audioLabel } = require('./media.js');
 
 const API = 'https://chatgpt.com/backend-api';
 const MAX_BYTES = 512 * 1024 * 1024;
 const MAX_PAGE_BYTES = 16 * 1024 * 1024;
 const MAX_ERROR_BYTES = 64 * 1024;
+const RETRY_BUDGET = 60_000;
 const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const identifier = v => typeof v === 'string' && /^[a-zA-Z0-9_-]+$/.test(v);
 
@@ -315,13 +316,13 @@ const successFields = new Map([
   ['audiostatus', /^(?:not_requested|present|pending|missing|absent|partial|no_audio)$/],
   ['finishreason', /^(?:stop|complete|completed)$/],
 ]);
-function checkAccess(fields, upload, expired = false) {
+function checkAccess(fields, upload, expired = false, retryable = true) {
   const { layers } = fields;
   check(!layers.some(data => populated(data.warning) || populated(data.warnings)),
     'Unresolved video warning; stop, do not retry.');
   if (layers.some(data => data.error_code != null || data.error != null || populated(data.errors) ||
       data.error_message || data.isError || knownCodes.has(data.code) || /^(?:error|failed|failure)$/i.test(data.status))) {
-    throw providerError(fields, 'MCP', true, expired);
+    throw providerError(fields, 'MCP', retryable, expired);
   }
   for (const data of layers) {
     for (const [key, value] of Object.entries(data)) {
@@ -362,8 +363,20 @@ function expiry(info, content = []) {
     && content.every(item => item.type === 'text' && Object.keys(item).length === 2 && matches(item.text));
 }
 
+// A 503 or UNAVAILABLE must not mask another diagnostic, even a decoding failure.
+function outageMessage(text) {
+  return typeof text === 'string' &&
+    /^(?:503[ :]+)?(?:service (?:is )?)?(?:(?:temporarily )?unavailable|overloaded)(?:\. Please try again)?[.!]?$/i.test(text.trim());
+}
+function unavailable(info, content = []) {
+  return (info?.error_code ?? info?.code) === 'UNAVAILABLE'
+    && Object.entries(info).every(([key, value]) => key === 'error_code' || key === 'code'
+      ? value === 'UNAVAILABLE' : (key === 'message' || key === 'error_message') && outageMessage(value))
+    && content.every(item => item.type === 'text' && Object.keys(item).length === 2 && outageMessage(item.text));
+}
+
 // The sessionless MCP endpoint responds with JSON or one JSON-RPC reply via SSE.
-function rpcResult(body) {
+function rpcResult(body, view) {
   const json = body.trimStart().startsWith('{');
   if (!json) check(body.split(/\r?\n/).every(line =>
     !line || line.startsWith(':') || line.startsWith('data:') || /^event: ?message$/.test(line)),
@@ -382,16 +395,16 @@ function rpcResult(body) {
     const code = rpc.error.code;
     const standard = Number.isInteger(code) && (code === -32700 || (code >= -32603 && code <= -32600)
       || (code >= -32099 && code <= -32000));
-    throw providerError(fields, standard ? `JSON-RPC ${code}` : 'JSON-RPC');
+    throw providerError(fields, standard ? `JSON-RPC ${code}` : 'JSON-RPC',
+      !view || (Object.keys(rpc).length === 3 && unavailable(rpc.error)));
   }
   check(record(result) && Array.isArray(content) && (isError === undefined || typeof isError === 'boolean')
     && (info == null || record(info)) && content.every(validBlock));
   check(!isError || Object.keys(rpc).length === 3, 'Ambiguous video error envelope; do not retry.');
   if (isError && throttle(result)) return result;
-  const expired = isError !== false && Object.keys(rpc).length === 3
-    && Object.keys(result).every(key => ['isError', 'structuredContent', 'content'].includes(key))
-    && expiry(info, content);
-  checkAccess(fields, undefined, expired);
+  const cleanError = isError !== false && Object.keys(rpc).length === 3
+    && Object.keys(result).every(key => ['isError', 'structuredContent', 'content'].includes(key));
+  checkAccess(fields, undefined, cleanError && expiry(info, content), !view || (cleanError && unavailable(info, content)));
   return result;
 }
 
@@ -497,7 +510,7 @@ function createClient({ token, signal, beforeRetry, beforeMetadata, beforeUpload
     }
   }
 
-  async function request(url, init) {
+  async function request(url, init, view = false) {
     init.signal.throwIfAborted();
     let response;
     try {
@@ -540,10 +553,13 @@ function createClient({ token, signal, beforeRetry, beforeMetadata, beforeUpload
       check(!oversized, page ? 'Response exceeds 16 MiB. Use a shorter window or lower resolution.'
         : 'Oversized HTTP response; do not retry.');
       if (interrupted) throw videoError('network response interrupted.', 'technical',
-        !clientError && (status < 400 || status >= 500));
+        !clientError && (status < 400 || status >= 500) && (!view || !size));
       if (response.ok) return;
       const data = body.trimStart().startsWith('{') ? parse(body) : undefined;
-      if (status >= 500) throw videoError(http + '.', 'technical', !clientError);
+      if (status >= 500) {
+        const transient = !view || (status === 503 && (!body.trim() || outageMessage(body) || unavailable(data)));
+        throw videoError(http + '.', 'technical', !clientError && transient);
+      }
       const result = data?.result;
       const fields = data ? providerFields([data, result, result?.structuredContent],
         Array.isArray(result?.content) ? result.content : []) : providerFields([], [{ type: 'text', text: body }]);
@@ -552,9 +568,9 @@ function createClient({ token, signal, beforeRetry, beforeMetadata, beforeUpload
     return body;
   }
 
-  const post = (endpoint, body, active) => request(`${API}/${endpoint}`, {
+  const post = (endpoint, body, active, view) => request(`${API}/${endpoint}`, {
     method: 'POST', headers, body: JSON.stringify(body), signal: active,
-  });
+  }, view);
 
   async function retry(work) {
     for (let attempt = 0; ; attempt++) {
@@ -562,27 +578,44 @@ function createClient({ token, signal, beforeRetry, beforeMetadata, beforeUpload
       catch (error) {
         if (signal?.aborted || attempt >= 2 || !diagnostics.get(error)?.transient) throw error;
         await limited('retry', null, async active => {
-          await wait(250 * 2 ** attempt, undefined, { signal: active });
+          await timers.setTimeout(250 * 2 ** attempt, undefined, { signal: active });
           await beforeRetry?.();
         });
       }
     }
   }
 
-  const call = (name, args, decode) => limited(name, name === 'get_metadata' ? 60_000 : 120_000, async active => {
+  const call = (name, args, decode, timeout = RETRY_BUDGET) => limited(name, timeout, async active => {
     const rpc = { jsonrpc: '2.0', id: 1, method: 'tools/call',
       params: { name: `video_understanding.${name}`, arguments: args } };
-    let remaining = 60_000;
+    const view = name === 'video_view';
+    const deadline = performance.now() + RETRY_BUDGET;
+    let remaining = RETRY_BUDGET, maxRetries = 5;
     for (let attempt = 0; ; attempt++) {
-      const result = rpcResult(await post('ps/mcp', rpc, active));
-      if (!result.isError) return decode(result);
-      const seconds = result.structuredContent.retry_after_seconds;
-      const delay = Number.isFinite(seconds) ? Math.ceil(seconds * 1000) : 0;
-      check(attempt < 5 && delay > 0 && delay <= remaining,
-        `MCP RATE_LIMITED: rate limit exceeded (retries ${attempt}/5, maximum 60s total wait, valid delay required).`);
+      let result, delay;
+      try {
+        result = rpcResult(await post('ps/mcp', rpc, active, view), view);
+      } catch (error) {
+        // No verifier means no permission to resend. Never retry a decoder or the verifier itself.
+        if (!view || !beforeRetry || active.aborted || attempt >= 2 || !diagnostics.get(error)?.transient) throw error;
+        delay = 2000 * 2 ** attempt;
+        if (performance.now() + delay >= deadline) throw error;
+        maxRetries = 2;
+      }
+      if (result) {
+        if (!result.isError) return decode(result);
+        const seconds = result.structuredContent.retry_after_seconds;
+        delay = Number.isFinite(seconds) ? Math.ceil(seconds * 1000) : 0;
+        check(attempt < maxRetries && delay > 0 && delay <= remaining,
+          `MCP RATE_LIMITED: rate limit exceeded (retries ${attempt}/${maxRetries}, maximum 60s total wait, valid delay required).`);
+      }
       remaining -= delay;
-      await wait(delay, undefined, { signal: active });
+      await timers.setTimeout(delay, undefined, { signal: active });
+      active.throwIfAborted();
       await beforeRetry?.();
+      if (view && beforeRetry && performance.now() >= deadline) {
+        throw videoError('request timed out.', 'technical');
+      }
     }
   });
 
@@ -601,7 +634,7 @@ function createClient({ token, signal, beforeRetry, beforeMetadata, beforeUpload
           if (response.status === 'success') return storageUrl(response.download_url, token);
           check(response.status === 'retry', 'OpenAI did not accept the uploaded video.');
         }
-        await wait(delay, undefined, { signal: active });
+        await timers.setTimeout(delay, undefined, { signal: active });
         await beforeRetry?.();
       }
     });
@@ -659,7 +692,8 @@ function createClient({ token, signal, beforeRetry, beforeMetadata, beforeUpload
       const encoded = encodeURIComponent(ref);
       const publicText = text => safe(text) && !text.includes(ref) && !text.includes(encoded)
         && !/(?:sediment:(?:\\?\/){2}|data:(?:image|audio|video)\/)/i.test(text);
-      return call('video_view', window, result => page(result.content, publicText));
+      // A retry-enabled view shares one deadline across requests, verification and backoff.
+      return call('video_view', window, result => page(result.content, publicText), beforeRetry ? RETRY_BUDGET : 120_000);
     },
   };
 }

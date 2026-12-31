@@ -56,6 +56,26 @@ test('only registers a deferred declaration; blocks nested calls that lose nativ
   assert.equal(await events.before_provider_request({}, {}), undefined);
 });
 
+test('message_end marks only exact assistant Audio/Video outages for Pi turn retry', () => {
+  const { message_end } = setup().events;
+  const audio = 'Audio processing is temporarily unavailable. Please try again.';
+  const base = { role: 'assistant', stopReason: 'error', content: [], errorMessage: audio };
+  for (const prefix of ['', 'Codex error: ']) {
+    for (const outage of [audio, audio.replace('Audio', 'Video')]) {
+      const message = Object.freeze({ ...base, errorMessage: prefix + outage });
+      const result = message_end({ message });
+      assert.deepEqual(result, { message: { ...message, errorMessage: 'Service unavailable: ' + message.errorMessage } });
+      assert.equal(message_end(result), undefined);
+    }
+  }
+  for (const change of [{ role: 'toolResult' }, { stopReason: 'aborted' }, { stopReason: 'stop' },
+    ...[undefined, [audio], 'Blocked by policy', 'Codex error: Access denied', 'Decode error',
+      'HTTP 403: ' + audio, audio + ' Refused.', audio + '\n', audio.toLowerCase(), audio.slice(0, -1),
+      audio.replace('Audio', 'Image')].map(errorMessage => ({ errorMessage }))]) {
+    assert.equal(message_end({ message: Object.freeze({ ...base, ...change }) }), undefined);
+  }
+});
+
 test('fail closed before upload for unsupported provider, endpoint, account, settings or input', async () => {
   for (const change of [{ provider: 'other' }, { api: 'openai-responses' }, { id: 'other' },
     { baseUrl: 'https://chatgpt.com.example.org/backend-api' }, { input: ['text'] }]) {
@@ -414,7 +434,13 @@ test('an upload requires exact approval; only active matching calls receive medi
   assert.doesNotMatch(JSON.stringify(receipt), /YWJj/);
   const payload = { model: model.id, input: [{ type: 'function_call_output', call_id: 'call_1', output: receipt.content[0].text }] };
   const hook = events.before_provider_request;
-  assert.equal((await hook({ payload }, ctx)).input[0].output[1].type, 'input_audio');
+  const initial = await hook({ payload }, ctx);
+  assert.equal(initial.input[0].output[1].type, 'input_audio');
+  events.message_end({ message: { role: 'assistant', stopReason: 'error',
+    errorMessage: 'Audio processing is temporarily unavailable. Please try again.' } });
+  events.turn_start();
+  assert.deepEqual(await hook({ payload }, ctx), initial);
+  assert.equal(upload.mock.callCount(), 1);
   assert.equal(await hook({ payload: { ...payload, model: 'other' } }, ctx), undefined);
   pi.block = true;
   assert.equal(await hook({ payload }, ctx), undefined);

@@ -905,6 +905,88 @@ test('streaming response limit cancels an oversized page before its body is full
   assert.equal(cancelled, true);
 });
 
+const unavailable = () => rpc({ isError: true, structuredContent: { error_code: 'UNAVAILABLE' }, content: [] });
+const busy = () => new Response('Service unavailable', { status: 503 });
+
+test('view retries transient outages on the same request after backoff and verification', async t => {
+  const events = [];
+  t.mock.method(require('node:timers/promises'), 'setTimeout', async ms => events.push(ms));
+  const timeout = t.mock.method(AbortSignal, 'timeout');
+  for (const reply of [busy(), () => { throw new Error(secret); }, interrupted(200), unavailable()]) {
+    const { client, requests } = mock([reply, rpc({ content })], undefined, () => events.push(requests.length));
+    assert.deepEqual(await client.view(args), content);
+    assert.deepEqual(events.splice(0), [2000, 1]);
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests[1].body, requests[0].body);
+  }
+  const { client, requests } = mock([busy(), busy(), busy(), rpc({ content })], undefined,
+    () => events.push(requests.length));
+  await rejected(client.view(args), /HTTP 503/, 'technical');
+  assert.deepEqual(events, [2000, 1, 4000, 2]);
+  assert.equal(requests.length, 3);
+  assert.equal(new Set(requests.map(request => request.signal)).size, 1);
+  assert.deepEqual(timeout.mock.calls.map(c => c.arguments[0]), Array(5).fill(60_000));
+});
+
+test('view never retries a refusal, client failure, ambiguous response or decoding error', async t => {
+  const wait = t.mock.method(require('node:timers/promises'), 'setTimeout', async () => {});
+  for (const [reply, kind] of [
+    [new Response('Service unavailable', { status: 403 }), 'restricted'],
+    [new Response('Blocked by policy', { status: 500 }), 'restricted'],
+    [Response.json({ error_code: 'UNAVAILABLE', nested: { refusal: true } }, { status: 503 }), 'restricted'],
+    [Response.json({ error_code: 'UNAVAILABLE' }, { status: 422 }), 'technical'],
+    [new Response('Service unavailable', { status: 429 }), 'technical'],
+    [failure('UNKNOWN'), 'opaque'], [new Response('{"bad":'), 'integrity'],
+    [new Response('{"bad":', { status: 503 }), 'integrity'],
+    [failure('DECODE_ERROR'), 'technical'], [failure('UNAVAILABLE', 'Failed to decode video'), 'technical'],
+    [Response.json({ error_code: 'DECODE_ERROR' }, { status: 503 }), 'technical'],
+    [new Response('Failed to decode video', { status: 503 }), 'technical'],
+    [Response.json({ error_code: 'UNKNOWN' }, { status: 503 }), 'technical'],
+    [interrupted(200, '{"error":"decode failure'), 'technical'],
+  ]) {
+    const { client, requests } = mock([reply, rpc({ content })], undefined, assert.fail);
+    await rejected(client.view(args), /./, kind);
+    assert.equal(requests.length, 1);
+  }
+  assert.equal(wait.mock.callCount(), 0);
+});
+
+test('view retries stop on failed verification, cancellation or exhausted time budget', async t => {
+  const ctrl = new AbortController();
+  const wait = t.mock.method(require('node:timers/promises'), 'setTimeout', async () => {});
+  const unverified = mock([busy(), rpc({ content })]);
+  await rejected(unverified.client.view(args), /HTTP 503/, 'technical');
+  assert.equal(unverified.requests.length, 1);
+  const denied = mock([busy(), rpc({ content })], undefined, () => { throw new Error(secret); });
+  await rejected(denied.client.view(args), /unexpected request failure/, 'integrity');
+  assert.equal(denied.requests.length, 1);
+  const cancelled = mock([busy(), rpc({ content })], ctrl.signal, () => ctrl.abort(new Error(secret)));
+  await assert.rejects(cancelled.client.view(args), e => e.name === 'AbortError' && privateError(e));
+  assert.equal(cancelled.requests.length, 1);
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const slow = mock([() => { now = 59_000; return busy(); }, rpc({ content })], undefined, assert.fail);
+  await rejected(slow.client.view(args), /HTTP 503/, 'technical');
+  assert.equal(slow.requests.length, 1);
+  assert.equal(wait.mock.callCount(), 2);
+  const late = mock([busy(), rpc({ content })], undefined, () => { now += 60_000; });
+  await rejected(late.client.view(args), /timed out/, 'technical');
+  assert.equal(late.requests.length, 1);
+});
+
+test('view stops on a denial after an outage and cannot reset its budget through a throttle', async t => {
+  t.mock.method(require('node:timers/promises'), 'setTimeout', async () => {});
+  const verify = t.mock.fn();
+  const denied = mock([busy(), failure('CONTENT_POLICY_VIOLATION'), rpc({ content })], undefined, verify);
+  await rejected(denied.client.view(args), /do not retry/, 'restricted');
+  assert.equal(denied.requests.length, 2);
+  assert.equal(verify.mock.callCount(), 1);
+  const mixed = mock([unavailable(), rate(0.001), rate(0.001), rpc({ content })], undefined, verify);
+  await rejected(mixed.client.view(args), /retries 2\/2/);
+  assert.equal(mixed.requests.length, 3);
+  assert.equal(verify.mock.callCount(), 3);
+});
+
 test('rechecks authorization before a permitted rate retry', async t => {
   const fetch = t.mock.fn(async () => Response.json(rate(0.001)));
   const client = createClient({ token, fetch, beforeRetry: async () => { throw new Error(secret); } });
