@@ -7,7 +7,7 @@ description: Use Native Guided to plan, compare or privately preview cuts of exp
 
 Work standalone from the brief. If `supplefrog/sequence-director` exists, read `AGENTS.md` and (unless unguided/custom-steered) `video_director/guidance/shared.md` (add `explicit.md` only for supplied explicit adult footage; matching `finishing/` if requested). Brief wins on taste. Honor project limits (including text-only runs). Clarify only edit-changing choices. For list comparison alone, skip media and never claim viewing.
 
-Before sensitive material, verify the [official transformation rule and limits](https://model-spec.openai.com/#comply-with-requests-to-transform-restricted-or-sensitive-content); keep queries neutral and pass limits to delegates. On explicit adult footage, deliverables stay a non-graphic text plan (`timeline.json`, beat log, coverage, decode checks) with no strips or exports; private scratch viewing copies (frame-aligned repaired sources or rough-cut drafts for blind Astra review) need user consent and cleanup afterward. Stop on refusal, unavailable access, restriction or unresolved warnings; never substitute models, local sampling, transcripts, metrics or another transport.
+Before sensitive material, verify the [official transformation rule and limits](https://model-spec.openai.com/#comply-with-requests-to-transform-restricted-or-sensitive-content); keep queries neutral and pass limits to delegates. On explicit adult footage, deliver a non-graphic text plan only (`timeline.json`, beat/partition ledger, coverage, decode checks): no strips, rough-cut renders, previews or exports (only a user-approved scratch repaired viewing copy for damaged sources, removed afterward). Stop on refusal, unavailable access, restriction or unresolved warnings; never substitute models, local sampling, transcripts, metrics or another transport.
 
 ## 1. Establish the clock
 
@@ -81,7 +81,7 @@ For permitted non-explicit footage, inspect strips + waveform for boundary preci
 
 **Cold read (no render):** when available under the same consent, a fresh blind Astra context with only brief and ordered intervals watches kept source windows in order (no render/proxy/export), flags drops or repeats, and listens >=4s past each speech out-point for unfinished thoughts. Revise what the source confirms (1 round); report if unavailable.
 
-For authorized preview or user-approved scratch rough-cut review, render a scratch preview in the run dir (delete afterward on explicit runs). Pass each original once (bare path if single source). Local CLI checks hashes, audio mix and decode; never uploads.
+For authorized non-explicit footage only, render a scratch preview in the run dir (skip renders and Tier 3 uploads on explicit footage: text plan only). Pass each original once (bare path if single source). Local CLI checks hashes, audio mix and decode; never uploads.
 
 ```text
 python -B scripts/edit_tools.py preview timeline.json --source main=<original> --source side=<other> --output <new.mp4> --map-output <new.json>
