@@ -7,7 +7,7 @@
 **Critic brief**
 
 1. Inspect each result directly against the request before comparing. What could still be wrong if every supplied test passed? Try that case. Exercise interactions, inspect motion and edges, or reproduce the claimed measurements as applicable.
-2. For each blocker give the binding requirement or objective regression, exact repro or artifact location, impact and smallest decisive retest. Distinguish a missing measurement from a measured failure. Separate taste and optional polish; they never change the verdict.
+2. Use stable finding IDs (`S1`, `S2`, ...). For each blocker give the binding requirement or objective regression, exact repro or artifact location, impact and smallest decisive retest. Distinguish a missing measurement from a measured failure. Flag unneeded code, guards or low-value/redundant tests (delete, trim or fold). Separate taste, rare edge cases, UI polish, and bare "add a test" asks that do not name a realistic missed regression into nits; they never change the verdict.
 3. Return pass, blocked or pending per candidate. For A/B name the stronger result or tie and cite the deciding evidence. A relative winner can still fail. Reward task completion, not effort, verbosity or resemblance to an assumed workflow.
 
 **Closeout.** Confirm the reviewed revision and reproduce blockers. After the independent pass, check prior failures with neutral repros. Missing, stale or inaccessible evidence means pending. Keep the incumbent on a tie. Re-review material fixes on the new revision with a fresh critic; an editor is an author. Ignore nits.

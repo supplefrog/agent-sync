@@ -5,10 +5,10 @@ description: Trigger when the user says 'council', or when escalating a deadlock
 
 # Council
 
-Fix known issues and run relevant checks before an audit only when keeping the
-current architecture. If the premise itself may be wrong or the user wants to
-explore a cleaner approach, run the premise check first instead of patching
-code you may delete.
+Address outstanding PR comments, fix known issues, and run relevant checks
+before an audit only when keeping the current architecture. If the premise
+itself may be wrong or the user wants to explore a cleaner approach, run the
+premise check first instead of patching code you may delete.
 
 Bring in three delegates when the user invokes `council`, or when escalating a
 genuine deadlock or high-stakes multi-family architecture fork (keep routine
@@ -43,10 +43,12 @@ it arrives, without editing files while another delegate still reviews the same
 checkout. If the user marks a delegate non-blocking, do not wait for it; treat a
 late result as feedback and omit its score.
 
-For a review, ask each delegate for a score out of 10. Count each full pass as
-one round; a fresh review after fixes starts a new round. Put the table in the
-PR description (before the model/harness line, never as a comment), or in the
-final reply when there is no PR:
+For a code review or `council N`, ask each delegate for a score out of 10. Tell
+reviewers to flag low-value or redundant tests and not deduct points for missing
+permanent tests on narrow fixes or UI polish when verification proof is
+provided. Count each full pass as one round; a fresh review after fixes starts
+a new round. Put the table in the PR description (before the model/harness
+line, never as a comment), or in the final reply when there is no PR:
 
 ```markdown
 ## Council review
@@ -61,6 +63,8 @@ Rounds: 2
 ```
 
 Write `no score` if a delegate omits one; never invent it. Fix agreed blocking
-defects (or adopt genuine step-function inversions) and re-review until none
-remain. Follow `AGENTS.md`'s nit-immunity rule: ignore non-blocking nits so they
-never trigger extra rounds, widen scope, or drag the thread into micro-polish.
+defects (or adopt genuine step-function inversions) and re-review until every
+delegate hits `N/10` (or no blockers remain). Follow `AGENTS.md`'s nit-immunity
+rule: ignore non-blocking nits, never add tests or helpers solely to chase a
+higher score, and if review changes start growing the PR meaningfully, stop and
+check with the user.
