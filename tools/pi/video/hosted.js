@@ -3,6 +3,7 @@
 // Adapted from 2h2d-co/pi-openai-codex-compat (MIT), 6f9f28098bd7200706e7c01cd9361099d281f88e:
 // video-view-client.ts and codex-transport/codex-transport-request-headers.ts.
 const fs = require('node:fs/promises');
+const { createHash } = require('node:crypto');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
@@ -17,9 +18,9 @@ const identifier = v => typeof v === 'string' && /^[a-zA-Z0-9_-]+$/.test(v);
 
 // Only messages constructed here are safe for a transcript. Never read a caught object's fields.
 const diagnostics = new WeakMap();
-function videoError(message, kind = 'integrity', transient = false) {
+function videoError(message, kind = 'integrity', transient = false, expired = false) {
   const error = new Error(message);
-  diagnostics.set(error, { message, kind, transient });
+  diagnostics.set(error, { message, kind, transient, expired });
   return error;
 }
 function diagnostic(error) {
@@ -27,6 +28,10 @@ function diagnostic(error) {
 }
 function errorKind(error) {
   return diagnostics.get(error)?.kind ?? 'integrity';
+}
+function sourceExpired(error) {
+  const failure = diagnostics.get(error);
+  return failure?.kind === 'technical' && failure.expired;
 }
 function check(ok, message = 'Invalid response from OpenAI Video Understanding.') {
   if (!ok) throw videoError(message);
@@ -94,7 +99,7 @@ async function localVideo(file, approved, use) {
         && head.toString('latin1', 4, 8) === 'ftyp' && /^(?:iso.|mp4.|avc1|M4V |dash|MSNV)$/.test(head.toString('latin1', 8, 12))
       : head.length >= 11 && head.readUInt32BE() === 0x1a45dfa3 && head.includes(Buffer.from('4282847765626d', 'hex')),
     'File contents do not match the video type.');
-    return await use(handle, stat, ext);
+    return await use(handle, stat, ext, head);
   } finally {
     await handle.close();
   }
@@ -286,16 +291,16 @@ function providerFields(records, content = [], envelope = [records, content]) {
   return { layers, text, codes, clientError };
 }
 
-function providerError({ text, codes, clientError }, layer = 'MCP', retryable = true) {
+function providerError({ text, codes, clientError }, layer = 'MCP', retryable = true, expired = false) {
   const code = codes.find(value => knownCodes.has(value));
   const rate = code === 'RATE_LIMITED' || /\b(rate limit(?:ed| exceeded)?|too many requests|429)\b/i.test(text);
   const category = !rate && categories.find(([pattern]) => pattern.test(text))?.[1];
   if (technicalCodes.has(code) || category) {
     const detail = [code, category].filter(Boolean).join(': ');
     const transient = retryable && !clientError && !rate && (code === 'TIMEOUT' || code === 'UNAVAILABLE');
-    const advice = code === 'SOURCE_EXPIRED' || code === 'SOURCE_NOT_FOUND'
-      ? ' Hosted upload expired or missing; a new upload requires fresh approval.' : '';
-    return videoError(layer + ' ' + detail + '.' + advice, 'technical', transient);
+    const confirmed = expired && (code === 'SOURCE_EXPIRED' || code === 'SOURCE_NOT_FOUND');
+    const advice = confirmed ? ' Hosted upload expired or missing; a new upload requires fresh approval.' : '';
+    return videoError(layer + ' ' + detail + '.' + advice, 'technical', transient, confirmed);
   }
   const tags = signals.filter(word => new RegExp('\\b' + word + '\\b', 'i').test(text));
   const reason = rate ? 'unconfirmed rate limit; do not retry' : 'signals: ' + (tags.join(', ') || 'empty');
@@ -310,13 +315,13 @@ const successFields = new Map([
   ['audiostatus', /^(?:not_requested|present|pending|missing|absent|partial|no_audio)$/],
   ['finishreason', /^(?:stop|complete|completed)$/],
 ]);
-function checkAccess(fields, upload) {
+function checkAccess(fields, upload, expired = false) {
   const { layers } = fields;
   check(!layers.some(data => populated(data.warning) || populated(data.warnings)),
     'Unresolved video warning; stop, do not retry.');
   if (layers.some(data => data.error_code != null || data.error != null || populated(data.errors) ||
       data.error_message || data.isError || knownCodes.has(data.code) || /^(?:error|failed|failure)$/i.test(data.status))) {
-    throw providerError(fields);
+    throw providerError(fields, 'MCP', true, expired);
   }
   for (const data of layers) {
     for (const [key, value] of Object.entries(data)) {
@@ -341,6 +346,20 @@ function throttle(result) {
     && Object.keys(info).every(key => ['error_code', 'retry_after_seconds', 'message'].includes(key))
     && (info.message === undefined || rate(info.message))
     && content.every(item => item?.type === 'text' && rate(item.text) && Object.keys(item).length === 2);
+}
+
+// Only a clean, structured expiry can authorize another whole-file upload.
+// Diagnostic text, mixed errors and generic HTTP 404s are never permission.
+function expiry(info, content = []) {
+  const code = info?.error_code ?? info?.code;
+  if (code !== 'SOURCE_EXPIRED' && code !== 'SOURCE_NOT_FOUND') return false;
+  const message = code === 'SOURCE_EXPIRED'
+    ? /^(?:the )?(?:video )?source (?:has )?expired[.!]?$/i
+    : /^(?:the )?(?:video )?source (?:was )?not found[.!]?$/i;
+  const matches = value => typeof value === 'string' && message.test(normalizeText(value.trim()));
+  return Object.keys(info).every(key => key === 'error_code' || key === 'code'
+    ? info[key] === code : (key === 'message' || key === 'error_message') && matches(info[key]))
+    && content.every(item => item.type === 'text' && Object.keys(item).length === 2 && matches(item.text));
 }
 
 // The sessionless MCP endpoint responds with JSON or one JSON-RPC reply via SSE.
@@ -369,7 +388,10 @@ function rpcResult(body) {
     && (info == null || record(info)) && content.every(validBlock));
   check(!isError || Object.keys(rpc).length === 3, 'Ambiguous video error envelope; do not retry.');
   if (isError && throttle(result)) return result;
-  checkAccess(fields);
+  const expired = isError !== false && Object.keys(rpc).length === 3
+    && Object.keys(result).every(key => ['isError', 'structuredContent', 'content'].includes(key))
+    && expiry(info, content);
+  checkAccess(fields, undefined, expired);
   return result;
 }
 
@@ -418,7 +440,13 @@ function putTimeout(size) {
 }
 
 // A held file descriptor prevents pathname substitution but not concurrent writes.
-async function snapshot(handle, stat, signal) {
+async function checkUnchanged(handle, stat) {
+  const now = await handle.stat();
+  check(now.size === stat.size && now.mtimeMs === stat.mtimeMs && now.ctimeMs === stat.ctimeMs,
+    'The video changed before upload.');
+}
+
+async function snapshot(handle, stat, head, signal) {
   let bytes;
   try { bytes = Buffer.alloc(stat.size); }
   catch { throw videoError('Not enough memory for the upload snapshot. Nothing uploaded.', 'technical'); }
@@ -428,16 +456,18 @@ async function snapshot(handle, stat, signal) {
     check(bytesRead > 0, 'The video changed before upload.');
     i += bytesRead;
   }
-  const now = await handle.stat();
-  check(now.size === stat.size && now.mtimeMs === stat.mtimeMs && now.ctimeMs === stat.ctimeMs,
-    'The video changed before upload.');
+  check(bytes.subarray(0, head.length).equals(head), 'The video changed before upload.');
+  await checkUnchanged(handle, stat);
   // Stream slices of the snapshot so fetch doesn't copy another file-sized buffer.
-  return async function* () {
-    for (let i = 0; i < bytes.length; i += 65536) yield bytes.subarray(i, i + 65536);
+  return {
+    sha256: () => createHash('sha256').update(bytes).digest('hex'),
+    async *body() {
+      for (let i = 0; i < bytes.length; i += 65536) yield bytes.subarray(i, i + 65536);
+    },
   };
 }
 
-function createClient({ token, signal, beforeRetry, beforeMetadata, checkpoint, fetch: send = globalThis.fetch }) {
+function createClient({ token, signal, beforeRetry, beforeMetadata, beforeUpload, checkpoint, fetch: send = globalThis.fetch }) {
   const { account } = login(token);
   const safe = s => typeof s === 'string' && s.trim() && !s.includes(token) && !/https?:|[?&]sig=/i.test(s);
   const headers = new Headers({
@@ -463,7 +493,7 @@ function createClient({ token, signal, beforeRetry, beforeMetadata, checkpoint, 
       }
       if (!ms && failure) throw error;
       throw videoError(`OpenAI ${stage} failed: ${failure?.message ?? 'unexpected request failure.'}`,
-        failure?.kind, failure?.transient);
+        failure?.kind, failure?.transient, failure?.expired);
     }
   }
 
@@ -517,7 +547,7 @@ function createClient({ token, signal, beforeRetry, beforeMetadata, checkpoint, 
       const result = data?.result;
       const fields = data ? providerFields([data, result, result?.structuredContent],
         Array.isArray(result?.content) ? result.content : []) : providerFields([], [{ type: 'text', text: body }]);
-      throw providerError(fields, http, false);
+      throw providerError(fields, http, false, (status === 404 || status === 410) && expiry(data));
     }
     return body;
   }
@@ -595,26 +625,32 @@ function createClient({ token, signal, beforeRetry, beforeMetadata, checkpoint, 
 
   return {
     resume,
-    async upload(file, approved) {
-      const pending = await limited('upload', null, active => localVideo(file, approved, async (handle, stat, ext) => {
+    async upload(file, approved, tryReuse) {
+      const pending = await limited('upload', null, active => localVideo(file, approved, async (handle, stat, ext, head) => {
         const { size } = stat;
-        const body = await snapshot(handle, stat, active);
+        const { body, sha256 } = await snapshot(handle, stat, head, active);
+        // Keep this handle and the exact hashed bytes alive through a stale hit.
+        if (tryReuse && process.platform === 'win32') {
+          const reused = await tryReuse(sha256());
+          if (reused) return reused;
+        }
+        await beforeUpload?.();
+        await checkUnchanged(handle, stat);
         const created = await limited('file creation', 30_000, async signal =>
           parse(await post('files', { file_name: `video${ext}`, file_size: size, use_case: 'codex' }, signal)));
         checkAccess(providerFields([created]), created);
         check(record(created) && identifier(created.file_id));
         const url = storageUrl(created.upload_url, token);
         const putHeaders = storageHeaders(created.upload_headers, size);
-        const now = await handle.stat();
-        check(now.size === size && now.mtimeMs === stat.mtimeMs && now.ctimeMs === stat.ctimeMs,
-          'The video changed before upload.');
+        await beforeUpload?.();
+        await checkUnchanged(handle, stat);
         await retry(() => limited('upload', putTimeout(size), signal =>
           request(url, { method: 'PUT', headers: putHeaders, body: body(), duplex: 'half', signal })));
         const uploaded = { stage: 'uploaded', fileId: created.file_id };
         await checkpoint?.(uploaded);
         return uploaded;
       }));
-      return resume(pending);
+      return pending.stage === 'ready' ? pending.ref : resume(pending);
     },
     async view(args) {
       const window = viewArgs(args, safe);
@@ -628,4 +664,4 @@ function createClient({ token, signal, beforeRetry, beforeMetadata, checkpoint, 
   };
 }
 
-module.exports = { login, createClient, diagnostic, errorKind, check, putTimeout, MAX_BYTES, MAX_PAGE_BYTES };
+module.exports = { login, createClient, diagnostic, errorKind, sourceExpired, check, putTimeout, MAX_BYTES, MAX_PAGE_BYTES };

@@ -3,6 +3,22 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { realpathSync } = require('node:fs');
 const register = require('../tools/pi/video');
+// Never use the developer's upload cache, settings or consent in these tests.
+test.beforeEach(t => {
+  const fs = require('node:fs');
+  const { join } = require('node:path');
+  const dir = realpathSync(fs.mkdtempSync(join(require('node:os').tmpdir(), 'pi-video-profile-')));
+  const env = { LOCALAPPDATA: dir, PI_CODING_AGENT_DIR: dir, PI_VIDEO_AUTO_APPROVE: '' };
+  const previous = { ...process.env };
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const key of Object.keys(env)) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
 const model = { provider: 'openai-codex', api: 'openai-codex-responses', id: 'gpt-6.3-astra',
   baseUrl: 'https://chatgpt.com/backend-api', input: ['text', 'image'] };
 
@@ -17,7 +33,7 @@ function setup(sessionManager) {
     on: (name, callback) => { events[name] = callback; },
     registerFlag: (name, flag) => { pi.flag = { name, ...flag }; },
     registerTool: tool => { pi.tool = tool; },
-    getSettings: () => ({ images: { blockImages: pi.block } }),
+    getSettings: () => ({ images: { blockImages: pi.block }, video: pi.video }),
     getFlag: name => name === pi.flag.name && pi.allowed,
   };
   register(pi);
@@ -57,6 +73,319 @@ test('fail closed before upload for unsupported provider, endpoint, account, set
   ctx.modelRegistry.isUsingOAuth = () => false;
   await assert.rejects(run({ path: 'private.mp4' }), /requires/);
 });
+
+function uploadFixture(t) {
+  const fs = require('node:fs');
+  const { join } = require('node:path');
+  const dir = process.env.LOCALAPPDATA;
+  const path = join(dir, 'personal-title.mp4');
+  const settings = join(dir, 'settings.json');
+  const cache = join(dir, 'agent-sync', 'pi-video-uploads.json');
+  const bytes = Buffer.from('000000186674797069736f6d0000020069736f6d6d703432', 'hex');
+  fs.writeFileSync(path, bytes);
+  const url = 'https://files.oaiusercontent.com/file-id?sig=private';
+  const calls = [], replies = [], seen = [], puts = [];
+  const rpc = result => ({ jsonrpc: '2.0', id: 1, result });
+  const failure = (error_code, extra) => rpc({ isError: true, content: [], structuredContent: { error_code, ...extra } });
+  let id = 0;
+  t.mock.method(globalThis, 'fetch', async (endpoint, init) => {
+    if (init.method === 'PUT') {
+      calls.push('PUT');
+      puts.push(Buffer.from(await new Response(init.body).arrayBuffer()));
+      return new Response(null, { status: 201 });
+    }
+    const { params } = JSON.parse(init.body);
+    const op = params ? params.name.split('.').at(-1) : endpoint.split('/').at(-1);
+    calls.push(op);
+    if (op === 'files') return Response.json({ file_id: 'id' + ++id, upload_url: url });
+    if (op === 'uploaded') return Response.json({ status: 'success', download_url: url });
+    if (op === 'get_metadata') return Response.json(rpc({ content: [], structuredContent: { source_ref: 'sediment://private-' + id } }));
+    seen.push(params.arguments.source_ref);
+    let reply = replies.shift();
+    if (typeof reply === 'function') reply = reply();
+    return reply instanceof Response ? reply : Response.json(reply ?? rpc({ content: [head({ duration_seconds: 1 })] }));
+  });
+  const session = (method = 'flag', manager) => {
+    const { ctx, pi, run } = setup(manager);
+    if (method === 'flag') pi.allowed = path;
+    if (method === 'auto') {
+      pi.video = { autoApproveUploads: true };
+      fs.writeFileSync(settings, JSON.stringify({ video: pi.video }));
+    }
+    const confirm = t.mock.fn(async () => true);
+    ctx.hasUI = true;
+    ctx.ui = { confirm };
+    return { ctx, pi, run, confirm };
+  };
+  return { session, fs, join, dir, path, cache, settings, bytes, calls, replies, seen, puts, failure, rpc };
+}
+
+const freshCalls = ['files', 'PUT', 'uploaded', 'get_metadata', 'video_view'];
+
+test('only explicit user consent skips the upload prompt, not a project setting, strings or malformed settings', async t => {
+  const { session, fs, path, settings, calls } = uploadFixture(t);
+  const { pi, confirm, run } = session('interactive');
+  confirm.mock.mockImplementation(async () => false);
+  for (const [global, effective] of [[undefined, undefined], [false, true], ['true', true], [true, 'true'], [true, false], ['bad', true]]) {
+    pi.video = { autoApproveUploads: effective };
+    fs.writeFileSync(settings, global === 'bad' ? '{' : JSON.stringify({ video: { autoApproveUploads: global } }));
+    await assert.rejects(run({ path }), /declined/);
+  }
+  pi.video = undefined;
+  process.env.PI_VIDEO_AUTO_APPROVE = 'true';
+  await assert.rejects(run({ path }), /declined/);
+  assert.equal(confirm.mock.callCount(), 7);
+  assert.equal(calls.length, 0);
+  process.env.PI_VIDEO_AUTO_APPROVE = '1';
+  pi.video = { autoApproveUploads: false };
+  await assert.rejects(run({ path }), /declined/);
+  pi.video = undefined;
+  await assert.rejects(run({ path }), /declined/); // malformed '{' in user settings must fail closed
+  fs.writeFileSync(settings, '{}');
+  await run({ path });
+  assert.deepEqual(calls, freshCalls);
+  assert.equal(confirm.mock.callCount(), 9);
+});
+
+test('a project replacing video cannot erase a user opt-out and enable environment consent', async t => {
+  const { session, fs, join, dir, path, settings, calls } = uploadFixture(t);
+  await session().run({ path }); // Prime the upload cache where supported.
+  assert.deepEqual(calls.splice(0), freshCalls);
+  fs.writeFileSync(settings, JSON.stringify({ video: { autoApproveUploads: false } }));
+  process.env.PI_VIDEO_AUTO_APPROVE = '1';
+  const project = join(dir, '.pi');
+  fs.mkdirSync(project);
+  // Exercise Pi's actual merge when installed; bare Node runs replay its scalar replacements.
+  const manager = join(require('node:path').dirname(process.execPath),
+    'node_modules/@earendil-works/pi-coding-agent/dist/core/settings-manager.js');
+  const SettingsManager = fs.existsSync(manager) && require(manager).SettingsManager;
+  for (const video of [null, 1]) {
+    fs.writeFileSync(join(project, 'settings.json'), JSON.stringify({ video }));
+    const { pi, confirm, run } = session('interactive');
+    pi.video = SettingsManager ? SettingsManager.create(dir, dir).getSettings().video : video;
+    assert.equal(pi.video, video);
+    confirm.mock.mockImplementation(async () => false);
+    await assert.rejects(run({ path }), /declined/);
+    assert.equal(confirm.mock.callCount(), 1);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('auto-approval still validates canonical path, size, type, OAuth and principal before network access', async t => {
+  const { session, fs, join, dir, path, calls, bytes } = uploadFixture(t);
+  const { ctx, run, confirm } = session('auto');
+  const link = join(dir, 'link');
+  const target = join(dir, 'target');
+  fs.mkdirSync(target);
+  fs.symlinkSync(target, link, 'junction');
+  fs.writeFileSync(join(target, 'clip.mp4'), bytes);
+  await assert.rejects(run({ path: join(link, 'clip.mp4') }), /canonical path/);
+  await assert.rejects(run({ path: path + '.mov' }), /MP4 or WebM/);
+  await assert.rejects(run({ path: '//server/share/file.mp4' }), /local/);
+  fs.writeFileSync(path, 'bad');
+  await assert.rejects(run({ path }), /contents/);
+  fs.truncateSync(path, 512 * 1024 * 1024 + 1);
+  await assert.rejects(run({ path }), /512 MiB/);
+  fs.writeFileSync(path, bytes);
+  ctx.modelRegistry.isUsingOAuth = () => false;
+  await assert.rejects(run({ path }), /requires/);
+  ctx.modelRegistry.isUsingOAuth = () => true;
+  let n = 0;
+  ctx.modelRegistry.getApiKeyAndHeaders = async () => ({ ok: true, apiKey: token('first', String(n++)) });
+  await assert.rejects(run({ path }), /account changed/);
+  assert.equal(calls.length, 0);
+  assert.equal(confirm.mock.callCount(), 0);
+});
+
+if (process.platform === 'win32') {
+  test('DPAPI hit reuses the entire upload, seals a new alias, and requires consent before lookup', async t => {
+    const { session, fs, join, dir, path, cache, calls, seen, puts, bytes } = uploadFixture(t);
+    const first = session('auto');
+    const initial = receipt(await first.run({ path }));
+    assert.equal(initial.upload_reused, undefined);
+    assert.equal(first.confirm.mock.callCount(), 0);
+    assert.deepEqual(calls.splice(0), freshCalls);
+    assert.deepEqual(puts, [bytes]);
+    const before = fs.readFileSync(cache, 'utf8');
+    assert.doesNotMatch(before, /personal-title|\.mp4|sediment|private-|first|file-id/);
+    assert.deepEqual(fs.readdirSync(join(dir, 'agent-sync')), ['pi-video-uploads.json']);
+    const fsp = require('node:fs/promises');
+    const open = t.mock.method(fsp, 'open');
+    const interactive = session('interactive');
+    interactive.confirm.mock.mockImplementationOnce(async () => false);
+    await assert.rejects(interactive.run({ path }), /declined/);
+    assert.equal(open.mock.callCount(), 0);
+    assert.equal(calls.length, 0);
+    const renamed = join(dir, 'new-name.mp4');
+    fs.copyFileSync(path, renamed);
+    const meta = receipt(await interactive.run({ path: renamed }));
+    assert.equal(meta.upload_reused, true);
+    assert.equal(interactive.confirm.mock.callCount(), 2);
+    assert.match(interactive.confirm.mock.calls[1].arguments[1], /Reuse.*entire file/);
+    const branch = [];
+    const manager = { getBranch: () => branch, getSessionFile: () => 'second.jsonl', getSessionId: () => 'second' };
+    const second = session('flag', manager);
+    second.pi.appendEntry = (customType, data) => branch.push({ type: 'custom', customType, data });
+    const reused = receipt(await second.run({ path }));
+    assert.equal(reused.upload_reused, true);
+    assert.notEqual(reused.source_ref, initial.source_ref);
+    assert.equal(branch.length, 1);
+    assert.doesNotMatch(JSON.stringify([branch, reused]), /sediment|private-|personal-title/);
+    await session('flag', manager).run({ source_ref: reused.source_ref });
+    assert.equal(receipt(await session('auto').run({ path })).upload_reused, true);
+    assert.deepEqual(calls, Array(4).fill('video_view'));
+    assert.deepEqual(seen, Array(5).fill('sediment://private-1'));
+    assert.equal(puts.length, 1);
+  });
+
+  test('a junctioned cache folder permits neither reuse nor writes through the junction', async t => {
+    const { session, fs, join, dir, path, cache, calls } = uploadFixture(t);
+    await session().run({ path });
+    assert.deepEqual(calls.splice(0), freshCalls);
+    const before = fs.readFileSync(cache);
+    const folder = join(dir, 'agent-sync');
+    const target = join(dir, 'redirected');
+    fs.renameSync(folder, target);
+    fs.symlinkSync(target, folder, 'junction');
+    await session().run({ path });
+    assert.deepEqual(calls, freshCalls);
+    assert.deepEqual(fs.readdirSync(target), ['pi-video-uploads.json']);
+    assert.deepEqual(fs.readFileSync(join(target, 'pi-video-uploads.json')), before);
+  });
+
+  test('changed bytes, changed principal, relabelled DPAPI blobs and damaged cache all miss safely', async t => {
+    const { session, fs, path, cache, calls, bytes, puts } = uploadFixture(t);
+    const fresh = async (user = 'A') => {
+      const { run, ctx } = session();
+      ctx.modelRegistry.getApiKeyAndHeaders = async () => ({ ok: true, apiKey: token('first', user) });
+      assert.equal(receipt(await run({ path })).upload_reused, undefined);
+      assert.deepEqual(calls.splice(0), freshCalls);
+      return JSON.parse(fs.readFileSync(cache, 'utf8'));
+    };
+    const original = await fresh();
+    const [key] = Object.keys(original);
+    const other = await fresh('B');
+    const changed = Buffer.from(bytes);
+    changed[changed.length - 1] ^= 1;
+    fs.writeFileSync(path, changed);
+    const modified = await fresh();
+    assert.equal(Object.keys(modified).length, 3);
+    assert.deepEqual(puts.at(-1), changed);
+    fs.writeFileSync(path, bytes);
+    for (const index of [other, modified]) {
+      const blob = Object.values(index).at(-1);
+      fs.writeFileSync(cache, JSON.stringify({ [key]: blob }));
+      await fresh();
+    }
+    fs.writeFileSync(cache, '{not json');
+    await fresh();
+    fs.writeFileSync(cache, JSON.stringify({ [key]: 'QUJD' }));
+    await fresh();
+  });
+
+  for (const code of ['SOURCE_EXPIRED', 'SOURCE_NOT_FOUND']) {
+    test(code + ' replaces only a stale cache hit with a single fresh upload and the same approved snapshot', async t => {
+      const { session, fs, path, cache, bytes, calls, replies, failure, puts, seen } = uploadFixture(t);
+      await session().run({ path });
+      calls.length = 0;
+      const stale = fs.readFileSync(cache, 'utf8');
+      replies.push(failure(code));
+      const open = t.mock.method(require('node:fs/promises'), 'open');
+      const { run, confirm } = session('interactive');
+      const meta = receipt(await run({ path }));
+      assert.equal(confirm.mock.callCount(), 1);
+      assert.equal(meta.upload_reused, undefined);
+      assert.deepEqual(calls.splice(0), ['video_view', ...freshCalls]);
+      assert.deepEqual(puts, [bytes, bytes]);
+      assert.equal(open.mock.calls.filter(c => c.arguments[0] === path).length, 1);
+      assert.notEqual(fs.readFileSync(cache, 'utf8'), stale);
+      await run({ source_ref: meta.source_ref });
+      assert.equal(receipt(await session().run({ path })).upload_reused, true);
+      assert.deepEqual(calls, ['video_view', 'video_view']);
+      assert.deepEqual(seen, [1, 1, 2, 2, 2].map(id => 'sediment://private-' + id));
+    });
+  }
+
+  test('stale cache recovery stops if the approved file changes during the window', async t => {
+    const { session, fs, path, cache, calls, replies, failure } = uploadFixture(t);
+    await session().run({ path });
+    calls.length = 0;
+    replies.push(() => {
+      fs.appendFileSync(path, 'changed');
+      return failure('SOURCE_EXPIRED');
+    });
+    await assert.rejects(session().run({ path }), /changed before upload/);
+    assert.deepEqual(calls, ['video_view']);
+    assert.deepEqual(JSON.parse(fs.readFileSync(cache, 'utf8')), {});
+  });
+
+  test('a later cached page expiring restarts the original window without leaking partial media', async t => {
+    const { session, path, calls, replies, failure, rpc } = uploadFixture(t);
+    await session().run({ path });
+    calls.length = 0;
+    replies.push(rpc({ content: [head({ next_cursor: 'p2', duration_seconds: 2 })] }),
+      failure('SOURCE_NOT_FOUND', { message: 'Video source not found.' }));
+    const result = receipt(await session().run({ path, end: 1 }));
+    assert.equal(result.duration_seconds, 1);
+    assert.equal(result.upload_reused, undefined);
+    assert.deepEqual(calls, ['video_view', 'video_view', ...freshCalls]);
+  });
+
+  test('a repeated expiry cannot trigger another upload, and expiry after an identity change cannot upload at all', async t => {
+    const { session, path, calls, replies, failure } = uploadFixture(t);
+    await session().run({ path });
+    calls.length = 0;
+    const expired = failure('SOURCE_EXPIRED');
+    replies.push(expired, expired);
+    await assert.rejects(session().run({ path }), /SOURCE_EXPIRED/);
+    assert.deepEqual(calls.splice(0), ['video_view', ...freshCalls]);
+    const { run, ctx } = session();
+    replies.push(() => {
+      ctx.modelRegistry.getApiKeyAndHeaders = async () => ({ ok: true, apiKey: token('changed') });
+      return expired;
+    });
+    await assert.rejects(run({ path }), /access changed/);
+    assert.deepEqual(calls, ['video_view']);
+  });
+
+  test('denial, mixed errors, opaque failures and malformed or non-expiry responses never evict or upload', async t => {
+    const { session, fs, path, cache, calls, replies, failure } = uploadFixture(t);
+    await session().run({ path });
+    calls.length = 0;
+    const sealed = fs.readFileSync(cache, 'utf8');
+    for (const [reply, pattern] of [
+      [new Response('SOURCE_EXPIRED', { status: 403 }), /restricted/],
+      [failure('SOURCE_EXPIRED', { policy_denied: true }), /restricted/],
+      [failure('SOURCE_EXPIRED', { warning: 'other' }), /integrity/],
+      [failure('SOURCE_EXPIRED', { message: 'rate limited' }), /technical.*Do not reupload/],
+      [failure('INVALID_ARGUMENT', { message: 'SOURCE_EXPIRED' }), /opaque/],
+      [failure('INVALID_CURSOR'), /technical/],
+      [new Response('{"error_code":"SOURCE_EXPIRED"'), /integrity/],
+    ]) {
+      replies.push(reply);
+      await assert.rejects(session().run({ path }), pattern);
+      assert.deepEqual(calls.splice(0), ['video_view']);
+      assert.equal(fs.readFileSync(cache, 'utf8'), sealed);
+    }
+  });
+
+  test('only the most recent 64 uploads are retained, and a failed seal never becomes plaintext', async t => {
+    const { fs, cache, dir, join } = uploadFixture(t);
+    const references = require('../tools/pi/video/references.js');
+    const refs = references({}, async () => 'QUJD');
+    const state = { stage: 'ready', ref: 'sediment://private' };
+    await refs.uploadCache('p', '0').remember(state);
+    const before = Object.keys(JSON.parse(fs.readFileSync(cache, 'utf8')))[0];
+    for (let i = 1; i <= 64; i++) await refs.uploadCache('p', String(i)).remember(state);
+    const entries = JSON.parse(fs.readFileSync(cache, 'utf8'));
+    assert.equal(Object.keys(entries).length, 64);
+    assert.equal(entries[before], undefined);
+    const failed = references({}, async () => { throw new Error('DPAPI unavailable'); });
+    await failed.uploadCache('p', '65').remember(state);
+    assert.deepEqual(JSON.parse(fs.readFileSync(cache, 'utf8')), entries);
+    assert.deepEqual(fs.readdirSync(join(dir, 'agent-sync')), ['pi-video-uploads.json']);
+  });
+}
 
 test('an upload requires exact approval; only active matching calls receive media', async t => {
   const { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } = require('node:fs');

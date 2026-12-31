@@ -1,8 +1,9 @@
 'use strict';
 
 const { execFile } = require('node:child_process');
-const { createHash } = require('node:crypto');
-const { join } = require('node:path');
+const { createHash, randomUUID } = require('node:crypto');
+const fs = require('node:fs/promises');
+const { join, relative } = require('node:path');
 
 const legacy = 'agent-sync.video_view.v1';
 const tag = 'agent-sync.video_view.v2';
@@ -38,6 +39,80 @@ function validState(state) {
   return state.stage === 'ready' && typeof state.ref === 'string' && state.ref.trim() && !/https?:|[?&]sig=/i.test(state.ref);
 }
 
+// This is an expendable index, not a session store. Concurrent snapshots can
+// lose a hit, never expose a partial write or authenticate a different binding.
+const cacheTag = 'agent-sync.video_view.upload.v1';
+const maxEntries = 64;
+
+async function readIndex(file) {
+  let handle;
+  try {
+    const stat = await fs.lstat(file);
+    if (!stat.isFile() || stat.size > maxEntries * 33000) return new Map();
+    handle = await fs.open(file, 'r');
+    const bytes = Buffer.alloc(stat.size);
+    const { bytesRead } = await handle.read(bytes);
+    if (bytesRead !== stat.size) return new Map();
+    const entries = Object.entries(JSON.parse(bytes.toString('utf8')));
+    if (entries.length <= maxEntries && entries.every(([key, value]) =>
+      key.length === 44 && base64(key) && base64(value))) return new Map(entries);
+  } catch { /* Missing, unreadable or corrupt. */ }
+  finally { await handle?.close(); }
+  return new Map();
+}
+
+function uploadCache(principal, sha256, protect) {
+  const root = process.env.LOCALAPPDATA;
+  if (process.platform !== 'win32' || !/^[a-z]:[\\/][^:]+$/i.test(root)) return;
+  const dir = join(root, 'agent-sync');
+  const file = join(dir, 'pi-video-uploads.json');
+  const key = digest([principal, sha256]);
+  const entropy = digest([cacheTag, principal, sha256]);
+  let hit;
+
+  async function update(sealed) {
+    await fs.mkdir(dir, { recursive: true });
+    if (relative(dir, await fs.realpath(dir))) return;
+    const entries = await readIndex(file);
+    if (!sealed && entries.get(key) !== hit) return;
+    entries.delete(key);
+    if (sealed) entries.set(key, sealed);
+    if (entries.size > maxEntries) entries.delete(entries.keys().next().value);
+    const temp = file + '.' + randomUUID() + '.tmp';
+    const handle = await fs.open(temp, 'wx', 0o600);
+    try {
+      try { await handle.writeFile(JSON.stringify(Object.fromEntries(entries))); }
+      finally { await handle.close(); }
+      await fs.rename(temp, file);
+    } finally { await fs.unlink(temp).catch(() => {}); }
+  }
+
+  return {
+    async lookup() {
+      try {
+        if (relative(dir, await fs.realpath(dir))) return;
+        const sealed = (await readIndex(file)).get(key);
+        if (!sealed) return;
+        const raw = await protect(false, sealed, entropy);
+        const state = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
+        if (state.stage !== 'ready' || !validState(state)) return;
+        hit = sealed;
+        return state;
+      } catch { /* Never trust a reference that cannot be opened. */ }
+    },
+    async remember(state) {
+      if (state.stage !== 'ready' || !validState(state)) return;
+      try {
+        const sealed = await protect(true, Buffer.from(JSON.stringify(state)).toString('base64'), entropy);
+        if (base64(sealed)) await update(sealed);
+      } catch { /* No plaintext fallback. */ }
+    },
+    async evict() {
+      if (hit) await update().catch(() => {});
+    },
+  };
+}
+
 // Authenticate the append-only checkpoint chain. Pi custom entries stay outside
 // model context. A copied, relabelled or reordered checkpoint must not open.
 function receipt(ctx, principal, alias) {
@@ -65,6 +140,7 @@ function receipt(ctx, principal, alias) {
 module.exports = function references(pi, protect = dpapi) {
   const cache = new Map();
   return {
+    uploadCache: (principal, sha256) => uploadCache(principal, sha256, protect),
     async remember(ctx, principal, alias, state) {
       if (!validState(state)) throw new Error('Invalid video reference.');
       const current = receipt(ctx, principal, alias);

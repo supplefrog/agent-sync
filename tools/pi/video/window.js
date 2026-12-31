@@ -1,7 +1,7 @@
 'use strict';
 
 const { frameLabel, audioLabel, inspectPage, makeResult } = require('./media.js');
-const { check, diagnostic, errorKind, MAX_PAGE_BYTES } = require('./hosted.js');
+const { check, diagnostic, errorKind, sourceExpired, MAX_PAGE_BYTES } = require('./hosted.js');
 
 // Pi sees only a receipt until the request hook runs. Reserve room for the answer and
 // other tools, including video calls in this turn that Pi hasn't accounted for yet.
@@ -193,6 +193,7 @@ async function readWindow(read, alias, request, budget, saved) {
     header.source_fps = fps;
   }
   if (saved === false) header.reference_saved = false;
+  if (request.reused) header.upload_reused = true;
   const seen = new Set([cursor]);
   const media = [];
   const deadline = performance.now() + 60_000;
@@ -202,6 +203,7 @@ async function readWindow(read, alias, request, budget, saved) {
     try {
       blocks = await read({ start, end, resolution, fps, modalities, cursor });
     } catch (error) {
+      if (request.reused && sourceExpired(error)) throw error;
       const kind = errorKind(error);
       if (!pages || (kind !== 'technical' && kind !== 'opaque')) throw error;
       failure = { kind, message: diagnostic(error) };

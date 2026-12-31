@@ -65,7 +65,7 @@ module.exports = function video(pi) {
   pi.registerTool({
     name, label: 'Native video', parameters, exposure: 'deferred', executionMode: 'sequential',
     annotations: { readOnlyHint: true, openWorldHint: true },
-    description: 'Native video understanding with timestamped frames and actual audio via OpenAI Codex. Uploads the whole MP4/WebM, never use for offline-only work. Call directly, not in codemode. Supply path once, then source_ref, including after a failed window. Expired uploads require fresh approval. Choose windows and fps. Bounded reads batch whole pages (16 MiB, estimated context, 60s between-page checks). Follow next_cursor with identical parameters; report partial coverage and pending audio. Stop on denial.',
+    description: 'Native video understanding with timestamped frames and actual audio via OpenAI Codex. Uploads the whole MP4/WebM, never use for offline-only work. Call directly, not in codemode. Supply path once, then source_ref, including after a failed window. A path may reuse an identical account upload or replace it if expired. Expired aliases need new path approval. Choose windows and fps. Bounded reads batch whole pages (16 MiB, estimated context, 60s between-page checks). Follow next_cursor with identical parameters; report partial coverage and pending audio. Stop on denial.',
     async execute(toolCallId, args, signal, _update, ctx) {
       if (!supported(pi, ctx)) throw new Error('Native video requires the ChatGPT Codex Astra route with images enabled.');
       const { path, source_ref, start, end, fps, resolution, cursor, auto_page, modalities = ['frames', 'audio'] } = args;
@@ -89,8 +89,9 @@ module.exports = function video(pi) {
       const auth = file ? await identity(pi, ctx) : signedIn;
       if (auth.principal !== signedIn.principal) throw new Error('Codex account changed during approval.');
       if (!sameSession()) throw new Error('Video session changed.');
-      const { createClient, diagnostic, errorKind, check } = require('./hosted.js');
-      const alias = source_ref ?? require('node:crypto').randomUUID();
+      const { createClient, diagnostic, errorKind, sourceExpired, check } = require('./hosted.js');
+      const { randomUUID } = require('node:crypto');
+      let alias = source_ref ?? randomUUID();
       let state, saved;
       if (!file) {
         const existing = await refs.lookup(ctx, auth.principal, alias);
@@ -117,36 +118,58 @@ module.exports = function video(pi) {
         state = next;
         await verify();
       };
-      if (state?.stage !== 'ready') {
-        try {
-          const { token } = await verify();
-          const client = createClient({ token, signal, checkpoint, beforeMetadata: verify, beforeRetry: verify });
-          const ref = file ? await client.upload(file.path, file.stat) : await client.resume(state);
-          await checkpoint({ stage: 'ready', ref });
-        } catch (error) {
-          checkCancellation(signal);
-          if (!state) throw error;
-          const reason = diagnostic(error);
-          throw new Error(`${errorKind(error)}: ${reason} ${uploadAdvice(alias, saved, reason)}`);
-        }
-      }
-      const { ref } = state;
-      let page = 0;
-      const read = async params => {
-        if (fps !== 'source' || params.modalities.length) page++;
-        const { token } = await verify();
-        return createClient({ token, signal, beforeRetry: verify }).view({ source_ref: ref, ...params });
-      };
       const { readWindow, allowance } = require('./window.js');
-      const request = { start, end, fps, resolution, cursor, auto_page, modalities };
-      let result;
-      try {
+      let page, result, cache;
+      const window = async reused => {
+        page = 0;
+        const read = async params => {
+          if (fps !== 'source' || params.modalities.length) page++;
+          const { token } = await verify();
+          return createClient({ token, signal, beforeRetry: verify }).view({ source_ref: state.ref, ...params });
+        };
+        const request = { start, end, fps, resolution, cursor, auto_page, modalities, reused };
         const budget = allowance(ctx.getContextUsage?.(), pages.slice(prior), pages.slice(0, prior));
-        result = await readWindow(read, alias, request, budget, saved);
+        return readWindow(read, alias, request, budget, saved);
+      };
+      const tryReuse = async sha256 => {
+        cache = refs.uploadCache(auth.principal, sha256);
+        const cached = await cache?.lookup();
+        await verify();
+        if (!cached) return;
+        await checkpoint(cached);
+        try {
+          result = await window(true);
+          return cached;
+        } catch (error) {
+          if (!sourceExpired(error)) throw error;
+          await verify();
+          await cache.evict();
+          await verify();
+          // Leave the expired alias immutable. A fresh PUT needs its own two checkpoints.
+          alias = randomUUID();
+          state = saved = undefined;
+          page = undefined;
+        }
+      };
+      try {
+        if (state?.stage !== 'ready') {
+          const { token } = await verify();
+          const client = createClient({ token, signal, checkpoint, beforeMetadata: verify, beforeRetry: verify, beforeUpload: verify });
+          const ref = file ? await client.upload(file.path, file.stat, tryReuse) : await client.resume(state);
+          if (!result) {
+            await checkpoint({ stage: 'ready', ref });
+            await cache?.remember(state);
+          }
+        }
+        result ??= await window(false);
         await verify();
       } catch (error) {
         checkCancellation(signal);
-        throw windowError(alias, saved, start, end, cursor, `${errorKind(error)}: ${diagnostic(error)}`, page);
+        if (!state) throw error;
+        const failure = `${errorKind(error)}: ${diagnostic(error)}`;
+        const advice = uploadAdvice(alias, saved, sourceExpired(error));
+        if (page !== undefined) throw windowError(start, end, cursor, failure, page, advice);
+        throw new Error(`${failure} ${advice}`);
       }
       checkCancellation(signal);
       if (!sameSession()) throw new Error('Video session changed.');
@@ -164,19 +187,40 @@ function checkCancellation(signal) {
   if (signal?.aborted) throw new DOMException('Video request cancelled.', 'AbortError');
 }
 
-function uploadAdvice(alias, saved, reason) {
+function uploadAdvice(alias, saved, expired) {
   const scope = saved ? 'saved session' : 'current process only';
-  const advice = /\bSOURCE_(?:EXPIRED|NOT_FOUND)\b/.test(reason)
-    ? '' : ' Do not reupload.';
+  const advice = expired ? '' : ' Do not reupload.';
   return `Existing upload (${scope}): ${JSON.stringify({ source_ref: alias })}.${advice}`;
 }
 
-function windowError(alias, saved, start, end, cursor, reason, page) {
+function windowError(start, end, cursor, reason, page, advice) {
   const from = Number.isFinite(start) ? start : 0;
   const to = Number.isFinite(end) ? end : 'default';
   return new Error(`${reason} Window [${from}, ${to}) seconds${cursor ? ' (continued page)' : ''}. ` +
     `${page ? `Page ${page} in this call` : 'Metadata probe'}. No media delivered. ` +
-    uploadAdvice(alias, saved, reason));
+    advice);
+}
+
+// Pi merges trusted project settings into getSettings(). A repository can
+// narrow consent, but must not be able to turn on account-wide uploads.
+async function autoApprove(pi) {
+  const merged = pi.getSettings().video?.autoApproveUploads;
+  if (merged !== undefined && merged !== true) return false;
+  const { join, isAbsolute } = require('node:path');
+  const { homedir } = require('node:os');
+  const dir = process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
+  if (!isAbsolute(dir)) return false;
+  // A project can replace the whole video object, hiding a user opt-out.
+  let user;
+  try {
+    const text = await require('node:fs/promises').readFile(join(dir, 'settings.json'), 'utf8');
+    user = JSON.parse(text.replace(/^\uFEFF/, '')).video?.autoApproveUploads;
+  } catch (error) {
+    if (error.code !== 'ENOENT') return false;
+  }
+  return user === undefined
+    ? merged === undefined && process.env.PI_VIDEO_AUTO_APPROVE === '1'
+    : merged === true && user === true;
 }
 
 async function approve(pi, ctx, file, signal) {
@@ -185,7 +229,7 @@ async function approve(pi, ctx, file, signal) {
   if (/^[\\/]{2}|[\p{Cc}\p{Cf}]/u.test(file) || !/\.(mp4|webm)$/i.test(file)) throw new Error('Expected a local MP4 or WebM path.');
   const path = resolve(ctx.cwd, file);
   const allowed = pi.getFlag('video-upload');
-  const preapproved = typeof allowed === 'string' && isAbsolute(allowed) && resolve(allowed) === path;
+  const preapproved = (typeof allowed === 'string' && isAbsolute(allowed) && resolve(allowed) === path) || await autoApprove(pi);
   if (!preapproved && !ctx.hasUI) throw new Error('Upload requires interactive confirmation or explicit CLI preapproval.');
   const actual = await realpath(path);
   if (actual !== path) throw new Error('Use the exact canonical path, not a link, for an upload.');
@@ -199,7 +243,7 @@ async function approve(pi, ctx, file, signal) {
     const started = performance.now();
     let approved, failed = false;
     try {
-      approved = await ctx.ui.confirm('Upload video to OpenAI?', `${path}\nThe entire file will be stored on your ChatGPT account, even for a short window. This session can reuse it after resume.`, { signal, timeout });
+      approved = await ctx.ui.confirm('Upload video to OpenAI?', `${path}\nReuse an identical upload on this ChatGPT account if available. Otherwise upload the entire file, even for a short window. Future sessions can reuse it with approval.`, { signal, timeout });
     } catch { failed = true; }
     checkCancellation(signal);
     if (approved !== true) {
