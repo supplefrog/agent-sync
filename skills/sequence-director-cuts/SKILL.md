@@ -11,7 +11,7 @@ Before sensitive material, verify the [official transformation rule and limits](
 
 ## 1. Establish the clock
 
-Originals are read-only. Create a fresh private run dir (`runs/` if present) outside source parents and protected roots; guard outputs via the safety helper. Write only absolute, new, unlinked local outputs. Honor `VIDEO_PIPELINE_PROTECTED_ROOTS` (OS separator) and `--protected-roots <file>` (1 root/line; `#` whole-line comments). Keep media, notes and maps private.
+Originals are read-only. Create a fresh private run dir (`runs/` if present) outside source parents and protected roots; guard outputs via the safety helper. Write only absolute, new, unlinked local files. Honor `VIDEO_PIPELINE_PROTECTED_ROOTS` (OS separator) and `--protected-roots <file>` (1 root/line; `#` comments). Keep media, notes and maps private.
 
 From this skill dir (Python 3.11+, FFmpeg/ffprobe with libx264, AAC, drawtext):
 
@@ -26,7 +26,7 @@ Record SHA-256, size, stream starts, A/V offset, cadence, drift, discontinuities
 
 Discover Pi `video_view` via `tool_search`; call directly with OpenAI ChatGPT sign-in and high reasoning. Get interactive consent **per whole file** (source, part, proxy, render) unless `video.autoApproveUploads` or CLI preapproval is set (short reads still upload the whole file or reuse a DPAPI cache for same account + SHA-256). Reuse `source_ref` in-session even after read errors; never reupload on failed reads. Expired uploads fall back once if auto-approved, else need consent.
 
-Near damage, survey only `diagnose_decode.py` `safe_windows` (~10s). Never read/cut into `unresolved`, end on a fault edge, narrow survey margins, or narrow a post-fault start edge (risks hosted `opaque`). Only if a shortlisted clip's speech/beat crosses a trailing `safe_windows` end edge: rerun `--window --seconds 0.25 --margin 1` (OUT only; never probe inside `<1s` of `unresolved` on hosted reads), watch that extension at `fps: "source"`, and verify the extended keep with `--cut IN OUT --require-audio`. `coverage.error_kind`: `technical` permits another safe window; `opaque` stops and asks user; `restricted`/`integrity` stops immediately.
+Near damage, survey only `diagnose_decode.py` `safe_windows` (~10s). Never enter `unresolved`, end on a fault edge, narrow survey margins or narrow a post-fault start edge. Only if a shortlisted clip's speech/beat crosses a trailing end edge: rerun `--window --seconds 0.25 --margin 1` (OUT only; never `<1s` from `unresolved`), watch at `fps: "source"`, and `--cut --require-audio` verify the keep. On a verified viewing copy (`strict_decode_ok` + `video_alignment: verified`), read whole seconds spanning >=3s (start earlier near EOF). `error_kind`: `technical` permits another safe window; `opaque` stops and asks user (exception: on a verified copy, if a `<3s` window returned `opaque` with no page, widen once to whole-second `>=3s`; second `opaque` or any original `opaque` stops); `restricted`/`integrity` stops immediately.
 
 Survey scope with picture+sound (`start`, `end` seconds; numeric `fps`). Low rates only locate activity; shorten windows before thinning motion. Follow `next_cursor` as `cursor` with identical settings/ref. Check picture times, audio intervals, gaps and errors even without cursor; pending audio != silence. Count only delivered passages.
 
@@ -75,18 +75,18 @@ Omit `--baseline` for one plan; compare like versions. When revising, shortlist 
 python -B scripts/edit_tools.py strip <original> --at 12.4 --window 0.8 --max-frames 12 --output <new.png>
 ```
 
-For permitted non-explicit footage, inspect strips + waveform for boundary precision only, never selection. Skip strips on explicit footage; verify disputed edges via `video_view` (`fps: "source"`). Narrow window if `all_frames` is false. Mark `verified` only after matching consecutive original pictures across each edge (or verified endpoint). Run strict single-thread null-sink A/V decode and picture-count checks per keep; report gaps, faults and uncertain sounds. Decode pass proves neither delivery nor accuracy.
+For permitted non-explicit footage, inspect strips + waveform for boundary precision only, never selection. Skip strips on explicit footage; check disputed edges via `video_view` (`fps: "source"`). Narrow window if `all_frames` is false. Mark `verified` only after matching consecutive original frames across each edge (or endpoint). Run strict single-thread null-sink A/V decode and frame-count checks per keep; report gaps, faults and uncertain sounds. Decode pass proves neither delivery nor accuracy.
 
 ## 5. Cold read, playback and Tier 3 Closed Loop
 
-**Cold read (no render):** when available under the same consent, a fresh blind Astra context with only brief and ordered intervals watches kept source windows in order (no render/proxy/export), flags drops or repeats, and listens >=4s past each speech out-point for unfinished thoughts. Revise what the source confirms (1 round); report if unavailable.
+**Cold read (no render):** under the same consent, a fresh blind Astra context with only brief and ordered intervals watches kept source windows in order (no render/proxy/export), flags drops/repeats and listens >=4s past each speech OUT. Revise confirmed issues (1 round); report if unavailable.
 
-For authorized non-explicit footage only, render a scratch preview in the run dir (skip renders and Tier 3 uploads on explicit footage: text plan only). Pass each original once (bare path if single source). Local CLI checks hashes, audio mix and decode; never uploads.
+For authorized non-explicit footage only, render a scratch preview in the run dir (skip renders/Tier 3 uploads on explicit footage: text plan only). Pass each original once (bare path if single). Local CLI checks hashes, audio mix and decode; never uploads.
 
 ```text
 python -B scripts/edit_tools.py preview timeline.json --source main=<original> --source side=<other> --output <new.mp4> --map-output <new.json>
 ```
 
-Play inline when permitted. For Tier 3, get separate consent per preview upload. Fresh blind Astra sees clean preview **first** (no source notes/intent/map), honoring DPAPI binding and consent (1 upload/round, <=2 rounds, no transferable refs). Ask for a retelling and confusing beats, repeats or bad joins by output time; check A/V coverage. Map findings to originals, verify, revise and revalidate.
+Play inline when permitted. For Tier 3, get separate consent per preview upload. Fresh blind Astra sees clean preview **first** (no notes/intent/map), honoring DPAPI binding and consent (1 upload/round, <=2 rounds, no transferable refs). Ask for a retelling and confusing beats, repeats or bad joins by output time; check A/V coverage. Map to originals, verify, revise and revalidate.
 
-Return one ordered proposal unless variants were asked. Lead with source intervals and why the cut works; distinguish proposed, rendered and reviewed spans; include coverage and unresolved issues (including fault-truncated speech). Only the user approves.
+Return one ordered proposal unless variants were asked. Lead with intervals and why the cut works; distinguish proposed, rendered and reviewed spans; include coverage and unresolved issues (including fault-truncated speech). Only the user approves.
