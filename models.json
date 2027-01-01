@@ -2,26 +2,26 @@
   "roles": {
     "lead":          {"provider": "antigravity", "model": "gemini-4-neon"},
     "lead_dense":    {"provider": "antigravity", "model": "gemini-pro-orchestrator-neon"},
-    "builder":       {"provider": "antigravity", "model": "gemini-4-neon"},
+    "builder":       {"provider": "claudeAgent", "model": "claude-opus-5-6"},
     "builder_codex": {"provider": "codex", "model": "gpt-6.3-astra"},
-    "partner":       {"provider": "claudeAgent", "model": "claude-opus-5-6"},
-    "critic":        {"provider": "claudeAgent", "model": "claude-opus-5-6"},
+    "partner":       {"provider": "pi", "model": "openai-codex/gpt-6.3-astra"},
+    "critic":        {"provider": "pi", "model": "openai-codex/gpt-6.3-astra"},
     "titles":        {"provider": "claudeAgent", "model": "claude-sonnet-5-6", "effort": "low"},
     "images":        {"via": "T3 browser", "label": "ChatGPT Images 2.6"}
   },
-  "council": ["lead", "builder_codex", "partner"],
-  "newThread": "builder",
+  "council": ["lead", "builder", "partner"],
+  "newThread": "lead",
   "harness": {
     "pi": {"provider": "openai-codex", "model": "gpt-6.3-astra", "effort": "high"},
     "codex": {"model": "gpt-6.3-astra", "effort": "high"}
   },
   "seen": {
-    "gpt-6.3-astra": "Codex builder and standalone defaults",
+    "gpt-6.3-astra": "Partner, critic, fallback builder and standalone defaults",
     "gpt-6.2-astra": "Previous builder",
     "gpt-6.2-sol": "Known alternative",
-    "claude-opus-5-6": "Partner and critic",
+    "claude-opus-5-6": "Primary builder",
     "claude-sonnet-5-6": "Titles",
-    "gemini-4-neon": "Lead and builder",
+    "gemini-4-neon": "Lead and new threads",
     "gemini-pro-orchestrator-neon": "Dense coordination"
   }
 }

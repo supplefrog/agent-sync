@@ -363,7 +363,7 @@ class LintAgentSyncTests(unittest.TestCase):
                 {"seen": {**data["seen"], "new-id": "x" * 121}},
                 {"seen": {}}, {"newThread": "missing"}, {"newThread": "images"},
                 {"council": ["lead", "lead_dense", "partner"]},
-                {"council": ["lead", "builder", "partner"]},
+                {"council": ["lead", "partner", "critic"]},
                 {"council": ["partner", "lead", "unknown"]},
                 {"roles": {}}, {"harness": {}}, {"padding": "x" * 3000},
             ):
