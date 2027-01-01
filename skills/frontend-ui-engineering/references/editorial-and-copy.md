@@ -2,7 +2,7 @@
 
 Load for Route 1: editorial, commerce, venues, portfolios, and software marketing. These are tests to run on the rendered page, not a section template.
 
-## 1. Turn a Sparse Prompt into a Sharp Offer
+## 1. Ground the Offer & Study Real Peers First
 
 Before layout, answer four questions privately in one sentence each:
 
@@ -13,19 +13,24 @@ Before layout, answer four questions privately in one sentence each:
 
 Take answers from the brief first. Fill gaps with reversible creative choices, never with invented facts. If a missing price, date, address, or policy matters to the decision, write honest copy that works without it and name the gap in your handoff. Keep assumptions, strategy notes, and talk about the design out of visitor copy.
 
-## 2. Copy Tests
+**Anchor in real references, then compose freshly:** when network access allows, inspect one or two real flagship sites in this domain (for practical conventions: venue transit/pricing, product specs/shipping, audio limits) and one outside field for pacing or ending structure. Note what makes their elements belong together, then close them and design originally for this brief.
+
+## 2. Copy & Cohesive Opening Grammar
 
 - **Hide the logo:** cover the brand name on the opening screen. At least one visible detail should now be false for a competitor. "Crafted with care" fails; the actual material, route, dish, or limit passes.
 - **Cover the paragraph:** hide the body text. Headings, labels, and controls should still say what each part is and what each click does.
+- **Direct, unforced headlines:** write one clear headline in ordinary language. Avoid reflex paired-fragment slogans ("Cut X. Keep Y.") and decorative colored or italic accent words pasted onto a generic title; use italic or color contrast only when it genuinely belongs to the typographic system.
+- **One visual world from header to footer:** make background art, surface ground, type voice, placement, and controls belong to the same subject. Never mash an unrelated scenic illustration behind a software card, or paste a dark moody banner over a generic white grid with no shared ground, tone, or motif carrying through the page.
 - **Follow the action:** use the same verb from the first button to the confirmation. "Save draft" ends in "Draft saved", never "Sent" or "Booked". If nothing leaves the browser, say so beside the button and offer a real export, copy, or contact route.
 - **Terms beside the choice:** put dates, prices, units, sizes, and limits next to the control they affect, not in a footnote or a later section.
 - **Read it aloud:** use plain everyday sentences with specific nouns. Use zero em dashes. Skip eyebrow labels, decorative section numbers, stacked slogans, and FAQs nobody asked for. Cut any sentence that only praises the offer.
 
-## 3. Pace the Whole Visit
+## 3. Pace the Whole Visit (Earn Real Below-the-Fold Depth)
 
-There is no right number of sections. Each one must add something the reader did not have: new evidence, a real comparison, a working choice, or a change of scale (the whole place, then one joint or one plate).
+Full public sites, venues, shops, and product landing pages should not stop at a single-screen hero or bare widget (unless explicitly scoped to a single screen). Without padding to an arbitrary section count, earn real multi-act proof below the fold so `inside` has genuine substance:
 
-- Name what each section adds in a few words. If two answers match, merge them.
+- Give each stretch a distinct job the opening could not finish: a real side-by-side comparison (e.g. vessel sizes at one scale, before/after boundaries), a material or mechanism close-up, honest practical details (transit, doors-open times, shipping totals, care, or acoustic/tool limits), and a carried closing view.
+- Name what each stretch adds in a few words. If two answers match, merge them.
 - Avoid repeating the same composition. A run of text-beside-photo splits or card trios reads as one section copied. Change what the eye does as well as which side the picture is on.
 - Give the middle the strongest proof. View it alone: if it could sit on any site in the category, it needs better material, not more decoration.
 - Let quiet passages stay short. Empty height is not pacing.
