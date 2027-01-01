@@ -4,7 +4,9 @@ Load whenever crafting WebGL2 shaders, 3D/optical/acoustic instruments, machined
 
 ## 1. Real-Time WebGL2 (`#version 300 es`) & Hybrid GPU Architectures
 
-Push beyond flat CSS gradients and static one-shot 2D drawings. Choose the GPU architecture that makes the product's core mechanism unmistakable at 60–144 FPS:
+Push beyond flat CSS gradients and static one-shot 2D drawings. Choose the GPU architecture that makes the product's core mechanism unmistakable at 60–144 FPS.
+
+**Recipes are options, not a signature.** Use one only when this subject's real mechanism calls for it. A refractive inspect loupe, cutaway, or patch cable that would fit an unrelated brief equally well is a crutch: find the interaction native to this subject.
 
 | Architecture | Proven Execution Recipe | Common Trap to Kill in `1:1` Crop |
 |---|---|---|
@@ -37,6 +39,6 @@ Load whenever a UI ships interactive micro-foley, playable instruments, or live 
 - **3D shadow-catchers over 2D backdrops:** Guard shadow-map lookups outside `[0, 1]^3` as lit (preventing sky streaks), and fade ground shadow-catcher alpha radially beyond the subject footprint and strictly below any horizon across 360° orbit.
 - **Extreme-state & `1:1` inspection:** Never certify from `t = 0` alone. Inspect hover sweep, direct drag, primary action, deep state, extreme orbit/pan angles, a **`1:1` center detail crop**, and `390×844` mobile to catch aliasing, collision overlap, dead controls, and low-contrast overlays.
 
-## 5. Standing Static Render-Quality Defaults (Mode B Tuning Labs Only)
+## 5. Standing Static Render-Quality Defaults (Route 4 Tuning Labs Only)
 
 Only when building static procedural shader/Canvas inspection labs with explicit render-quality controls (never blindly on live `100dvh` animated worlds): default to **3× physical width and height** (**9× pixel area**), genuine **2× extra supersampling** into the backing store (never upscale a coarse grid), **Tent** display filter, **SMAA off**, **MSAA off** (honestly labeled unavailable in Canvas 2D), and **zero temporal processing**. Expose Scale (`1x, 1.5x, 2x, 3x`), Extra SS, SMAA, MSAA, and live CSS/DPR/physical/backing-store telemetry honestly.

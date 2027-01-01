@@ -4,7 +4,7 @@ Load only when integrating raster photography, AI-generated imagery, mixed-media
 
 ## 0. Lookbook (Blank-Slate, Redesign & Major Upgrade)
 
-Use when a live user wants something new, a clean-slate redesign, or a major visual upgrade with no specific look chosen yet. The user-facing lead runs this; builders receive only the chosen direction.
+Use only in a live interactive session, when the user wants something new, a clean-slate redesign, or a major visual upgrade with no specific look chosen yet. Skip it on autonomous single-prompt runs, where nobody can answer: choose one direction and build. The user-facing lead runs this; builders receive only the chosen direction.
 
 1. **First reply: one inline sheet, three directions, one recommendation.** State the assumed user and core task in one line. Keep the name, content, and features identical. Vary what the user does first, the layout, and the visual medium, not just the palette. Show each opening screen with a short label and its signature interaction.
 2. **Use the cheapest medium that shows the difference.** Static HTML frames for apps, dashboards, and extensions, where real text and density decide. Generated concept plates when material, light, or 3D carries the idea.
@@ -16,8 +16,9 @@ Use when a live user wants something new, a clean-slate redesign, or a major vis
 ## 1. Medium Selection & Mixed-Media Cohesion
 
 - **Keep live behavior in code:** Use SVG, Canvas 2D, or WebGL2 for anything interactive, navigable, or state-driven (orbitable spaces, working instruments, live connectors, progressive drawing). Never replace interactive geometry with a static full-bleed wallpaper or stretch a low-resolution raster across panned/zoomed viewports.
-- **Use bespoke raster (`ChatGPT / GPT Images` via `AGENTS.md`) selectively:** Best for PBR 3D material maps wrapped onto lit meshes, contained physical artifacts/toned substrates, or upfront art-direction studies to verify proportion and lighting before coding. Brief audience, real copy, light direction, and medium harmony; inspect outputs for contrast traps before wiring; keep final text and controls in live semantic HTML.
+- **Use bespoke raster (the routed image tool in `AGENTS.md`) selectively:** Best for PBR 3D material maps wrapped onto lit meshes, contained physical artifacts/toned substrates, or upfront art-direction studies to verify proportion and lighting before coding. Brief audience, real copy, light direction, and medium harmony; inspect outputs for contrast traps before wiring; keep final text and controls in live semantic HTML.
 - **Unify layers deliberately:** Match contrast range, saturation ceiling, light temperature/direction, shadow contact, and grain scale across backdrop, subject, and UI. Pull back backdrop contrast so foreground actions dominate, or commit openly to coherent collage/print craft. Never drop ungraded high-contrast stock behind flat UI. For camera pan/orbit or 3D ground shadows, apply [physical-craft.md §4](physical-craft.md).
+- **Derive palette harmony from supplied imagery:** run `node "<skill>/scripts/palette_sample.cjs" <img1> [img2 ...] [--json] [--playwright-dir <dir>]` (uses trusted Playwright installs, `PLAYWRIGHT_NODE_MODULES`, or `--playwright-dir`) for `paper`, `ink`, and `accent` candidates.
 
 ## 2. Source Boundaries & Vetted Parts
 
