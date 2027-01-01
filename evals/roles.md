@@ -12,7 +12,11 @@ Take one model at a time. Claim its bare ID in `seen` with a short note in a **s
 
 ## Provenance and controls
 
-Record wall time, provider, effort, and token/cost (when reported) for every run so wins account for speed and spend, not quality alone. When separating raw model capability from skill lift (especially on Builder), run one stripped **no-skills** control alongside the normal skill run (or cross-check against the stripped WhichAI runs listed in [evals/README.md](README.md)).
+Record wall time, provider, effort, and token/cost (when reported) for every run so wins account for speed and spend, not quality alone. When separating raw model capability from skill lift (especially on Builder), run a **strong no-skills control** (explicit art-direction, responsive behavior, and browser self-check prompt) alongside the normal skill run (or cross-check against the stripped WhichAI runs listed in [evals/README.md](README.md)).
+
+## Frontier skill ablation (on Builder adoption)
+
+After switching the `builder` role to a new flagship line, run one automated skill-ablation pass before keeping legacy prose: test 3 anchor briefs (sparse public site, interactive/GPU build, operational workspace) comparing the current `frontend-ui-engineering` skill against the strong no-skills control at matched effort, plus 3 fresh draws of one open brief to detect emerging visual attractors. Prune any skill prose route that ties or loses to the strong no-skills control; keep executable outcome probes (`ui_live_probe.cjs`, `ui_audio_probe.cjs`) and add targeted checks only for verified regressions or batch repeats.
 
 ## Public screen
 
