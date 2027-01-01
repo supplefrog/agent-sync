@@ -1010,7 +1010,8 @@ function installPageLib({ cursorTag, keepOpen, haltOnError }) {
     let canvases = 0;
     for (const e of walk(document.body)) {
       if (e.tagName === 'CANVAS') canvases++;
-      if (e.tagName === 'IMG' && e.complete && e.naturalWidth === 0) brokenImages.push(e.getAttribute('src') || '(img)');
+      // A hidden slot with no source yet (a closed photo viewer) requested nothing, so nothing broke.
+      if (e.tagName === 'IMG' && e.complete && e.naturalWidth === 0 && (e.currentSrc || e.getAttribute('src') || visible(e))) brokenImages.push(e.getAttribute('src') || '(img)');
       // Authored text, not innerText: `text-transform: uppercase` would turn a "Todo" heading into TODO.
       const caps = textNodes(e).flatMap(n => n.data.match(/\b(TODO|FIXME)\b/g) || []);
       if (caps.length && visible(e)) caps.forEach(s => stubs.add(s));
@@ -1956,6 +1957,8 @@ async function main() {
     await page.mouse.move(drag.x, drag.y);
     await lib(page, 'settleFocus');
     let dragStart = 0, release = async () => {};
+    const openModals = () => page.evaluate(() => document.querySelectorAll('dialog:modal').length).catch(() => 0);
+    const modalsAtRest = await openModals();
     const dragged = await provoke(page, judge, take, {
       waitMs: 120, effects,
       act: async () => {
@@ -1967,6 +1970,11 @@ async function main() {
     shots.drag = dragged.shot;
     await release();
     await page.waitForTimeout(240);
+    // The drag can end as a click that opens a modal over every control. Escape is the reader's way out; a modal that refuses it still blocks.
+    if (await openModals() > modalsAtRest) {
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(240);
+    }
 
     // Full wheel scroll down and back up on whichever element really scrolls, before a click can swap the page.
     const scroller = await lib(page, 'refindScroller');

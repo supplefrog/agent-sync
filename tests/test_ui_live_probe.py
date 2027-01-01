@@ -188,6 +188,14 @@ def tall(css: str, extra: str, sections: int = 5) -> str:
 
 
 GATE_PAGES = {
+    "empty_slot_hidden": page("", "<main><h1>Photos</h1><p>Two prints.</p></main><dialog><img alt=''></dialog>"),
+    "empty_slot_shown": page("img{display:block;width:300px;height:200px}", "<main><h1>Photos</h1><img alt=''></main>"),
+    "hidden_missing_file": page("", "<main><h1>Photos</h1><p>Two prints.</p></main><dialog><img src='gone.png' alt=''></dialog>"),
+    **{name: page(
+        ".card{display:block;width:100%;height:80vh}",
+        "<main><button class='card' onclick=\"d.showModal()\">Monstera</button><button onclick=\"n.textContent++\">Save</button><p id='n'>0</p></main>"
+        f"<dialog id='d'{trap}><p>Water weekly.</p></dialog>",
+    ) for name, trap in (("drag_opens_panel", ""), ("drag_opens_trap", " oncancel='event.preventDefault()' onkeydown='event.preventDefault()'"))},
     "slow_clock_dead": page(
         "body{background:#111;color:#eee}canvas{display:block;width:100%;height:420px}button{padding:12px}",
         "<main><canvas id='c' width='800' height='420'></canvas><p id='t'>0</p><button>Launch</button></main><script>"
@@ -771,6 +779,8 @@ class GateProofTests(LiveProbeCase):
                 "slow_clock_dead": [*live, *desk], "clocks_dead": [*live, *popup], "clocks_working": [*live, *popup],
                 "bookkeeping_attr_dead": [*live, *popup], "styled_attr_working": [*live, *popup],
                 "drag_canvas": live, "right_canvas": [*live, *desk], "canvas_dead_button": [*live, *desk],
+                "drag_opens_panel": [*live, *desk], "drag_opens_trap": [*live, *desk],
+                "empty_slot_hidden": popup, "empty_slot_shown": popup, "hidden_missing_file": popup,
                 **dict.fromkeys(("seven_breakpoints", "root_24px", "root_62_5", "narrow_340", "modal", "dock", "dock_hides", "swapped", "white_24"), []),
             }.items()
         }
@@ -804,6 +814,16 @@ class GateProofTests(LiveProbeCase):
     def test_s2_working_stage_never_vouches_for_a_dead_button(self) -> None:
         run = self.failed("canvas_dead_button", 'dead interaction: no response beyond ambient motion from "Export"')
         self.assertTrue(run.telemetry["interaction"]["drag"]["responded"])
+
+    def test_s2_panel_opened_by_the_drag_is_closed_before_controls_are_judged(self) -> None:
+        run = self.passed("drag_opens_panel")
+        self.assertTrue(run.telemetry["interaction"]["controls"][0]["responded"])
+        self.assertIn("intercepts pointer events", self.failed("drag_opens_trap", "dead interaction").blockers)
+
+    def test_s2_only_a_hidden_image_without_a_source_is_not_broken(self) -> None:
+        self.passed("empty_slot_hidden")
+        self.failed("empty_slot_shown", "broken images (1): (img)")
+        self.failed("hidden_missing_file", "ERR_FILE_NOT_FOUND", "broken images (1): gone.png")
 
     def test_s3_assert_changed_rejects_hover_styling_and_auto_scroll(self) -> None:
         for name in ("hover_only", "hover_only_self", "fold_dead"):
