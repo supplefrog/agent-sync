@@ -1,0 +1,27 @@
+{
+  "role": "builder",
+  "brief": "loom",
+  "model": "gemini-4-neon",
+  "provider": "antigravity",
+  "effort": "high",
+  "date": "2027-01-01",
+  "artifact": "evals/baselines/builder-loom-gemini-4-neon/index.html",
+  "bytes": 91690,
+  "sha256": "fe01767e8010913c008cc9f34faa044b6332ef911a52f94887f26e11dd1fc99d",
+  "check_cjs": {
+    "passed": true,
+    "widths": [1280, 390, 640, 320, 1440],
+    "external_requests": 0,
+    "errors": 0
+  },
+  "ui_live_probe": {
+    "passed": true,
+    "blockers": 0,
+    "fps": 145,
+    "hoverDelta": 17835,
+    "dragDelta": 25524,
+    "actionDelta": 29848,
+    "desktopOverflowX": 0,
+    "mobileOverflowX": 0
+  }
+}
