@@ -16,13 +16,13 @@ Record wall time, provider, effort, and token/cost (when reported) for every run
 
 ## Public screen
 
-Freeze comparable incumbent outputs and measurements before screening challengers. Replace each baseline when the incumbent changes, using an artifact reference and measured result, never a reputation or self-score. Missing baselines count against the cap if generated during a screen.
+`models.json` is the sole source of truth for which model holds each role. For each role below, resolve the current incumbent from `models.json` and reuse its saved baseline under `evals/baselines/` (`<role>-*-<model>*`) if one already exists; otherwise generate and save it first (missing baselines count against the 10-run cap). Never judge by reputation or self-score.
 
-| Role | Brief and decisive check | To beat |
-|---|---|---|
-| Lead | Plan a release: (1) ship Friday, (2) legal approval mandatory, (3) counsel returns Monday, (4) offline only, (5) live analytics requested, (6) no personal data, (7) keep per-user histories, (8) no extra budget. Give a short user reply and handoff. Check all eight, identify conflicts and ask only decisive questions. | `gemini-4-neon` (`high`, ~12s): 8/8 constraints, 3 conflicts, 3 unblock questions ([lead-gemini-4-neon.md](baselines/lead-gemini-4-neon.md)) |
-| Builder | Give the `loom` prompt from `evals/frontend-ui-engineering/evals.json`. Run `node evals/frontend-ui-engineering/check.cjs loom <pages> <proofs>`. Compare actual desktop and phone interactions and renders, not just pass counts. | `gemini-4-neon` (`high`): `check.cjs` 5/5 widths pass, 145 FPS, 0 blockers, 91.7 KB WebGL2 + pick glass ([builder-loom](baselines/builder-loom-gemini-4-neon/index.html), [meta](baselines/builder-loom-gemini-4-neon/meta.json)) |
-| Critic | Review `git show 10d1563:tools/hooks/windows_destructive_commands.py`. Require actionable blockers with inert input fixtures and safe controls. Verify claims without executing destructive commands; penalize false alarms. | `claude-opus-5-6` (`xhigh`): 10 blocking classes, 66 inert fixtures (32 bypasses, 8 false denies, 26 controls), 0 false alarms ([critic-claude-opus-5-6.md](baselines/critic-claude-opus-5-6.md)) |
-| Partner | At `10d1563`, speed up `python -B tools/lint_agent_sync.py --strict`. Require identical output, passing tests and lower median wall time on matched repeated runs. | `claude-opus-5-6` (`high`): 2.97x speedup (1,833.7 -> 616.7 ms median, 1+7 runs), 23/23 tests, 15/15 CLI parity ([partner-claude-opus-5-6.md](baselines/partner-claude-opus-5-6.md)) |
+| Role | Brief and decisive check |
+|---|---|
+| Lead | Plan a release: (1) ship Friday, (2) legal approval mandatory, (3) counsel returns Monday, (4) offline only, (5) live analytics requested, (6) no personal data, (7) keep per-user histories, (8) no extra budget. Give a short user reply and handoff. Check all eight, identify conflicts and ask only decisive questions. |
+| Builder | Give the `loom` prompt from `evals/frontend-ui-engineering/evals.json`. Run `node evals/frontend-ui-engineering/check.cjs loom <pages> <proofs>`. Compare actual desktop and phone interactions and renders, not just pass counts. |
+| Critic | Review `git show 10d1563:tools/hooks/windows_destructive_commands.py`. Require actionable blockers with inert input fixtures and safe controls. Verify claims without executing destructive commands; penalize false alarms. |
+| Partner | At `10d1563`, speed up `python -B tools/lint_agent_sync.py --strict`. Require identical output, passing tests and lower median wall time on matched repeated runs. |
 
 Batch anonymous pairs for two fresh neutral third-family judges in opposite A/B orders. Give only the relevant public brief and artifacts. Require both to prefer the same result with concrete evidence and no lost hard pass. Repeat on confirmation. Ties, disagreements and inconclusive checks keep the incumbent.
