@@ -16,7 +16,7 @@ Record wall time, provider, effort, and token/cost (when reported) for every run
 
 ## Public screen
 
-`models.json` is the sole source of truth for which model holds each role. For each role below, resolve the current incumbent from `models.json` and reuse its saved baseline under `evals/baselines/` (`<role>-*-<model>*`) if one already exists; otherwise generate and save it first (missing baselines count against the 10-run cap). Never judge by reputation or self-score.
+`models.json` is the sole source of truth for which model holds each role. For each role below, resolve the current incumbent from `models.json` and generate fresh, matched incumbent vs. challenger outputs in a disposable folder on the same day and skill version (never judge by reputation or self-score).
 
 | Role | Brief and decisive check |
 |---|---|
