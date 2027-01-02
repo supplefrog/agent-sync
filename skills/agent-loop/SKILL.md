@@ -53,6 +53,7 @@ Split a slice again when its result has an "and" in it. Keep a slice whole when 
 ## 6. Keep going without the person
 
 - Before ending a turn with work left, make sure something will wake you: a running agent, or a scheduled task.
+- **Improving something in rounds (a hillclimb):** settle how a win is measured before the first change: a script, proven faults, or picks the person already made. Models liking it is not a measure. Choose the maker, the tester and the judge by what this job needs, from the notes under the Live models table, and from different families where more than one is able. Keep a change only if it wins by more than two identical runs differ, and confirm it on cases the loop never saw. Without such a measure, show the person two versions instead of climbing.
 - After two rounds without progress on a slice, use `invert`. For a real fork between different directions, use `council`.
 - Stop when the outside tester and a fresh blind reviewer find nothing that matters, or when more rounds stop making it better. Then tidy up worktrees and helper threads.
 - Report in a few plain lines: what they can open now, what got better, what is still weak, and what you will do next.
