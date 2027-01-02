@@ -37,8 +37,21 @@ a **premise check before line-level review**:
   that as the top blocker ahead of line-level bugs, and pause incremental
   patching until the architecture fork is resolved.
 
-Collect their responses and summarize the useful findings, disagreements, and
-recommended next steps. Do not wait idle: check each result against the code as
+Never vote. Keep every distinct finding, whoever raised it, and let a run decide:
+- Reproduce it with the smallest safe script that would show it, with and without
+  the change. Mark it unverified when no safe test exists; don't drop it. About half of the findings only one member raised turn out real.
+- Then check the docs, request and tests: of 24 faults two models had both
+  reproduced, 6 were documented, intended behaviour.
+- Severity labels and confident wording are not evidence either way.
+
+Measured on 16 real changes holding 30 proven faults, nits left out: one critic at
+`xhigh` found 26, three families together 28, a majority vote only 17 to 19.
+Everyone finds the worst ones; a vote loses the merely serious. So use the critic
+alone for routine code review, and a council for changes that are costly to undo
+or for choosing between directions, where the value is in the different ideas.
+
+Summarize what was proven, the real disagreements, and the recommended next
+steps. Do not wait idle: check each result against the code as
 it arrives, without editing files while another delegate still reviews the same
 checkout. If the user marks a delegate non-blocking, do not wait for it; treat a
 late result as feedback and omit its score.
