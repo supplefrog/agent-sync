@@ -623,7 +623,10 @@ class UILiveProbeTests(LiveProbeCase):
         self.assertIn("scrollSheet", run.telemetry["outputs"])
         self.assertGreater(run.telemetry["advisory"]["scrollFps"], 0)
         self.assert_motion(run, 1000, 702)  # explicit --width/--height win, padded to even for H.264
-        self.failed("late_error", "pageerror: late scroll error")
+        late = self.failed("late_error", "late scroll error")
+        # The phone view runs at the same time, so either one may report first; the desktop tour must report its own.
+        found = next(b for b in late.telemetry["blockers"] if b.startswith("pageerror: "))
+        self.assertIn("late scroll error", found.removeprefix("pageerror: ").split("; "))
         self.assertNotIn("scrollSheet", self.runs["todo"].telemetry["outputs"])
 
     def test_real_extension_popup_and_content_script(self) -> None:
