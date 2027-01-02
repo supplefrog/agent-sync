@@ -90,11 +90,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(json.loads((self.home / ".pi/agent/settings.json").read_bytes())["defaultModel"], new)
         self.assertEqual(tomllib.loads(self.codex.read_text())["model"], new)
         updated = json.loads(manifest.read_bytes())
-        expected_new_thread = shd.model_routes.selections(updated)["defaultModelSelection"]
-        self.assertEqual(json.loads(t3.read_bytes()), {**keep,
-            "defaultModelSelection": expected_new_thread,
-            "textGenerationModelSelection": {"instanceId": "claudeAgent", "model": data["roles"]["titles"]["model"],
-                                             "options": [{"id": "effort", "value": "low"}]}})
+        self.assertEqual(json.loads(t3.read_bytes()), {**keep, **shd.model_routes.selections(updated)})
         stats = shd.lint_repo(self.repo)["stats"]
         self.assertEqual(stats["always_loaded_bytes"], max(len(p.read_bytes()) for p in rules))
         def snapshot():
