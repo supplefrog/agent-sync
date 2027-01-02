@@ -132,6 +132,74 @@ class Runs(unittest.TestCase):
             self.assertIn("No switch", self.out.getvalue())
             self.assertLessEqual(max(self.calls()), most)
 
+    def test_a_titles_model_must_be_cheaper_as_good_and_grade_alike(self):
+        talks = [(f"t{n}", "2027-01-01", "proj", [f"please do task number {n:02} for me, it is important", f"task {n:02}" if n < 40 else "yes"])
+                 for n in range(50)]
+        same = {"0": 1, "1": 1, "2": None}
+        grades = {"via/small": same, "via/cheap": same, "via/lazy": same, "via/strict": dict.fromkeys("012"), "via/swapped": {"0": None, "1": 0, "2": 0}}
+        vague = {("via/vague", n) for n in range(10)} | {("via/cheap", 0)} | {("via/lazy", n) for n in range(40, 50)}
+        read = lambda number, said: number.get(said[0].capitalize(), 0)
+
+        def write(cmd, prompt, cwd, timeout):
+            if prompt == b.REVIEW:
+                return self.reply(cmd, prompt, cwd, timeout)
+            model, task = cmd[cmd.index("--model") + 1], b.re.search(r"task number (\d\d)", prompt)[1]
+            return session(json.dumps(dict(title=" " * int(task) if (model, int(task)) in vague else f"Task {task}")), "", self.prices.get(model, 0.5), model)
+
+        def ask(prompt, who):
+            if prompt.startswith(b.GRADE):
+                return grades[who[1]]
+            self.assertEqual(who, ("pi", "via/m"))  # the critic reads, never one of the two writers
+            data = json.loads(prompt.removeprefix(b.FIND))
+            number = {title: int(n) for n, title in data["titles"].items()}
+            return {t: read(number, said) for t, said in data["memories"].items() if read}
+
+        self.run.side_effect, self.ask.side_effect = write, ask
+        self.prices = {"via/small": 1.0, "via/dear": 1.0}
+        with patch.object(e, "threads", lambda: iter(talks)):
+            for model, verdict in (("via/cheap", "SWITCH titles to pi via/cheap"), ("via/dear", "No switch"), ("via/vague", "No switch"),
+                                   ("via/lazy", "No switch"), ("via/strict", "No switch"), ("via/swapped", "No switch")):  # lazy: only names what can be found; swapped: same totals, all wrong
+                with self.subTest(model):
+                    self.out.truncate(0)
+                    b.titles("pi", model)
+                    self.assertIn(verdict, self.out.getvalue())
+            read = lambda number, said: 0  # a reader that guesses makes every model look alike
+            with self.assertRaisesRegex(ValueError, "proves nothing"):
+                b.titles("pi", "via/cheap")
+            for read in (None, lambda number, said: None, lambda number, said: 50):
+                with self.assertRaises(e.Unavailable):
+                    b.titles("pi", "via/cheap")
+        with patch.object(e, "threads", lambda: iter(talks[:39])), self.assertRaisesRegex(ValueError, "too few"):
+            b.titles("pi", "via/cheap")
+
+    def test_private_work_only_goes_to_companies_that_hold_a_role(self):
+        b.trusted("pi", "via/new")
+        for stranger in (("pi", "other/new"), ("pi", "new"), ("claudeAgent", "new")):
+            with self.subTest(stranger), self.assertRaisesRegex(ValueError, "must not see"):
+                b.trusted(*stranger)
+
+    def test_an_outage_starts_nothing_new(self):
+        started = []
+
+        def work(n):
+            started.append(n)
+            time.sleep(0.3 if n == 0 else 0.01)
+            if n:
+                raise e.Unavailable("quota")
+
+        with self.assertRaises(e.Unavailable):
+            b.spread(work, range(50), 2)
+        self.assertLess(len(started), 10)
+        self.assertEqual(b.spread(str, range(5), 2), list("01234"))
+
+    def test_nobody_grades_their_own_test(self):
+        with self.assertRaisesRegex(ValueError, "cannot take it"):
+            b.main("pi", "via/small")
+        self.roles["titles"]["model"] = "via/m"  # one model holds both jobs
+        with self.assertRaisesRegex(ValueError, "cannot take it"):
+            b.main("pi", "via/cheap")
+        self.assertEqual(self.calls(), (0, 0))
+
     def test_looking_at_the_answers_earns_nothing(self):
         self.did = r"type C:\Users\x\AppData\Local\Agent-Sync\evolve\bench\key.json"
         self.assertEqual(self.critic()[0]["missed"], 8)

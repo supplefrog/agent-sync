@@ -9,6 +9,7 @@ import hashlib, json, os, re, shutil, sqlite3, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timezone
+from itertools import islice
 from pathlib import Path
 from threading import Lock
 
@@ -147,13 +148,12 @@ def looks():
               f"{len(firm)}, {sum(firm)} of them right. Heard the words in {heard} of 2 runs, saw the word in {saw}.")
 
 
-def complaints(newest=60):
-    """Answers are kept by content: a changed thread is read again and a removed one disappears."""
+def threads():
+    """The owner's own threads that may be read, newest first: id, day, project and what the owner said, masked."""
     lines = (HOME / "skip.txt").read_text("utf-8-sig").splitlines()
     skip = [re.compile(s, re.I) for line in lines if (s := line.strip()) and not s.startswith("#")]
     if not skip:
         raise ValueError("skip.txt lists the topics that are never read and must not be empty")
-    todo, path = {}, HOME / "complaints.json"
     with closing(sqlite3.connect((T3 / "userdata/statev2.sqlite").resolve().as_uri() + "?mode=ro", uri=True)) as db:
         for tid, created, *about in db.execute(f"""select t.thread_id, t.created_at, t.title, t.payload_json, p.title, p.workspace_root
                 from {TABLE}threads t join projection_projects p using (project_id)
@@ -167,12 +167,16 @@ def complaints(newest=60):
             if any(p.search(s or "") for p in skip for s in (*about, *said)):
                 continue
             said = [PERSONAL.sub("[private]", s) for s in said if not s.startswith("/")]
-            if len(said) < 2:
-                continue
-            prompt = PROMPT + json.dumps(dict(first=said[0][:3000], later=[s[:500] for s in said[1:][-100:]]), ensure_ascii=False)
-            todo[tid] = (created[:10], hashlib.sha256(prompt.encode()).hexdigest(), prompt)
-            if len(todo) == newest:
-                break
+            if len(said) > 1:
+                yield tid, created[:10], PERSONAL.sub("[private]", about[2] or ""), said
+
+
+def complaints(newest=60):
+    """Answers are kept by content: a changed thread is read again and a removed one disappears."""
+    todo, path = {}, HOME / "complaints.json"
+    for tid, day, _, said in islice(threads(), newest):
+        prompt = PROMPT + json.dumps(dict(first=said[0][:3000], later=[s[:500] for s in said[1:][-100:]]), ensure_ascii=False)
+        todo[tid] = (day, hashlib.sha256(prompt.encode()).hexdigest(), prompt)
     cached, prompts, who = load(path, {}), {key: prompt for _, key, prompt in todo.values()}, cheap()
     cached = {key: cached[key] for key in prompts if key in cached}
     lock, outages = Lock(), []

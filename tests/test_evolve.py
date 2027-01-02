@@ -143,6 +143,11 @@ class Complaints(Base):
         sent = json.loads(self.ask.call_args.args[0].removeprefix(e.PROMPT))
         self.assertEqual(sent, dict(first="x" * 3000, later=["z" * 500] * 99 + ["the last word"]))
 
+    def test_a_project_name_is_masked_too(self):
+        self.db.execute("insert into projection_projects values(5,'me@home.net','ok',null)")
+        self.thread("a", project=5)
+        self.assertEqual([t[2] for t in e.threads()], ["[private]"])
+
     def test_personal_details_are_masked_before_they_are_sent(self):
         self.thread("a", said=("start", r"mail me@home.net about C:\Users\me\plan.txt", "token ghp_abcdefghijklmnop", "see ~/notes.txt",
                                "see C:\\My Files\\A Name\\notes.txt and ~/plans.txt\nthen go on",
