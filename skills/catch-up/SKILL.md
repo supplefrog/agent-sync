@@ -5,7 +5,7 @@ description: Use for T3 thread triage, even without "catch up". Resume cold work
 
 # Catch up
 
-**Status questions and shelf reviews are read-only.** Resume work only when requested. Never infer permission to settle.
+**Status questions and shelf reviews are read-only.** Resume work only when requested. Never infer permission to settle the user's threads.
 
 ## Find the evidence
 
@@ -27,4 +27,4 @@ For shelf actions, wait for the user's choice of threads and action. Check again
 
 - When resuming work, sync clean personal branches with origin. Use `github-follow-up` for all PR and issue actions. Maintain your own PRs automatically only when safe: respect `CONTRIBUTING.md` and reviews, stop on conceptual conflicts upstream. If needed, rebase in a clean worktree, check `git range-diff` and run focused tests before pushing with a lease against the original SHA. Close only your own clearly obsolete items, explaining why. Keep shared issues open for viable alternatives.
 - For cleanup, stop only resources you started and can identify by recorded handle (verify PID and command line, never kill by port or name). Unwatch PRs you were watching.
-- Settle only the requested, verified threads via `t3_thread_organize` last. Report the evidence, actions, failures and what remains open. Archiving settled threads is separate: `archive-t3-codex-threads`.
+- Settle verified threads via `t3_thread_organize` last: the ones the user chose, and ones you launched yourself once their result is shipped or reported. Report the evidence, actions, failures and what remains open. Archiving settled threads is separate: `archive-t3-codex-threads`.
