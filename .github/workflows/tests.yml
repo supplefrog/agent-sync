@@ -1,0 +1,71 @@
+# Every push runs the tests on GitHub's machines, one job per test file, so no laptop has to.
+name: Tests
+on: push
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      suites: ${{ steps.find.outputs.suites }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: find
+        shell: python
+        run: |
+          import json, os, pathlib
+          # The live browser suite needs a graphics card and times out here. Run it on a real machine when the probe changes.
+          suites = [f"tests.{p.stem}" for p in sorted(pathlib.Path("tests").glob("test_*.py")) if p.stem != "test_ui_live_probe"]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("suites=" + json.dumps(suites), file=out)
+  python:
+    needs: list
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      # The default temp folder is a shortened path (RUNNER~1), which the path checks rightly refuse.
+      TEMP: D:\a\_temp
+      TMP: D:\a\_temp
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.list.outputs.suites) }}
+    name: ${{ matrix.suite }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: pip install --quiet numpy pillow beautifulsoup4 pyyaml markdown websockets
+      - run: |
+          npm install --global --no-fund --no-audit playwright
+          playwright install chromium
+          choco install ffmpeg --no-progress --yes
+      - run: python -B -m unittest -v ${{ matrix.suite }}
+  node-and-lint:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      # The default temp folder is a shortened path (RUNNER~1), which the path checks rightly refuse.
+      TEMP: D:\a\_temp
+      TMP: D:\a\_temp
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: python -B tools/lint_agent_sync.py --strict
+      - run: node --test "tests/*.js"
