@@ -332,7 +332,7 @@ class LintAgentSyncTests(unittest.TestCase):
             checks = {(b["check"], b["path"]) for b in rep["blockers"]}
             self.assertIn(("budget", "skills/skill-creator/SKILL.md"), checks)
 
-    def test_meta_cap_includes_scripts_and_role_protocol(self) -> None:
+    def test_meta_cap_includes_scripts_and_evolve_protocol(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _make_clean_repo(root)
@@ -343,7 +343,7 @@ class LintAgentSyncTests(unittest.TestCase):
                 (skill / "tool.js").write_bytes(b" " * 7000)
                 for legal in ("LICENSE.txt", "NOTICE.md"):
                     (skill / legal).write_bytes(b" " * 5000)
-            protocol = root / "evals/roles.md"
+            protocol = root / "evolve/README.md"
             protocol.parent.mkdir()
             protocol.write_bytes(b"x" * (30_000 - las.lint_repo(root)["stats"]["meta_bytes"]))
             self.assertEqual(las.lint_repo(root)["blockers"], [])
@@ -361,15 +361,32 @@ class LintAgentSyncTests(unittest.TestCase):
             self.assertEqual(las.lint_repo(root)["blockers"], [])
             for change in (
                 {"seen": {**data["seen"], "new-id": "x" * 121}},
+                {"seen": {**data["seen"], "new-id": "line\nnext"}},
+                {"seen": {**data["seen"], "new-id": "bad\u2014note"}},
                 {"seen": {}}, {"newThread": "missing"}, {"newThread": "images"},
                 {"council": ["lead", "lead_dense", "partner"]},
-                {"council": ["lead", "partner", "critic"]},
+                {"council": ["lead", "partner", "partner"]},
                 {"council": ["partner", "lead", "unknown"]},
                 {"roles": {}}, {"harness": {}}, {"padding": "x" * 3000},
             ):
                 with self.subTest(change=change.keys()):
                     path.write_text(json.dumps({**data, **change}))
                     self.assertIn("models", {b["check"] for b in las.lint_repo(root)["blockers"]})
+
+    def test_critic_family_ignores_provider_and_variant(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            path = root / "models.json"
+            data = json.loads(path.read_bytes())
+            for name, allowed in (("lead", True), ("builder", False)):
+                family = data["roles"][name]["model"].split("/")[-1].split("-")[0]
+                slug = family + "-alternative"
+                data["seen"][slug] = "Independent review"
+                data["roles"]["critic"] = {"provider": "pi", "model": "other/" + slug}
+                path.write_text(json.dumps(data))
+                errors = {b["check"] for b in las.lint_repo(root)["blockers"]}
+                self.assertEqual(errors, set() if allowed else {"models"})
 
     def test_model_ids_block_in_fences_and_source_but_not_evals(self):
         with tempfile.TemporaryDirectory() as td:

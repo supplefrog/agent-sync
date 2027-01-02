@@ -25,8 +25,9 @@ def load_models(repo: Path) -> dict:
     if set(roles) != required or set(harness) != {"pi", "codex"}:
         raise ValueError("invalid role or harness keys")
     for slug, note in seen.items():
-        if not re.fullmatch(r"[\w.-]+", slug) or not isinstance(note, str) or len(note) > 120:
-            raise ValueError("seen requires bare IDs and notes <=120 characters")
+        if (not re.fullmatch(r"[\w.-]+", slug) or not isinstance(note, str)
+                or len(note) > 120 or not note.isprintable() or "\u2014" in note):
+            raise ValueError("seen requires bare IDs and single-line notes <=120 characters without em dashes")
     if not isinstance(roles["images"], dict):
         raise ValueError("invalid images route")
     for key in ("via", "label"):
@@ -54,8 +55,12 @@ def load_models(repo: Path) -> dict:
     council = data["council"]
     if not isinstance(council, list) or len(council) != 3 or data["newThread"] not in required - {"images"}:
         raise ValueError("invalid council or newThread reference")
-    families = {roles[name]["model"].split("/")[-1].split("-")[0].lower() for name in council}
-    if len(families) != 3:
+    def family(name):
+        return roles[name]["model"].split("/")[-1].split("-")[0].lower()
+
+    if family("critic") == family("builder"):
+        raise ValueError("critic and builder need different model families")
+    if len({family(name) for name in council}) != 3:
         raise ValueError("council needs three distinct model families")
     return data
 
@@ -68,7 +73,9 @@ def footer(data: dict) -> str:
         else:
             effort = f" ({role['effort']})" if "effort" in role else ""
             lines.append(f"{name} | {role['provider']} | {role['model']}{effort}")
-    lines.extend(["", "Council: " + ", ".join(data["council"]), "", "Known: " + ", ".join(data["seen"])])
+    lines.extend(["", "Council: " + ", ".join(data["council"]), ""])
+    held = {role["model"].split("/")[-1] for role in data["roles"].values() if "model" in role}
+    lines.extend(f"- {slug}: {note}" for slug, note in data["seen"].items() if slug in held)
     return "\n".join(lines) + "\n"
 
 
