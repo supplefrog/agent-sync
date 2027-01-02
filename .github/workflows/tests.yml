@@ -1,4 +1,4 @@
-# Every push runs the tests on GitHub's machines, one job per test file, so no laptop has to.
+# Every push runs the tests on GitHub's machines, one job per test file and per class of live browser tests, so no laptop has to.
 name: Tests
 on: push
 permissions:
@@ -11,16 +11,19 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       suites: ${{ steps.find.outputs.suites }}
+      live: ${{ steps.find.outputs.live }}
     steps:
       - uses: actions/checkout@v7
       - id: find
         shell: python
         run: |
-          import json, os, pathlib
-          # The live browser suite needs a graphics card and times out here. Run it on a real machine when the probe changes.
+          import ast, json, os, pathlib
+          # Every class with tests in the live browser suite gets its own Linux job below.
+          tree = ast.parse(pathlib.Path("tests/test_ui_live_probe.py").read_text("utf-8"))
+          live = [c.name for c in tree.body if isinstance(c, ast.ClassDef) and any(getattr(f, "name", "").startswith("test") for f in c.body)]
           suites = [f"tests.{p.stem}" for p in sorted(pathlib.Path("tests").glob("test_*.py")) if p.stem != "test_ui_live_probe"]
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              print("suites=" + json.dumps(suites), file=out)
+              print("suites=" + json.dumps(suites), "live=" + json.dumps(live), sep="\n", file=out)
   python:
     needs: list
     runs-on: windows-latest
@@ -69,3 +72,21 @@ jobs:
           node-version: 24
       - run: python -B tools/lint_agent_sync.py --strict
       - run: node --test "tests/*.js"
+  live-browser:
+    needs: list
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.list.outputs.live) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          python -m pip install pillow
+          npm install --no-save --no-fund --no-audit playwright@1.62.1
+      - run: python -B -m unittest -v tests.test_ui_live_probe.${{ matrix.suite }}

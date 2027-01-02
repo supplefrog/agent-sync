@@ -285,7 +285,8 @@ CAUSE_PAGES = {
                "$('save').onclick=()=>{if(confirm('Save?'))setTimeout(()=>{erase();$('said').textContent='Synced'},650)};"
                "$('both').onclick=()=>{if(confirm('Save again?'))erase();$('said').textContent='Done'}")),
     "bar_untouchable": page(BOTTOM, LAST_LINES + "<div id='bar'></div>"),
-    "bar_short_page": page(BOTTOM + "section{height:50vh}", LAST_LINES + "<div id='bar'></div>"),
+    # Keep the measured ending independent of the OS font and native button metrics.
+    "bar_short_page": page(BOTTOM + "section{height:50vh}h1{margin-top:20px}button{display:block;height:24px}", LAST_LINES + "<div id='bar'></div>"),
     "bar_one_screen": page(BOTTOM + "#bar{pointer-events:auto}main{position:absolute;bottom:0}section{height:auto}", LAST_LINES + "<div id='bar'></div>"),
     "bar_short_page_with_room": page(BOTTOM + "section{height:50vh}main{padding-bottom:110px}", LAST_LINES + "<div id='bar'></div>"),
     "bar_untouchable_inline": page(BOTTOM, LAST_LINES + "<div id='bar' style='pointer-events:none!important'></div>"),
