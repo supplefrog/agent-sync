@@ -1,10 +1,10 @@
-# Operational Workbench & Embedded Engineering Craft (Routes 2, 4 & 5)
+# Operational Workbench & Embedded Engineering Craft
 
-Load for Route 4 (operational workbenches, dashboards, tuning labs), Route 5 (incumbent surfaces, bounded repairs), and Route 2 applications with dense controls or complex DOM redraws. Public narrative sites and tactile instruments do **not** need this file.
+Load for operational workbenches, dashboards and tuning labs, repairs inside an existing product, and applications with dense controls or complex DOM redraws. Public narrative sites and tactile instruments do **not** need this file.
 
 ## 1. Operational Density, Surface Hierarchy, and Boundaries
 
-- **Incumbent identity boundary (Route 5):** In bounded repairs inside an existing product, preserve incumbent typography, palette tokens, spacing rhythm, and layout intact; missing `DESIGN.md` never authorizes redesigning or inventing a design-system doc.
+- **Incumbent identity boundary:** In bounded repairs inside an existing product, preserve incumbent typography, palette tokens, spacing rhythm, and layout intact; missing `DESIGN.md` never authorizes redesigning or inventing a design-system doc.
 - **Surface hierarchy with character:** Separate **reading** (clean editorial ground), **doing** (tactile active workspace surface with crisp semantic micro-icons, clear pressed/active elevation, and one focal accent edge), and **reference** (hairline dividers) rather than flat 1px gray wireframes.
 - **Dense-yet-clean operational clarity (ban minimalism by amputation):** Keep every essential workbench tool intact (live search, aggregate summary KPIs, secondary technical identifiers/paths, live filter counts). Unify density with hairline dividers, shared control strips, `tabular-nums`, and unobstructed desktop chip bars.
 - **Proportional space & task-fit tuning:** Never strand narrow prose inside a wide container leaving a dead right strip. Keep embedded schematics compact enough that the primary action stays reachable within an ~800px desktop viewport, organize controls in natural workflow order, and keep sibling buttons uniform per role. For existing-app upgrades, always compare against the **actual rendered UI** (real screenshots or live DOM + real patches, never synthetic wireframes), render variants inline first (`html_preview` + `html_render`, external viewer only when full-screen expansion is needed), wire only real pipeline params (sliders, toggles, split wipe, zoom/scale presets `1x, 1.5x, 2x`, reset, copyable params; no unrequested controls), and use interactive curves (RGB/luma, hue-vs-sat/lum) strictly for actual color/tone grading, never plain comparisons.

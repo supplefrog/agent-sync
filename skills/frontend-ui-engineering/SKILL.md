@@ -4,49 +4,73 @@ description: "Design, build, tune, repair or review rendered UI: expressive site
 license: MIT
 ---
 
-<!-- Upstream: Addy Osmani frontend-ui-engineering baseline (MIT). -->
-
 # Frontend UI Engineering
 
-Constrain the evidence and the post-render checks, not the design or the technology. Route by what the visitor came to do, then load **only** the reference that route names.
+Strong models answer the same request with the same page. What lifts one above the rest is a picture made for this request, with the words fitted into it, and true, useful things underneath. Spend your effort there.
 
-## 1. Surface Router
+**Repair or addition inside an existing product, whatever it is made of:** keep its identity, load [engineering-craft.md](references/engineering-craft.md) and skip the steps. **New extension, popup, overlay, embedded widget, dashboard or workbench:** load that file too; the working surface is the picture. Skip step 2, take type and color from the surface or its host, and invent an animation only where it helps the task. **Instrument, simulation, WebGL or physics:** follow the steps and load [physical-craft.md](references/physical-craft.md). **Everything else new:** follow the steps.
 
-**Lookbook first (live user only):** for an open-ended build, clean-slate redesign, or major visual upgrade with no stated look, follow [media-and-parts.md §0](references/media-and-parts.md) before app code. Skip it for autonomous briefs, supplied references, bounded repairs, or "just build it".
+## 1. Find the subject
 
-1. **Public Narrative** (editorial, commerce, venues, portfolios, software marketing): load [editorial-and-copy.md](references/editorial-and-copy.md). Do **not** load `engineering-craft.md`, or `physical-craft.md` unless the brief explicitly warrants a live 3D, physics, or audio demo.
-2. **Working Application** (daily-use tools, authoring, search, persistence): build a complete usable tool with realistic content directly from §2 and §3. Load [physical-craft.md](references/physical-craft.md) *only* when a domain-native GPU, Canvas, or audio engine does real user work, and [engineering-craft.md](references/engineering-craft.md) for dense controls or complex DOM redraws.
-3. **Physical & Interactive Experience** (tactile instruments, optical/acoustic simulations, WebGL2/physics showcases, scroll-told 3D worlds): load [physical-craft.md](references/physical-craft.md), plus the one matching `motion-3d-playbooks` reference for scroll launches or worlds. Open on the living object, directly manipulable. In a public showcase, pair it with a complete, real product or launch path.
-4. **Operational Workbench & Dashboard:** load [engineering-craft.md](references/engineering-craft.md) before coding, plus [physical-craft.md §5](references/physical-craft.md) *only* for static render-quality tuning labs.
-5. **Incumbent Surface & Bounded Repair** (existing apps, widgets, extensions): load [engineering-craft.md](references/engineering-craft.md) **only**. Strictly preserve incumbent identity, tokens, spacing, and layout; missing `DESIGN.md` never authorizes redesigning.
+Search real sources first: the actual place, object, drawing or data, in archives, museums, Wikimedia Commons, Flickr, Unsplash, agency libraries. Open candidates at full size. Use a picture only if its license allows this use and your edits; otherwise it is a reference to draw from. Record source, license and credit.
 
-Load [media-and-parts.md](references/media-and-parts.md) *only* for Lookbooks, external photos, generated raster assets, or vetted UI libraries.
+In `plate/notes.md` write two lines:
 
-## 2. Evidence Contract & Anti-Collapse Discipline
+- the page you would build by reflex. Do not build it.
+- one visible fact that belongs to this request and would be false for a competitor. That is your subject.
 
-- **Separate facts from choices.** Before coding, privately sort supplied or verified facts, reversible creative decisions, and trust-critical limits. Never invent clients, reviews, telemetry, or social handles, ship placeholder copy, or confirm an order or email as sent when the action only saved a local draft.
-- **Hold one coherent visual world.** Every ingredient (surface ground, typography, background art, placement, ornament, and controls) must make sense together for this subject, never mashed together from generic AI defaults: avoid unrelated scenic backdrops behind utility UI, reflex paired-fragment or colored-italic split slogans, dark hero banners pasted over stock white grids with no shared ground or motif, cosmic voids, sticky-note moodboards, or signature gadgets (such as a refractive loupe) repeated across unrelated briefs. Supplied references and brand systems outrank this list.
-- **Test two openings before committing.** On autonomous builds with no live Lookbook, privately compare two structurally distinct opening compositions at `1440px` and `390px` (different framing, ground, and subject-to-control placement, not a recolor) and build from the more cohesive one instead of settling for the first template impulse.
-- **Carry one real choice through the visit.** On multi-section sites and tools, link the opening or picker to a real mid-page consequence and a usable ending or export. Changing or undoing the choice updates its visible objects, terms, media, and totals everywhere.
-- **Diversify structure, not paint.** For multiple concepts, build each in an isolated context with a distinct opening relationship, user moment, medium, and mobile reading order. Compare rendered openings and silhouettes; recolored copies of one layout fail.
-- **Hold the first-pass craft floor:**
-  - Recompose for `390x844` so the deciding detail stays visible; never squash the desktop.
-  - Keep nested corners concentric (`inner = outer - padding`) and motion weighted and critically damped, with reduced-motion parity.
-  - Use live semantic HTML text and controls, verified contrast, and zero overflow.
-  - Check alignment at actual size on populated states: long labels, optional actions, hover, focus, and expanded rows, at wide and narrow widths. Measure visible glyphs, not just boxes.
+Then follow the material, not your preference. A real picture or drawing of the subject exists: start from it. None exists: draw it from references. When the request leaves the place open, choose a real one with real facts and say you are not it.
 
-## 3. Executable Verification & Middle-First Blind Critique
+**A tool opens in the tool.** Its working part, filled with real entries, is on the first screen and is the subject. It still has to look like the front of something: name, picture and controls in one composition.
 
-Never certify from code reading, one screenshot, or self-grading.
+## 2. Make the plate
 
-```powershell
-node "<skill>/scripts/ui_live_probe.cjs" <index.html|http://localhost:PORT> <out_dir> --strict [--require-interactive] [--surface full|popup|sidepanel|workbench] [--extension <unpacked_dir>] [--flow <flow.json>]
-node "<skill>/scripts/ui_audio_probe.cjs" <index.html|http://localhost:PORT> <out_dir> --strict
+The plate is the opening picture **with no words on it**, made by a script or page you can rerun, composed separately at 1440x900 and 390x844.
+
+- **Ground:** one continuous place, paper or light, running under the header to every edge.
+- **Subject:** one, dominant, large enough to read its parts.
+- **Light:** one source, one direction. It lands on the subject, the ground and something nearby. Where the subject touches the ground there is shadow or reflection.
+- **Depth:** near, middle and far differ in scale, detail and contrast.
+- **Quiet area:** shaped inside the picture, for the title.
+- **One hand:** every layer shares grade, grain and edge softness, photographed or drawn.
+
+A raw photo under text is not a plate; neither is an object on flat cream. If a good photo fights the words, move, mask or relight it. Do not swap it for a drawing.
+
+Look at it whole, then crop 1:1 on the subject and where it meets the ground. Write down the three worst faults, fix them, and do it once more. Delete stock decoration: sparkles, birds, blobs, badges. No page code before this is done.
+
+## 3. Set the words
+
+Put the name, one plain line and the main action in the quiet area. Choose type for this name and material. Take ink and action color from the plate. If words need a box or heavy shadow to be read, change the plate.
+
+Carry this one opening through. Do not ask a model which version is prettiest. Show several only when the user wants to choose.
+
+## 4. Build the page
+
+Continue the same ground, light and type. Give the visitor what they need to act: real dates, prices, limits, working choices. Each section shows something the opening could not, and a choice visibly changes the picture or the result.
+
+**Invent one animation that belongs to this subject and put it in the visitor's hands.** Drag a slider and the straight glass heats, sags and bends into their word; pick a sound and that bird's breath draws its song. It shows how the thing works or is made, and it would make no sense on another site. Fades, parallax and hover lifts do not count. Check frames from the middle of the movement, not only its ends.
+
+Each choice gets one control. Two pickers for the same setting read as undecided.
+
+## 5. Rebuild the weakest part
+
+Save captures of the draft in `draft/`. Cover the opening and the ending and look only at the middle. Finish this sentence in the notes: “Protect ___; the visitor still can't see ___ because ___.” The weak stretch is usually a run of heading-left, text-right bands.
+
+Merge it, or rebuild it around a second picture at another scale: inside, close up, from above. Recompose the view; do not restyle it. Close on a picture or the action. Capture the same states in `revised/`. If before and after look the same, you have not done this step. A single-screen tool or instrument has no middle: rebuild its weakest interaction or state instead, and add no sections. If the opening got busier or blander than the plate, restore it.
+
+## Always
+
+No invented clients, reviews, live status or confirmations. The main action works, survives reload where it should, and can be undone. Pictures agree with the facts beside them. Readable contrast, keyboard and touch use, no sideways scroll, reduced motion respected.
+
+## Check
+
+```sh
+node "<skill>/scripts/ui_live_probe.cjs" <index.html|http://localhost:PORT> <out_dir> --strict [--require-interactive] [--flow <flow.json>]
+node "<skill>/scripts/ui_audio_probe.cjs" <index.html|http://localhost:PORT> <out_dir> --strict   # sound made with Web Audio
 ```
 
-1. **Probe.** Add `--require-interactive` for interactive builds and `--flow` to prove multi-step carry, reload, and undo (`[{"action":"click","selector":"#pick"},{"action":"assertChanged"},{"action":"assertCarry","selectors":["#picked","#summary"]},{"action":"reload"},{"action":"assertText","selector":"#summary","contains":"Oak"}]`; first `assertCarry` selector is authoritative, unexpected dialogs dismiss unless `acceptDialog:true`, `denyClipboard` tests denial fallback). Run the audio probe whenever shipping sound. Fix every gated failure, then open the images yourself: `telemetry.json` indexes `sheet`, `scroll_sheet`, `themes_sheet`, `crop.png` (1:1), `motion.mp4`, plus `full`-surface visit sheets (`entry`, `ending`, and on multi-screen pages `inside` and `values`; check `skippedSheets` when omitted). Stills are JPEG; use `--lossless` when compression could hide a defect.
-2. **Critique.** Give a fresh-context cross-family `xhigh` blind critic (per `AGENTS.md` and `agent-loop`) the request, the probe outputs, any `audition.wav`, and any reference or chosen plate. It must:
-   - inspect `inside` and `ending` **before** the opening when present (otherwise use `scroll_sheet` and `sheet` and note `skippedSheets`);
-   - give an absolute verdict against real-world peers: `Reject`, `Competent-Interchangeable`, or `Client-Ready`;
-   - play the motion and audio and name the files played, or use `motion_strip` and `audio_sheet.png` and say playback was unavailable.
-3. **Converge.** Fix only verified blockers, in clean fresh builder rounds, then re-probe. Ignore nits.
+Add `--require-interactive` whenever the page has something to click or drag: without it a dead button passes. Add `--flow` when the main action is typing, takes several steps, must survive reload or can be undone (a JSON list such as `[{"action":"click","selector":"#pick"},{"action":"assertChanged"},{"action":"reload"},{"action":"assertText","selector":"#summary","contains":"Oak"}]`; every action is in `FLOW_STEPS` near the top of the script).
+
+The audio probe cannot hear `<audio>` or `<video>` unless the page routes them through Web Audio: play recordings yourself and confirm that they advance, and that a before and an after really differ. Give the page its own tab icon, because a missing `/favicon.ico` counts as an error.
+
+Fix every failure, then open the screenshots yourself. The probe finds breakage; it cannot see beauty.

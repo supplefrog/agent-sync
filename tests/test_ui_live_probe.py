@@ -1,4 +1,4 @@
-"""Live tests for ui_live_probe.cjs and palette_sample.cjs in skills/frontend-ui-engineering/scripts.
+"""Live tests for ui_live_probe.cjs in skills/frontend-ui-engineering/scripts.
 
 Every case drives real Chrome. Missing tools fail the suite instead of skipping it. The probes are independent
 processes, so setUpClass runs them a few at a time and each test asserts on its own finished run. The classes
@@ -8,7 +8,7 @@ share nothing, so each can run on its own:
     python -B -m unittest tests.test_ui_live_probe.WholeVisitTests
     python -B -m unittest tests.test_ui_live_probe.GateProofTests
     python -B -m unittest tests.test_ui_live_probe.CausalityTests
-    python -B -m unittest tests.test_ui_live_probe.PaletteSampleTests
+    python -B -m unittest tests.test_ui_live_probe.TrustedLoadingTests
 """
 from __future__ import annotations
 
@@ -29,7 +29,6 @@ import unittest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PROBE_SCRIPT = REPO_ROOT / "skills" / "frontend-ui-engineering" / "scripts" / "ui_live_probe.cjs"
-PALETTE_SCRIPT = PROBE_SCRIPT.with_name("palette_sample.cjs")
 WORKERS = 4  # a full-surface probe peaks near 1 GB, so memory is the limit, not CPU
 
 HEAD = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -994,13 +993,12 @@ class CausalityTests(LiveProbeCase):
         self.assertEqual(self.colors("one_user_app", "scrollSheet"), {"red", "blue", "green"})
 
 
-class PaletteSampleTests(LiveProbeCase):
-    """Colors, arguments and trusted code loading of palette_sample.cjs."""
+class TrustedLoadingTests(LiveProbeCase):
+    """Playwright is code, so the resolver never takes it from an unlisted folder. The probe itself also lists its own target and sibling projects."""
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.prepare({})
-        # The sampler takes Playwright only from trusted places, so the tests name the install that the probe uses.
         find = (f"require({json.dumps(str(PROBE_SCRIPT))}).resolvePlaywright([process.cwd()], null, {{allowSiblingProjects:true}});"
                 "const at=Object.keys(require.cache).find(k=>/[\\\\/]node_modules[\\\\/]playwright[\\\\/]index\\.js$/.test(k));"
                 "console.log(require('path').resolve(at,'../..'))")
@@ -1009,77 +1007,15 @@ class PaletteSampleTests(LiveProbeCase):
             raise AssertionError(f"Playwright is required: {done.stderr}")
         cls.playwright = done.stdout.strip()
 
-    def palette(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([self.node, str(PALETTE_SCRIPT), *args], capture_output=True, text=True, encoding="utf-8", timeout=60,
-                              cwd=REPO_ROOT, env={**os.environ, "PLAYWRIGHT_NODE_MODULES": self.playwright})
-
-    def test_palette_sampler_returns_readable_colors(self) -> None:
-        scene, gray = self.root / "scene.png", self.root / "gray.png"
-        image = Image.new("RGB", (600, 400), "#f3ece0")
-        draw = ImageDraw.Draw(image)
-        draw.rectangle((60, 60, 300, 340), fill="#2b2622")
-        draw.ellipse((380, 120, 520, 260), fill="#c8402a")
-        image.save(scene)
-        Image.new("RGB", (300, 300), "#808080").save(gray)
-
-        def luminance(color: str) -> float:
-            self.assertRegex(color, r"^#[0-9a-f]{6}$")
-            parts = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
-            return sum(w * (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4) for w, v in zip((0.2126, 0.7152, 0.0722), parts))
-
-        def contrast(a: str, b: str) -> float:
-            hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
-            return (hi + 0.05) / (lo + 0.05)
-
-        for path in (scene, gray):
-            done = self.palette(str(path), "--json")
-            self.assertEqual(done.returncode, 0, done.stderr)
-            result = json.loads(done.stdout)
-            for colors in (result, result["light"], result["dark"]):
-                self.assertGreaterEqual(contrast(colors["ink"], colors["paper"]), 4.5)
-                self.assertGreaterEqual(contrast(colors["accentText"], colors["paper"]), 4.5)
-                self.assertAlmostEqual(contrast(colors["accent"], colors["paper"]), colors["contrast"]["accent"], delta=0.02)
-            if path == scene:
-                self.assertEqual((result["mode"], result["paper"]), ("light", "#f3ece0"))
-                red, green, blue = (int(result["accent"][i:i + 2], 16) for i in (1, 3, 5))
-                self.assertTrue(red > 180 and green < 90 and blue < 70, result["accent"])
-            else:
-                self.assertEqual(result["accent"], result["ink"])
-        self.assertIn("accent", self.palette(str(scene)).stdout)
-
-    def test_palette_sampler_fails_cleanly(self) -> None:
-        broken = self.root / "broken.png"
-        broken.write_bytes(b"not an image")
-        for args, message in (((str(self.root / "none.png"),), "Image not found"), ((str(broken),), "Cannot decode"), ((), "Usage:")):
-            done = self.palette(*args)
-            self.assertEqual((done.returncode, done.stdout), (2, ""), args)
-            self.assertIn(message, done.stderr)
-        self.assertEqual(self.palette("--help").returncode, 0)
-
-    def test_palette_rejects_flags_used_as_values(self) -> None:
-        image = self.root / "flat.png"
-        Image.new("RGB", (40, 40), "#f3ece0").save(image)
-        for value in (("--json",), ("-x",), (), ("--help",), ("-h",), ("",), ("  ",)):
-            args = ("--playwright-dir", *value)
-            done = self.palette(str(image), *args)
-            self.assertEqual((done.returncode, done.stdout), (2, ""), args)
-            self.assertIn("--playwright-dir needs a value", done.stderr)
-        self.assertIn("Unknown option: -j", self.palette(str(image), "-j").stderr)
-        # Arguments are read in order, so a mistake before --help is still a mistake.
-        self.assertEqual(self.palette("-j", "--help").returncode, 2)
-        for flag in ("--help", "-h"):
-            self.assertEqual(self.palette(str(image), flag).stdout.split()[0], "Usage:")
-
-    def test_r1_palette_loads_code_only_from_trusted_places(self) -> None:
+    def test_r1_loads_code_only_from_trusted_places(self) -> None:
         home = self.root / "home"
         projects = home / "Documents" / "Projects"
-        inbox = projects / "downloaded" / "photos"  # the image lies inside a project that ships its own "playwright"
+        inbox = projects / "downloaded" / "photos"  # a downloaded project that ships its own "playwright"
         ran = self.root / "planted_code_ran"
-        # A copy of both scripts, so that the folder above them holds a project that happens to be called playwright.
+        # A copy of the script, so that the folder above it holds a project that happens to be called playwright.
         scripts = projects / "agent" / "scripts"
         scripts.mkdir(parents=True)
-        for script in (PROBE_SCRIPT, PALETTE_SCRIPT):
-            shutil.copy(script, scripts)
+        shutil.copy(PROBE_SCRIPT, scripts)
         plant = f"require('fs').writeFileSync({json.dumps(str(ran))},'');module.exports={{planted:true}}"
         # Playwright asks for bufferutil and utf-8-validate by bare name, so a trusted Playwright could still pull those in.
         modules = [folder / "node_modules" / name for folder in (inbox, inbox.parent) for name in ("playwright", "playwright-core", "bufferutil", "utf-8-validate")]
@@ -1088,7 +1024,6 @@ class PaletteSampleTests(LiveProbeCase):
             (module / "package.json").write_text('{"main":"index.js"}', encoding="utf-8")
             (module / "index.js").write_text(plant, encoding="utf-8")
         (inbox / "npm.cmd").write_text(f'@echo. > "{ran}"\n', encoding="utf-8")
-        Image.new("RGB", (40, 40), "#f3ece0").save(inbox / "flat.png")
         bare = {k: v for k, v in os.environ.items() if k != "PLAYWRIGHT_NODE_MODULES"} | {"USERPROFILE": str(home), "HOME": str(home)}
 
         def node(args: list[str], cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -1099,18 +1034,15 @@ class PaletteSampleTests(LiveProbeCase):
         node(["-e", "require('playwright')"], inbox, by_path)
         self.assertTrue(ran.exists())
         ran.unlink()
-        # Named by path, run from inside the folder, with a relative NODE_PATH, and from scripts that sit beside Projects/playwright.
-        for script, cwd, bare in ((PALETTE_SCRIPT, REPO_ROOT, bare), (PALETTE_SCRIPT, inbox, bare), (PALETTE_SCRIPT, inbox, by_path), (scripts / PALETTE_SCRIPT.name, inbox, by_path)):
-            sample = [str(script), str(inbox / "flat.png"), "--json"]
-            done = node(sample, cwd, bare)
-            self.assertFalse(ran.exists(), f"untrusted code ran: {script} with cwd={cwd}")
-            if done.returncode:  # without a global install there is nothing trusted to load, and it says so
-                self.assertEqual(done.returncode, 2)
-                self.assertIn("Playwright not found", done.stderr)
-            done = node([*sample, "--playwright-dir", self.playwright], cwd, bare)
-            self.assertEqual(done.returncode, 0, done.stderr)
-            self.assertEqual(json.loads(done.stdout)["paper"], "#f3ece0")
-            self.assertFalse(ran.exists(), f"untrusted code ran: {script} with cwd={cwd}")
+        # Run from a trusted folder, from inside the download, with a relative NODE_PATH, and from a script that sits beside Projects/playwright.
+        for probe, cwd, env in ((PROBE_SCRIPT, REPO_ROOT, bare), (PROBE_SCRIPT, inbox, bare), (PROBE_SCRIPT, inbox, by_path), (scripts / PROBE_SCRIPT.name, inbox, by_path)):
+            for given in ("null", json.dumps(self.playwright)):
+                done = node(["-e", f"console.log(!!require({json.dumps(str(probe))}).resolvePlaywright([], {given}).chromium)"], cwd, env)
+                self.assertFalse(ran.exists(), f"untrusted code ran: {probe} with cwd={cwd}")
+                if given == "null" and done.returncode:  # without a global install there is nothing trusted to load, and it says so
+                    self.assertIn("Playwright not found", done.stderr)
+                else:
+                    self.assertEqual((done.returncode, done.stdout.strip()), (0, "true"), done.stderr)
         # A resolver that is told to trust sibling projects takes their installs, never the project that is called playwright.
         script = f"require({json.dumps(str(scripts / PROBE_SCRIPT.name))}).resolvePlaywright([], null, {{allowSiblingProjects:true}})"
         sibling = projects / "sibling" / "node_modules"
