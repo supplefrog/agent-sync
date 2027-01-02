@@ -13,12 +13,13 @@ Two scheduled runs keep this setup tuned on the owner's PC. Work in the live che
 
 1. `python -B -m evolve.evolve new`. Nothing new or gone, as on most days: settle the thread and stop. A provider it could not check: say so in one line.
 2. **Gone:** tell the owner which role lost its model and name the closest one still offered.
-3. **New**, one at a time. Aliases, dated copies and small budget models: only step 5. The same model on several providers: test it through Claude or Pi, otherwise skip the test.
-4. `python -B -m evolve.bench <provider> <model>` in the background, up to an hour. Keep the thread waiting for it. Stopped by a usage limit: end here, and tomorrow's run continues where it stopped. No known price: tell the owner and go on. If it prints `SWITCH`:
+3. **New**, one at a time. Aliases, dated copies and small budget models: only step 6. The same model on several providers: test it through Claude or Pi, otherwise skip the test.
+4. `python -B -m evolve.bench <provider> <model>` in the background, up to an hour. Keep the thread waiting for it. Stopped by a usage limit: end here, and tomorrow's run continues where it stopped. No known price or no command line: tell the owner and go on. If it prints `SWITCH`:
    - Look at `git status` once more. Someone started working there meanwhile: tell the owner the result instead.
    - Otherwise change the critic's `provider` and `model`, put the printed note under `seen`, and touch nothing else. Commit only `models.json`, with the repo's usual identity. If the commit check refuses, for example because the builder has the same family, undo the edit and tell the owner. Push, then run `.\setup-links.ps1`.
-5. `python -B -m evolve.evolve done <provider> <model>` for every provider that listed it.
-6. **Show the owner.** Give the new model and today's builder the same small brief at the same effort, each in a fresh delegate in its own folder: one screen or object at final quality, after a real reference. Play or show both results in the thread as A and B and ask which is better. Only after the answer say which was which, with one line on the bench result and what you saw it do with pictures and sound, or "not tested". Ask which roles should move, and change exactly those like any other change.
+5. **Its eye and ear.** Two fresh delegates at medium effort, each told only to follow `looks\ask.md` in the private folder, which set is theirs (`set1` or `set2`) and where to write: `looks\answers\<provider>+<model>-1.json` or `-2.json`, with `+` for any `/`. Check in T3 that the intended model answered. `python -B -m evolve.evolve looks` then shows how often it picked the web page the owner had picked, next to the models before it, and whether it heard and saw a short clip. Once right is proof. Never right isn't: find out how it tried before writing that it can't. Together 63 or more of the 98 makes it a judge of web page looks; a coin flip gets about 49.
+6. Once those steps have a result or a reason why not, `python -B -m evolve.evolve done <provider> <model>` for every provider that listed it.
+7. **Show the owner.** Give the new model and today's builder the same small brief at the same effort, each in a fresh delegate in its own folder: one screen or object at final quality, after a real reference. Play or show both results in the thread as A and B and ask which is better. Only after the answer say which was which, with one line each on the bench, its eye and ear, and what its maker and people who used it report (leads, not results). Ask which roles should move. Change exactly those like any other change, and write what was measured under `seen`: agents pick makers, testers and judges by those notes, and see them only for models that hold a role.
 
 ## Every Sunday: the complaint that keeps coming back
 
@@ -58,4 +59,4 @@ Most changes come from one Python project, so this ranks reviewers, not models i
 - Letting the loop publish fixes it wrote after reading private threads. Three reviews found ways for private details to get out.
 - Improving a skill until models score it highly. It reached unanimous scores, and the owner still preferred somebody else's. Climb only on proven faults, counts or picks the owner already made.
 - A script that commits, pushes and installs the switch. Three reviews in a row broke it. Every agent here already does these steps, so this one does too.
-- Small repairs as a test. Every model fixed all twelve bugs.
+- Small repairs as a test. Every model fixed all twelve.

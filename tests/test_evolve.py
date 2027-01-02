@@ -65,6 +65,43 @@ class NewModels(Base):
             self.assertNotIn("gone", text)
 
 
+class Looks(Base):
+    def answer(self, name, run, picks, spoken=None, shown=None):
+        path = e.HOME / f"looks/answers/{name}-{run}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(looks=picks, spoken=spoken, shown=shown)))
+
+    def test_counts_matches_over_both_orders_and_never_scores_half_an_answer(self):
+        (e.HOME / "looks-key.json").write_text(json.dumps({"1": {"1": ["A", 0], "2": ["B", 1]}, "2": {"1": ["A", 1], "2": ["B", 0]}, "spoken": "red fox", "shown": "oak"}))
+        self.answer("sharp", 1, {"1": "A", "2": "B"}, "Red fox", "OAK")
+        self.answer("sharp", 2, {"1": "A", "2": "B"}, "red fox", "oak")
+        self.answer("lefty", 1, {"1": "A", "2": "A"}, "red fox")
+        self.answer("lefty", 2, {"1": "A", "2": "A"}, "blue fox")
+        self.answer("partial", 1, {"1": "A", "2": "B"})
+        self.answer("partial", 2, {"1": "A"})
+        self.answer("alone", 2, {"1": "A", "2": "B"})
+        self.answer("empty", 1, None)
+        self.answer("empty", 2, {"1": "A", "2": "B"})
+        self.answer("via/nested", 1, {"1": "A", "2": "B"})
+        self.answer("extra", 1, {"1": "A", "2": "B", "3": "A"})
+        self.answer("extra", 2, {"1": "A", "2": "B"})
+        (e.HOME / "looks/answers/folder-1.json").mkdir()
+        (e.HOME / "looks/answers/deep-1.json").write_text("[" * 200000)
+        self.answer("cut", 2, {"1": "A", "2": "B"})
+        (e.HOME / "looks/answers/cut-1.json").write_text('{"looks": {"1"')
+        self.assertEqual(self.out(e.looks).splitlines(), [
+            "alone: no two complete sets of answers",
+            "cut: no two complete sets of answers",
+            "deep: no two complete sets of answers",
+            "empty: no two complete sets of answers",
+            "extra: no two complete sets of answers",
+            "folder: no two complete sets of answers",
+            "lefty: matched the owner on 1 and 1 of 2; same pick in both orders on 0, 0 of them right. Heard the words in 1 of 2 runs, saw the word in 0.",
+            "partial: no two complete sets of answers",
+            "sharp: matched the owner on 2 and 2 of 2; same pick in both orders on 2, 2 of them right. Heard the words in 2 of 2 runs, saw the word in 2.",
+            "via/nested: no two complete sets of answers"])
+
+
 class Complaints(Base):
     def setUp(self):
         super().setUp()

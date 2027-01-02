@@ -2,6 +2,7 @@
 
   new                      models nobody has tried yet, and roles whose model is gone
   done <provider> <model>  stop reporting a model
+  looks                    how often each tested model picks the design the owner picked, and whether it sees and hears
   complaints               what the owner had to correct lately; private, never copy it anywhere
 """
 import hashlib, json, os, re, shutil, sqlite3, subprocess, sys, tempfile
@@ -127,6 +128,25 @@ def done(provider, model):
     save(HOME / "known.json", known)
 
 
+def looks():
+    """Both runs hold the same pairs with the sides swapped, so always answering A matches about half."""
+    key = load(HOME / "looks-key.json", {})
+    answers = HOME / "looks/answers"
+    for name in sorted({re.sub(r"-[12]\.json$", "", p.relative_to(answers).as_posix()) for p in answers.rglob("*.json")}):
+        try:
+            runs = [load(answers / f"{name}-{s}.json", {}) for s in "12"]
+            if any(set(run["looks"]) != set(key[s]) for s, run in zip("12", runs)):
+                raise ValueError
+            picks = [{pair: {"A": 0, "B": 1}[run["looks"][n]] == "AB".index(side) for n, (side, pair) in key[s].items()} for s, run in zip("12", runs)]
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            print(f"{name}: no two complete sets of answers")
+            continue
+        firm = [right for pair, right in picks[0].items() if right == picks[1][pair]]
+        heard, saw = (sum(str(run.get(k)).strip().lower() == key[k] for run in runs) for k in ("spoken", "shown"))
+        print(f"{name}: matched the owner on {sum(picks[0].values())} and {sum(picks[1].values())} of {len(picks[0])}; same pick in both orders on "
+              f"{len(firm)}, {sum(firm)} of them right. Heard the words in {heard} of 2 runs, saw the word in {saw}.")
+
+
 def complaints(newest=60):
     """Answers are kept by content: a changed thread is read again and a removed one disappears."""
     lines = (HOME / "skip.txt").read_text("utf-8-sig").splitlines()
@@ -189,6 +209,7 @@ if __name__ == "__main__":
         match sys.argv[1:]:
             case ["new"]: new()
             case ["done", provider, model]: done(provider, model)
+            case ["looks"]: looks()
             case ["complaints"]: complaints()
             case _: sys.exit(__doc__)
     except (ValueError, OSError, Unavailable, sqlite3.Error, re.error, KeyError) as exc:
