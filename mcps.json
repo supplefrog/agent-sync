@@ -5,6 +5,7 @@
       "bearer_token_env_var": "EXA_API_KEY"
     },
     "parallel": {
+      "enabled": false,
       "url": "https://mcp.parallel.ai/mcp?tools=web_search,web_fetch",
       "bearer_token_env_var": "PARALLEL_API_KEY"
     },

@@ -6,21 +6,21 @@ license: MIT
 
 # On-Demand Web Extraction & Scraping
 
-Use this skill when standard search/fetch (`exa` / `parallel`) misses replies, full thread text, video transcripts, or platform-specific content on YouTube, X/Twitter, Instagram, Reddit, or forums. Keep always-on MCP context lean by invoking lightweight CLIs on demand.
+Use this skill when the shared web search and fetch misses replies, full thread text, video transcripts, or platform-specific content on YouTube, X/Twitter, Instagram, Reddit, or forums. Keep always-on MCP context lean by invoking lightweight CLIs on demand.
 
 ## Target Router
 
 | Source | Primary path (free / fast) | Fallback / deeper capture |
 | :--- | :--- | :--- |
 | **YouTube** | `yt-dlp --skip-download --write-subs --write-auto-subs --sub-langs en "<URL>"` for captions, or `--dump-json` for metadata (installed). Only if picture or sound is needed: `yt-dlp -t mp4 -f "bv*[height<=1080]+ba/b" "<URL>"`. For study or workflow tasks, then hand the local captions/media to `learn-from-video`. | `yt-dlp --write-comments --skip-download` for top comments. |
-| **Docs, articles & public forums (e.g. NTLite)** | Try shared `parallel` `web_fetch` (objective-filtered) or `exa` `web_fetch_exa` first. For full verbatim Markdown: `curl -sL "https://r.jina.ai/<URL>"`. | Install/run `defuddle` or `scrapling` on demand (see below). |
+| **Docs, articles & public forums (e.g. NTLite)** | Try the shared `exa` `web_fetch_exa` first. For full verbatim Markdown: `curl -sL "https://r.jina.ai/<URL>"`. | Install/run `defuddle` or `scrapling` on demand (see below). |
 | **X / Twitter** | Single post/quote JSON in ~0.4s: `curl -sL "https://api.fxtwitter.com/<user>/status/<id>"`. | Replies and auth-walled timelines/feeds: signed-in local Chrome via `chrome-devtools` CLI. |
 | **Instagram** | `gallery-dl` (installed) for media. | Login-walled pages or interactive browsing: signed-in local Chrome via `chrome-devtools` CLI. |
 | **Reddit** | If anonymous endpoints return 403 or empty data, check signed-in Chrome via `chrome-devtools`. | Report access limits. |
 
 ## Install-on-Demand Forum & Article CLIs
 
-Not pre-installed so the workspace stays clean; install/invoke only when `r.jina.ai` or shared `parallel`/`exa` fetch falls short on public forums or messy HTML:
+Not pre-installed so the workspace stays clean; install/invoke only when `r.jina.ai` or the shared fetch falls short on public forums or messy HTML:
 
 - **`defuddle`** (Obsidian Web Clipper HTML-to-Markdown cleaner, zero browser needed):
   ```powershell
