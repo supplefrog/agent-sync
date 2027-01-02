@@ -504,5 +504,39 @@ class LintAgentSyncTests(unittest.TestCase):
             self.assertEqual(las.lint_repo(root)["blockers"], [])
 
 
+    def test_catches_specialist_leaks_in_agents_md_but_allows_them_in_skills(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_clean_repo(root)
+            # General engineering wording in AGENTS.md and specialist mechanics in skills must both pass.
+            (root / "AGENTS.md").write_text(
+                "# Shared Agent Rules\n\nDefault for UI, 2D/3D/audio craft, screenshots, and html_preview.\n",
+                encoding="utf-8",
+            )
+            (root / "skills" / "demo-skill" / "references" / "guide.md").write_text(
+                "# Specialist\nUse Blender Cycles, kit_manifest.json, orthographic PBR texture plates, RGB/luma curves, and retime beats.\n",
+                encoding="utf-8",
+            )
+            rep_ok = las.lint_repo(root)
+            self.assertTrue(rep_ok["passed"], f"Valid general AGENTS.md + specialist skill failed: {rep_ok['blockers']}")
+
+            # Specialist mechanics leaked into global AGENTS.md must block per line.
+            (root / "AGENTS.md").write_text(
+                "# Shared Agent Rules\n"
+                "With kit_manifest.json, never patch rig loops.\n"
+                "Default for Blender shaders and foley.\n"
+                "Use orthographic PBR texture plates.\n"
+                "Use RGB/luma curves only for color/tone grading.\n"
+                "In animation, make beats believable first; retime freely.\n",
+                encoding="utf-8",
+            )
+            rep_bad = las.lint_repo(root)
+            self.assertFalse(rep_bad["passed"])
+            self.assertEqual(
+                [(b["check"], b["path"]) for b in rep_bad["blockers"] if b["check"] == "specialist-leak"],
+                [("specialist-leak", f"AGENTS.md:{i}") for i in range(2, 7)],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

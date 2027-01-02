@@ -11,7 +11,7 @@
 
 ## 2. Strict User Interrupt Budget
 Auto-decide objective geometry, physics, lighting-artifact, and contract fixes silently. Interrupt the user only for:
-1. Genuine subjective artistic forks with no spec/physical answer (batched into one unified `choice-sheet` or interactive `relight` / `lookdev.html` panel).
+1. Genuine subjective artistic forks with no spec/physical answer (batched into one unified `choice-sheet` or interactive `relight` / `lookdev.html` panel, wiring only real pipeline params and reserving RGB/luma or hue-vs-sat/lum curves strictly for actual color/tone grading, never plain Blender comparisons).
 2. Physical or optical contradictions between spec requirements.
 3. Final milestone / Stage 3 full-resolution render sign-off.
 
@@ -28,6 +28,7 @@ Auto-decide objective geometry, physics, lighting-artifact, and contract fixes s
 
 ## 5. Multi-Pillar Delegation & Stage-as-Base Assembly
 - **Stage-as-Base collection swapping (preserve authored masters):** Author standalone staged `.blend` masters at strict `1.0 BU = 1.0 m` in three top-level collections: `00_Cameras`, `01_Set_And_Lights`, and `02_StandIn_Mannequin`. Downstream assembly opens a copy of the approved master directly and swaps **only** `02_StandIn_Mannequin`, never reconstructing cameras, aperture blades, practical lamp rigs, support deformations, color management, or compositors from scratch.
+- **Kit boundary (`kit_manifest.json`):** With `kit_manifest.json`, never patch downstream solver, physics, or rig loops. On the first physics, overlap, fold, or cloth failure, send only failing metrics and locks to the builder in the safe kit repo. Downstream consumes pinned kit SHAs as thin glue.
 - **Exact-skeleton neutral stand-in proxy:** When hero figures stay separate from standalone visual design, generate a neutral clothed proxy directly from the target deform skeleton (identical bone names, joint centers, rolls, twist bones, and joint-corrective shapes baked at target stature with `scale = 1`, explicit `SOCKET_Head` / eye focus empties, contact vertex groups, and a skeleton fingerprint). Author poses on that proxy so joint deformation evaluates truthfully during design, then transfer evaluated local bone quaternions in pure FK (`<= 0.5°` max drift) instead of hand-guessing IK targets downstream.
 - **Units, sockets & collider hygiene:** Keep `units_per_meter` strictly for physical world units; never pass figure stature scale through it. Contain legacy non-metric scenes behind one explicit scaled instance root (`s²` for non-sun lights). Pass `SOCKET_Head` directly to hair grooms and exclude head/face polygons from `collision_bvh` so scalp duplication never explodes hair bounds.
 - **Fail-closed assembly & stand-in parity:** Fail loudly on any missing manifest name or contact failure. Verify evaluated-BVH per-patch contact gaps, hair envelope radius/root distance, limb cross-section ratios, and collection-owned View-Layer visibility (no name allowlists). Verify stand-in parity against approved design plates before substituting the hero figure.

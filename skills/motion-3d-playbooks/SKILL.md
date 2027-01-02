@@ -24,5 +24,6 @@ For side-by-side comparisons, use `which-ai\scripts\reel\render.mjs` (60fps, 2x 
 ## Shared boundaries
 
 - Use [frontend-ui-engineering](../frontend-ui-engineering/SKILL.md) for accessibility and reduced-motion baselines and its [physical craft reference](../frontend-ui-engineering/references/physical-craft.md) for shared rendering, compositing, and anti-clipping invariants.
+- Make beats believable first; retime freely unless the user or a real sync contract requires otherwise.
 - Explain the visual direction and choices in plain language. Present a coherent direction together and keep any part-by-part selection optional.
 - Inspect rendered work with T3 `preview_*` when browser work is requested there, or use Playwright or Chrome DevTools as appropriate to the host and inspection.

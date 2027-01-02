@@ -2,7 +2,7 @@
 
 ## Inspect a take before changing it
 
-Name the beat, what the viewer should notice, and what must stay still. Watch the whole shot once at speed without overlays. If your reader can't play video, say so and inspect timed frames instead. With Python, NumPy, Pillow, FFmpeg and ffprobe:
+Name the beat, what the viewer should notice, and what must stay still. Make beats believable first; retime freely unless the user or a real sync contract requires otherwise. Watch the whole shot once at speed without overlays. If your reader can't play video, say so and inspect timed frames instead. With Python, NumPy, Pillow, FFmpeg and ffprobe:
 
 ```powershell
 # Fast path: just an existing clip. First use decodes a small RGB proxy; later visits reuse it.

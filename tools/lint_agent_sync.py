@@ -5,7 +5,7 @@ Prevents lazy agent accumulation over time:
   1. Always-loaded context budgets (AGENTS.md, overrides/*.md, and total system-prompt footprint)
   2. Skill frontmatter validity, description cap, SKILL.md size budget, and non-blocking sprawl warnings
   3. Anti-playbook-accumulation (reference count/size caps, zero orphans, zero broken links, no versioned dump docs)
-  4. Anti-project-leak guard (no scratch paths or project-specific overfits in reusable skills/rules)
+  4. Anti-project-leak guard (no scratch paths or project-specific overfits in reusable skills/rules) and AGENTS.md specialist-leak guard (keep domain-only mechanics in skills or repo AGENTS.md)
   5. Combined tracked meta-skill and role protocol budget
   6. Zero tracked junk (.bak/.tmp/.pyc/oversized blobs) and valid Python syntax across all scripts
   7. Routing manifest validity and no hardcoded model IDs in maintained sources
@@ -30,8 +30,8 @@ import model_routes
 
 # Hard budgets (tunable single source of truth; kept lean to stop silent context bloat)
 BUDGETS: dict[str, int] = {
-    "agents_md_max_bytes": 8_000,
-    "agents_md_max_lines": 60,
+    "agents_md_max_bytes": 7_600,
+    "agents_md_max_lines": 45,
     "override_max_bytes": 2_500,
     "override_max_lines": 30,
     "always_loaded_max_bytes": 16_000,
@@ -52,6 +52,18 @@ LEAK_PATTERN = re.compile(
     r"(\.t3[/\\]scratch|slice-lab|AppData[/\\]Local[/\\]Temp|C:\\Users\\[^\\]+\\Desktop|"
     r"(?<![a-z0-9])(?:bay\s*04|final_v[678]|lever6_master\.blend)(?![a-z0-9])|"
     r"\bhighveld\b|\bclean_v6_master\b|\broof_finisheddeck\b|\bcargo_lot19\b)",
+    re.IGNORECASE,
+)
+
+# Specialist / domain-only terms that belong in a skill or repo AGENTS.md, never in global AGENTS.md
+AGENTS_SPECIALIST_PATTERN = re.compile(
+    r"(?:"
+    r"\bkit_manifest\.json\b|"
+    r"\b(?:blender|cycles|eevee|shaders?|foley|webgl2?|three\.?js|alembic|openvdb|optix)\b|"
+    r"\b(?:cloth|rig(?:ging)?\s+loops?|orthographic|texture\s+plates?|pbr)\b|"
+    r"\b(?:rgb/luma|hue-vs-sat|color/tone\s+grading|split\s+wipe)\b|"
+    r"\b(?:retime|keyframes?|storyboard|beats?\s+believable)\b"
+    r")",
     re.IGNORECASE,
 )
 
@@ -294,6 +306,16 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             _add(warnings, "budget", "AGENTS.md", f"approaching budget ({b_len}/{BUDGETS['agents_md_max_bytes']} B)", "keep AGENTS.md concise")
         _check_markdown_links(agents_md, repo, blockers)
         _check_em_dashes(raw, "AGENTS.md", blockers)
+        for idx, line in enumerate(raw.splitlines(), 1):
+            m = AGENTS_SPECIALIST_PATTERN.search(line)
+            if m:
+                _add(
+                    blockers,
+                    "specialist-leak",
+                    f"AGENTS.md:{idx}",
+                    f"specialist term '{m.group(0)}' belongs in a skill or repo AGENTS.md",
+                    "move domain-specific guidance into skills/<name>/ or a project AGENTS.md",
+                )
 
     ov_dir = repo / "overrides"
     override_bytes: dict[str, int] = {}

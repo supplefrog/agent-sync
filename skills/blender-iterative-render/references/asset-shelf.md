@@ -1,6 +1,6 @@
 # Find the reusable part, not just a mesh
 
-Start with the approved project, then any local library. Search for actions, modifier setups, groom groups, materials, lights and cache dependencies. Don't append a whole large scene when one collection or a few groups will do.
+Start with the approved project, then any local library. Search for actions, modifier setups, groom groups, materials, lights and cache dependencies. Don't append a whole large scene when one collection or a few groups will do. When generating bespoke 3D-consistent multi-view refs or scene-matched orthographic PBR texture plates, use the `images` route in the signed-in T3 side browser (`preview_*`).
 
 ```powershell
 $lib = "$env:LOCALAPPDATA/agent-sync/blender-library"
