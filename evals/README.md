@@ -8,7 +8,7 @@ Best for deciding **which model owns each role in your live workflow** and catch
 
 | Suite | Purpose | Entrypoint & Artifacts |
 |---|---|---|
-| **Role probes** | Screen new models for `lead`, `builder`, `critic`, and `partner` against the current `models.json` incumbents using fresh disposable A/B runs, counterbalanced third-family blind judges, wall-time/cost tracking, and optional no-skills controls. | [roles.md](roles.md) (top-level only; never pass to delegates) |
+| **New models** | A daily run tries each new model on reviews with proven faults, on design pairs the owner has judged, and on hearing and seeing a clip. Only the critic can switch by itself; the owner decides the other roles. | [evolve/README.md](../evolve/README.md) |
 | **Frontend skill regressions** | Offline UI briefs with real interaction/state checks (`check.cjs`), short real-world briefs, and live probes (`skills/frontend-ui-engineering/scripts/`). A blind human ranking against no skill and an outside challenger decides major skill rewrites. | [frontend-ui-engineering/README.md](frontend-ui-engineering/README.md), [evals.json](frontend-ui-engineering/evals.json), [results.md](frontend-ui-engineering/results.md) |
 
 ## 2. WhichAI Benches (`which-ai` sibling repo)
@@ -22,6 +22,6 @@ Best for measuring **raw, unassisted visual and motion capability across the wid
 
 ## When to use which
 
-- **Picking or swapping a role model (`models.json`):** Start with [roles.md](roles.md) using fresh matched runs against the current incumbents.
+- **Picking or swapping a role model (`models.json`):** Follow [evolve/README.md](../evolve/README.md). It doesn't test planning or performance work, so for the lead or partner first compare both models on one real task of that role.
 - **Checking if a skill edit actually helped:** Run [frontend-ui-engineering/evals.json](frontend-ui-engineering/evals.json) (`check.cjs` + `ui_live_probe.cjs`) with a matched no-skills control.
 - **Checking raw stock visual/motion ceiling vs. peers:** Check or run the stripped `which-ai` UI gallery and Motion bench.
