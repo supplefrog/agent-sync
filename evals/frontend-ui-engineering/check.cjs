@@ -3,10 +3,11 @@ const assert = require('node:assert/strict')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { chromium } = require(require.resolve('playwright', { paths: [process.cwd()] }))
-const { evals: cases } = require('./evals.json')
+// Only the briefs whose interaction is written below; any other name would pass without one.
+const cases = ['notes', 'pier', 'loom', 'brine']
 
 const [name, input, output] = process.argv.slice(2)
-if (!cases.some(c => c.name === name) || !input || !output) {
+if (!cases.includes(name) || !input || !output) {
   throw Error('Usage: node check.cjs notes|pier|loom|brine <input directory> <proof directory>')
 }
 

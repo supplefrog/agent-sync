@@ -74,3 +74,20 @@ Forensic scanning across all 84 historical GPT-6.3 Astra builds revealed extreme
 | **Unseen Mean** | **7.10** (`5` blocking) | **8.75** (`0` blocking) | **`+1.65` (4–0)** | `webgl2` & `physics`: **`0/2 → 2/2 (100%)`** at standard `xhigh`, **145 FPS, 0 errors** |
 
 Final `v11` commit incorporates two targeted non-blocking polish tweaks flagged independently by both blind judges (keep complete launch/spec/CTA paths alongside playable showcase heroes + surface the functional GPU engine immediately in opening app views, and diversify material examples beyond orange/aluminum hardware and dark-purple SaaS chrome).
+
+## Phase 4: real pictures, one opening, blind human ranking (v18)
+
+Earlier phases were scored by models. This one was ranked blind by the person who uses the skill, on unlabeled, shuffled sites. Challenger: Leonxlnx's Taste Skill V3. Every row is one build per arm.
+
+| Version | Builder | Against Taste V3 | Against no skill |
+|---|---|---|---|
+| v15: three openings, builder picks one | Astra `high` | 1 of 3 | not run |
+| v16: one picture, repaired twice before any words | Astra `high` | 2 of 3, one tie | not run |
+| v16 | Opus `high` | 3 of 3, but Taste V3 was built by Astra | not run |
+| v17: v16 plus a shared picture tool | Opus `high` | **3 of 3**, same builder | **2 of 3** |
+
+- **v18 is v17 without the picture tool, plus two rules from that ranking.** The tool went unused in 3 of 3 builds. The added rules (one invented, playable animation; one control per choice) have not been through a ranking of their own, and neither have the routing, license, single-screen and checking lines added in final review.
+- **The loss to no skill (`neon-signs`)** was called neater overall. Ours had the animation the person liked best and offered the same color choice twice.
+- **Models cannot replace the ranking.** Asked which of two blurred openings speaks its subject's world more strongly, over 49 pairs the person had already judged, two runs each: Neon 36 and 35, Opus 34 and 35, Astra 23 and 21. Where both Opus and Neon runs all agreed they were still wrong on 7 of 35. Many pairs share a request, so treat these as rough. Simple pixel measures matched 16 to 31 of 49.
+- **What was cut and why:** the editorial guide, lookbook and parts list, palette sampler and font picker were absent or unused in the builds that won.
+- **Limits:** websites only, no extension, dashboard or repair task; nine requests, one person's taste, one build each. Two requests in the last round had small hints about authorship in the chat before ranking; the person said they had not read them.

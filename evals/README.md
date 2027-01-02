@@ -9,7 +9,7 @@ Best for deciding **which model owns each role in your live workflow** and catch
 | Suite | Purpose | Entrypoint & Artifacts |
 |---|---|---|
 | **Role probes** | Screen new models for `lead`, `builder`, `critic`, and `partner` against the current `models.json` incumbents using fresh disposable A/B runs, counterbalanced third-family blind judges, wall-time/cost tracking, and optional no-skills controls. | [roles.md](roles.md) (top-level only; never pass to delegates) |
-| **Frontend skill regressions** | Four diverse offline UI briefs (`notes`, `pier`, `loom`, `brine`) tested across 5 widths with real interaction/state checks (`check.cjs`) plus live GPU/audio probes (`skills/frontend-ui-engineering/scripts/`). | [frontend-ui-engineering/README.md](frontend-ui-engineering/README.md), [evals.json](frontend-ui-engineering/evals.json), [results.md](frontend-ui-engineering/results.md) |
+| **Frontend skill regressions** | Offline UI briefs with real interaction/state checks (`check.cjs`), short real-world briefs, and live probes (`skills/frontend-ui-engineering/scripts/`). A blind human ranking against no skill and an outside challenger decides major skill rewrites. | [frontend-ui-engineering/README.md](frontend-ui-engineering/README.md), [evals.json](frontend-ui-engineering/evals.json), [results.md](frontend-ui-engineering/results.md) |
 
 ## 2. WhichAI Benches (`which-ai` sibling repo)
 

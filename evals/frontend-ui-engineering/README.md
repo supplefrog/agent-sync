@@ -1,14 +1,23 @@
-# Expressive frontend regression briefs
+# Frontend Skill Benchmark & Regression Suite
 
-Use these for changes to the **expressive** track, not as examples for designers to emulate. They are now public practice cases, not unseen tests. The first prompt is from the [WhichAI fork](https://github.com/supplefrog/which-ai/blob/0b8ad043000ed0e8d27d37296aa6585f5aa03a70/docs/benchmarks/gpt-6-2-astra/no-skills.prompt.txt), adapted to use offline files, a shared switcher and testable actions. Not leaderboard-comparable.
+This suite splits **offline craft regressions** (`loom`, `brine`) from **sparse real-world frontier development briefs** (`live-venue`, `own-photos`, `hear-it`, `maker-shop`, `afternoon-route`, `which-group-changed`, `bounded-repair`). All briefs in `evals.json` are public development anchors, never final promotion proof.
 
-1. Give a fresh target-model session **one** prompt from `evals.json`, the assigned skill edition (or empty control), and a new output directory. Keep tools and effort matched: standalone offline HTML, original code, system fonts, browser inspection, no outside assets. The five notes pages are one portfolio. Separate source and judge contexts.
-2. From a project with Playwright and Chrome (e.g. the WhichAI checkout) run:
+## Tracks
 
+1. **`offline-regression` (`loom`, `brine`, plus legacy `notes` / `pier`):** Standalone offline HTML, system fonts, zero network requests, smoke-tested for state and layout by `check.cjs` (only these four names; run it from a folder with Playwright installed):
    ```sh
-   node /path/to/check.cjs notes /path/to/pages /path/to/proofs
+   node /path/to/check.cjs loom /path/to/pages /path/to/proofs
    ```
+   It does not judge drawing or sound. Look at the captures, and run `ui_audio_probe.cjs` on `brine`.
+2. **`frontier-dev` (`live-venue` through `bounded-repair`):** Short real-world briefs with zero artificial `data-testid` hooks and normal asset/font access. Serve statically over local HTTP and run neutral `ui_live_probe.cjs` (plus `ui_audio_probe.cjs` where a page makes sound with Web Audio; it cannot hear `<audio>` or `<video>` unless routed there, so play the recordings on `hear-it`). Never force a specific route in the test wrapper; let the skill route itself.
+3. **`blind-ranking` (`glasshouse-walk` through `neon-signs`):** The one-sentence requests behind the current skill. Already used, so they are practice, not proof.
+4. **Sealed Holdouts (for the next major rewrite; the v18 release used three unseen site requests and no analytical or repair task):** Before promoting one, mint 4 to 6 unseen sibling briefs (one spatial/task tool, one editorial/photo monograph, one craft/commerce store, one audio/software product, plus one analytical or incumbent repair) written outside the skill author's prompt. Retire any holdout once inspected.
 
-   Use `notes` for `1/index.html` … `5/index.html`; `pier`, `loom`, or `brine` for a single `index.html`. Use separate proof directories per run. The script launches isolated contexts, blocks HTTP(S) resources, checks JS errors and page overflow at five sizes and exercises a state change and return at 1280 and 390. 640px is a reflow proxy, not browser zoom. Compare **every** failure, not just totals.
-3. Shuffle anonymized opening, changed and phone screenshots across editions. Have independent blind judges assess distinctive composition (3), typographic and visual execution (3), communication and interaction (2), phone recomposition (2). Inspect the actual work: two different PNGs need not show a meaningful result. Check sound, motion, keyboard operation, contrast, local clipping and visual fidelity separately. Passing the smoke test is not a design score.
-4. Freeze revisions before trying unrelated sealed briefs. Require no lost hard passes and improved blind preference on unseen work before replacing a working approach. Don't count devices, portfolio rows or repeated jury votes on the same renders as independent generations.
+## Fair Arm & Three-Ledger Judging Protocol
+
+Run matched fresh contexts on the same model, effort, tooling, and verbatim prompt across at least **Strong No-Skill** (general coding tools + browser check, zero taste coaching) and the **Candidate Skill** (plus any external challenger). Cut any skill rule that fails to beat Strong No-Skill.
+
+Keep three ledgers strictly separate and never average them into one composite score:
+1. **Gate (automated pass/fail):** JS errors, broken assets, horizontal overflow (`1440`/`390`/`320` + 1.5x font), dead controls, and audio clips/pops. Never show probe telemetry or section counts to a taste judge.
+2. **Opening Taste (blind cross-family, never self-judging):** Show ONLY the verbatim request and unlabeled desktop and phone openings (`telemetry.json` names the live probe's files; `check.cjs` writes `<brief>-<width>-open.png`) in both presentation orders, with zero skill prose or 10-point rubrics. No model has matched the person's picks well enough to promote a skill (73% at best on blurred openings, see [results.md](results.md)), so use models to find faults and a blind human ranking to decide. Offer the sites live as well as in stills: interaction and animation change the ranking.
+3. **Use & Whole Visit:** Independently verify phone usability, actual main-action completion by operating it or by a passing `--flow` (the `action` picture is taken before the flow runs), and honest continuation (`inside`/`ending` only when multi-screen). Never penalize a focused single-screen workspace for lacking below-the-fold sections.
