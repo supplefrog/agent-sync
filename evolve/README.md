@@ -1,6 +1,6 @@
 # Evolve
 
-Two scheduled runs keep this setup tuned on the owner's PC. Work in the live checkout. Private notes, test cases and results stay in `%LOCALAPPDATA%\agent-sync\evolve`; a running test unpacks its case in the temp folder. Never copy anything from there, or from the owner's threads, into a repo.
+Two scheduled runs keep this setup tuned on the owner's PC. Work in the live checkout, never in a worktree T3 may have started you in: that copy goes stale. Private notes, test cases and results stay in `%LOCALAPPDATA%\agent-sync\evolve`; a running test unpacks its case in the temp folder. Never copy anything from there, or from the owner's threads, into a repo.
 
 **Only one thing ships without a yes:** the critic's line in `models.json`, when the bench says so. Everything else is a proposal, because no test here can show that new wording helps.
 
