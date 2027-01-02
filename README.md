@@ -17,7 +17,7 @@ Strict lint runs before destination writes. Setup refreshes the Git pre-commit c
 - `AGENTS.md` holds shared behavior and adaptive effort. [Evolve](evolve/README.md) tests new models every morning and proposes a fix for the most common complaint every Sunday. Only a measured better critic ships without a yes.
 - `models.json` owns role routes, council, new threads, standalone Pi and Codex defaults, and known model IDs. Change matching entries together for a fleet upgrade; changing the builder role alone must not silently retarget standalone tools. Keep model names out of rules, examples and portable defaults.
 - `tools/model_routes.py` renders the Live models table and the usage note of each model that holds a role. Setup composes them with the shared rules and applicable `overrides/<harness>.md` into `~/.pi/agent/AGENTS.md`, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/config/AGENTS.md` and existing T3 Antigravity provider config directories. Old hardlinks are replaced without writing through them.
-- [Benchmarks](evals/README.md) index both personal evals and the `which-ai` sibling suites.
+- [Benchmarks](evals/README.md) index the personal evals and the public `which-ai` suites.
 
 ## Settings and skills
 

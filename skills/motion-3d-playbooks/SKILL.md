@@ -18,8 +18,8 @@ Load only the reference that matches the current task.
 | Three.js / WebGL2 modular 3D scroll worlds | [Three.js scroll worlds](references/threejs-scroll-worlds.md) |
 | Fixed-FPS reference motion reconstruction (Reanimate) | [Reanimate motion reconstruction](references/reanimate-motion-cloning.md) |
 
-For public showcases or demo reels, see `C:\Users\E\Documents\Projects\which-ai\scripts\motion\framekit\cli.mjs`: deterministic 60fps web/WebGL capture calls `window.renderAt(t)` on a frozen clock and sends each frame to FFmpeg.
-For side-by-side comparisons, use `which-ai\scripts\reel\render.mjs` (60fps, 2x supersampling).
+For public showcases or demo reels, clone [which-ai](https://github.com/SunkenInTime/which-ai) into a temporary folder and see `scripts/motion/framekit/cli.mjs`: deterministic 60fps web/WebGL capture calls `window.renderAt(t)` on a frozen clock and sends each frame to FFmpeg.
+For side-by-side comparisons, use its `scripts/reel/render.mjs` (60fps, 2x supersampling).
 
 ## Shared boundaries
 

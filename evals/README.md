@@ -11,7 +11,7 @@ Best for deciding **which model owns each role in your live workflow** and catch
 | **New models** | A daily run tries each new model on reviews with proven faults, on design pairs the owner has judged, and on hearing and seeing a clip. Only the critic can switch by itself; the owner decides the other roles. | [evolve/README.md](../evolve/README.md) |
 | **Frontend skill regressions** | Offline UI briefs with real interaction/state checks (`check.cjs`), short real-world briefs, and live probes (`skills/frontend-ui-engineering/scripts/`). A blind human ranking against no skill and an outside challenger decides major skill rewrites. | [frontend-ui-engineering/README.md](frontend-ui-engineering/README.md), [evals.json](frontend-ui-engineering/evals.json), [results.md](frontend-ui-engineering/results.md) |
 
-## 2. WhichAI Benches (`which-ai` sibling repo)
+## 2. WhichAI Benches ([which-ai](https://github.com/SunkenInTime/which-ai) on GitHub)
 
 Best for measuring **raw, unassisted visual and motion capability across the wider model field** (20+ models under strict zero-skill isolation).
 
