@@ -1,6 +1,7 @@
 """Resolve saved T3 links and archive matching conversations via Codex app-server."""
 
 import argparse
+from contextlib import closing, suppress
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ from uuid import UUID
 
 
 def read_only(path):
-    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    return closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True))
 
 
 def inventory(t3_db, codex_db, thread_ids):
@@ -77,6 +78,8 @@ def archive(executable, ids):
             try:
                 for line in server.stdout:
                     replies.put(json.loads(line))
+            except (ValueError, OSError):
+                pass
             finally:
                 replies.put(None)
 
@@ -90,12 +93,16 @@ def archive(executable, ids):
             send({"id": request_id, "method": method, "params": params})
             while True:
                 reply = replies.get(timeout=30)
-                if reply is None:
-                    raise RuntimeError("Codex app-server closed its output")
-                if reply.get("id") == request_id:
-                    if "error" in reply:
-                        raise RuntimeError(reply["error"]["message"])
-                    return reply["result"]
+                if not isinstance(reply, dict):
+                    raise OSError("Codex app-server closed its output or sent an invalid reply")
+                if reply.get("id") != request_id or "method" in reply:
+                    continue
+                error = reply.get("error")
+                if isinstance(error, dict) and isinstance(error.get("message"), str):
+                    raise RuntimeError(error["message"])
+                if error is not None or "result" not in reply:
+                    raise OSError("Malformed Codex app-server response")
+                return reply["result"]
 
         errors = {}
         try:
@@ -107,8 +114,12 @@ def archive(executable, ids):
                     request(index, "thread/archive", {"threadId": native_id})
                 except (ValueError, RuntimeError) as error:
                     errors[native_id] = str(error)
+        except (Empty, OSError, RuntimeError) as error:
+            # A broken transport ends the batch, not the readback of earlier IDs.
+            errors["app-server"] = str(error) or "Timed out while waiting for Codex app-server"
         finally:
-            server.stdin.close()
+            with suppress(OSError):
+                server.stdin.close()
             try:
                 server.wait(timeout=5)
             except subprocess.TimeoutExpired:
@@ -142,8 +153,8 @@ def main():
         if pending:
             try:
                 errors.update(archive(args.codex_executable, sorted(pending)))
-            except (Empty, OSError, RuntimeError) as error:
-                errors["app-server"] = str(error) or "Timed out while waiting for Codex app-server"
+            except OSError as error:
+                errors["app-server"] = str(error)
     after = inventory(args.t3_db, args.codex_db, ids) if args.apply else before
     print(json.dumps({"threads": after, "errors": errors}, indent=2))
     partial = any(not row["t3_archived"] or row["unresolved"] or not all(row["codex"].values())
