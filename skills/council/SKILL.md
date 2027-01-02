@@ -39,11 +39,12 @@ Never vote. Keep every distinct finding, whoever raised it, and let a run decide
   reproduced, 6 were documented, intended behaviour.
 - Severity labels and confident wording are not evidence either way.
 
-Measured on 16 real changes holding 30 proven faults, nits left out: one critic at
-`xhigh` found 26, three families together 28, a majority vote only 17 to 19.
-Everyone finds the worst ones; a vote loses the merely serious. So use the critic
-alone for routine code review, and a council for changes that are costly to undo
-or for choosing between directions, where the value is in the different ideas.
+Proven faults found at `xhigh` (one critic, three families combined, majority vote):
+- 16 code changes, 30 faults: 26, 28, 17 to 19.
+- 10 UI code changes, 21 faults: 12 (9 on repeat), 12, 10.
+
+Use one critic for routine code review, including UI code. Use a council for
+costly-to-undo changes or choosing a direction, where different ideas matter.
 
 Summarize what was proven, the real disagreements, and the recommended next
 steps. Do not wait idle: check each result against the code as it arrives,
