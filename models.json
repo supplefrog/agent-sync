@@ -16,10 +16,10 @@
     "codex": {"model": "gpt-6.3-astra", "effort": "high"}
   },
   "seen": {
-    "gpt-6.3-astra": "Hears and watches video (video_view). Drops faults it notices unless told to report every one.",
-    "claude-opus-5-6": "Best at 3D and visual craft. Cannot hear: get a model that can. A dozen parallel jobs hit its limit.",
+    "gpt-6.3-astra": "Hears and watches video: page video_view to the end. Poor judge of web page looks. Ask it for every fault.",
+    "claude-opus-5-6": "Best at 3D and visual craft, good judge of web page looks. Cannot hear or watch video. A dozen jobs at once hit a limit.",
     "claude-sonnet-5-6": "Cheap blind judge: matched the critic model on 93% of 495 calls.",
-    "gemini-4-neon": "Owner's pick to talk to. Watches video with sound. Older knowledge, so look up recent tools.",
+    "gemini-4-neon": "Owner's pick to talk to. Hears and watches video. Fair judge of web page looks. Old knowledge: look up tools.",
     "gemini-pro-orchestrator-neon": "Dense coordination"
   }
 }

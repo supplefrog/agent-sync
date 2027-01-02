@@ -5,19 +5,14 @@ description: Trigger when the user says 'council', or when escalating a deadlock
 
 # Council
 
-Address outstanding PR comments, fix known issues, and run relevant checks
-before an audit only when keeping the current architecture. If the premise
-itself may be wrong or the user wants to explore a cleaner approach, run the
-premise check first instead of patching code you may delete.
+Fix known issues and run the relevant checks first, unless the premise itself may
+be wrong. Then check the premise before patching code you may delete.
 
-Bring in three delegates when the user invokes `council`, or when escalating a
-genuine deadlock or high-stakes multi-family architecture fork (keep routine
-reviews on a single fresh-context `xhigh` blind critic per `AGENTS.md`). Use one
-strong model from each of three different model families at `xhigh` reasoning
-effort. Two models may share a provider or gateway as long as they come from
-different families. If the user's instructions name council members, use those.
-Otherwise use the Council roles in the generated Live models table, each through
-its assigned provider.
+Bring in three delegates when the user invokes `council`, or for a genuine
+deadlock or high-stakes architecture fork. Use one strong model from each of
+three different families at `xhigh` effort; they may share a provider. If the
+user names council members, use those. Otherwise use the Council roles in the
+generated Live models table, each through its assigned provider.
 
 In T3 Code, use `orchestrator_capabilities` to resolve the models, then
 `delegate_task` to start one delegate per model in parallel. Elsewhere, use
@@ -51,33 +46,31 @@ alone for routine code review, and a council for changes that are costly to undo
 or for choosing between directions, where the value is in the different ideas.
 
 Summarize what was proven, the real disagreements, and the recommended next
-steps. Do not wait idle: check each result against the code as
-it arrives, without editing files while another delegate still reviews the same
-checkout. If the user marks a delegate non-blocking, do not wait for it; treat a
-late result as feedback and omit its score.
-
-For a code review or `council N`, ask each delegate for a score out of 10. Tell
-reviewers to flag low-value or redundant tests and not deduct points for missing
-permanent tests on narrow fixes or UI polish when verification proof is
-provided. Count each full pass as one round; a fresh review after fixes starts
-a new round. Put the table in the PR description (before the model/harness
-line, never as a comment), or in the final reply when there is no PR:
-
-```markdown
-## Council review
-
-Rounds: 2
-
-| Delegate | Round 1 | Round 2 |
-| --- | --- | --- |
-| Partner | 7/10 | 9/10 |
-| Builder | 8/10 | 10/10 |
-| Lead | 7/10 | 9/10 |
-```
-
-Write `no score` if a delegate omits one; never invent it. Fix agreed blocking
-defects (or adopt genuine step-function inversions) and re-review until every
-delegate hits `N/10` (or no blockers remain). Follow `AGENTS.md`'s nit-immunity
-rule: ignore non-blocking nits, never add tests or helpers solely to chase a
-higher score, and if review changes start growing the PR meaningfully, stop and
+steps. Do not wait idle: check each result against the code as it arrives,
+without editing files while another delegate still reviews the same checkout. If
+the user marks a delegate non-blocking, do not wait for it; treat a late result
+as feedback. Fix proven blockers, then have only those fixes reviewed again.
+Ignore nits, don't demand permanent tests for narrow fixes that were proven
+another way, and if review changes start growing the work meaningfully, stop and
 check with the user.
+
+## Looks
+
+No vote here either. On 49 pairs of web page openings the owner had already
+judged, two models found the owner's pick 29 to 36 times over four runs each, the
+third 21 to 26 times, a coin flip, and a three-model majority 31. Give both
+versions, unlabeled and in both orders, to one judge of looks named below the
+Live models table whose family built neither. The same pick twice settles an
+everyday choice: that matched the owner on 33 of 46 pairs for one judge and 26 of
+37 for the other, and asking both added almost nothing. If it flips, or no such
+judge is left, show the owner both. The choices that matter are always the
+owner's, and so are other kinds of visual work, where this is untested. Rendered
+UI reviews follow `agent-loop`'s review page.
+
+## Never the target of a loop
+
+Do not ask for scores out of 10, and never repeat work until a council or any
+model likes it. A skill here climbed to unanimous model scores and then lost the
+owner's blind comparison. Improve in a loop only against something real: proven
+faults, counts, timings, or picks the owner already made. Keep some cases aside
+that the loop never sees and believe only those.
