@@ -548,11 +548,11 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
     meta = tuple(f"skills/{name}/" for name in ("agent-loop", "skill-creator", "council", "invert"))
     stats["meta_bytes"] = sum(
         p.stat().st_size for p in tracked_files
-        if p.relative_to(repo).as_posix().startswith(meta + ("evals/roles.md",))
+        if p.relative_to(repo).as_posix().startswith(meta + ("evolve/README.md",))
         and not p.name.startswith(("LICENSE", "NOTICE"))
     )
     if stats["meta_bytes"] > 30_000:
-        _add(blockers, "meta-budget", "skills", f"meta skills and roles: {stats['meta_bytes']} B > 30000 B",
+        _add(blockers, "meta-budget", "skills", f"meta skills and evolve protocol: {stats['meta_bytes']} B > 30000 B",
              "trim meta guidance or delete obsolete machinery")
 
     for p in tracked_files:
@@ -570,7 +570,7 @@ def lint_repo(repo_root: Path | str) -> dict[str, Any]:
             )
 
     # 7. Python syntax check across tools/, tests/, and skills/
-    py_roots = [repo / d for d in ("tools", "tests", "skills", "skills-codex", "skills-antigravity") if (repo / d).is_dir()]
+    py_roots = [repo / d for d in ("tools", "tests", "evolve", "skills", "skills-codex", "skills-antigravity") if (repo / d).is_dir()]
     for root in py_roots:
         for pyf in sorted(root.rglob("*.py")):
             if "__pycache__" in pyf.parts:
